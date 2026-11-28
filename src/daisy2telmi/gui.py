@@ -23,6 +23,7 @@ import time
 import tkinter as tk
 import weakref
 import webbrowser
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from tkinter import font as tkfont, messagebox, ttk
@@ -179,6 +180,23 @@ def theme(root: tk.Misc) -> None:
         foreground=[("disabled", MUTED)],
         bordercolor=[("disabled", FIELD)],
     )
+    # The mark that opens a section is aimed at, so it is a bordered button of its own
+    # at the title's end rather than a character written into the title.
+    style.configure(
+        "Fold.TButton",
+        padding=(10, 4),
+        relief="solid",
+        borderwidth=1,
+        background=FIELD,
+        bordercolor=LINE,
+        foreground=INK,
+        font=("TkDefaultFont", 12, "bold"),
+    )
+    style.map(
+        "Fold.TButton",
+        background=[("active", "#dfe3ee")],
+        bordercolor=[("active", ACCENT)],
+    )
     style.configure("TSeparator", background=LINE)
     style.configure("TSizegrip", background=PAPER)
     style.configure("TLabelframe", background=PAPER, bordercolor=LINE)
@@ -254,6 +272,9 @@ def is_link(text: str) -> bool:
 # three controls that stand in for a system bar's at its right end - only when there
 # is no system bar to stand in for.
 BAR_WIDTH = 500
+# How far the card can be squeezed on a small screen before its own mark and its three
+# controls no longer fit beside the words: 10 + 12 + 64 + 14 in, 3 * (26 + 6) of controls.
+BAR_MIN_WIDTH = 240
 BAR_INSET = 10
 BAR_RADIUS = 12
 BAR_MARK = 64
@@ -290,6 +311,11 @@ REFIT_SETTLE = 600
 # Every box the window asks the user to fill in is the same width, so the fields read
 # as one column instead of a pile of rows of their own.
 FIELD_WIDTH = 34
+
+# The two boxes on the lines that have to fit a small screen hold short names, not
+# paths, so they are as wide as their longest answer and no wider.
+LANGUAGE_WIDTH = 22
+FORMAT_WIDTH = 22
 
 # How many characters the line under the buttons shows: each picked path gets half of
 # it, so the line never asks the window for more room than it was given. It is the one
@@ -536,43 +562,67 @@ class Wheel(tk.Canvas):
 class Card(ttk.Labelframe):
     """A section of the window that folds away under its own title.
 
-    A click on the title band shows or hides everything under it. A folded card keeps
-    the same border with nothing inside, so the line between two sections and the line
-    around one are the same line - and the window can hold every section at once without
-    being taller than the screen it opens on.
+    The button at the title's right end shows or hides everything under it. A folded
+    card keeps the same border with nothing inside, so the line between two sections and
+    the line around one are the same line. Opening one costs the window height it needs:
+    nothing else is folded away to make room, and a window taller than the screen is
+    dragged up and down instead.
     """
 
     MARK = {"open": "−", "shut": "+"}
+    MARK_COLUMN = 8
 
-    def __init__(self, app: App, parent: tk.Widget, key: str) -> None:
+    def __init__(
+        self,
+        app: App,
+        parent: tk.Widget,
+        key: str,
+        on_open: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> None:
         super().__init__(parent, padding=(10, 8))
         self.app = app
         self.key = key
         self.open = False
+        self.on_open = on_open
+        self.on_close = on_close
         self.head = ttk.Frame(self)
         self.head.pack(anchor="w", fill="x")
+        self.head.columnconfigure(self.MARK_COLUMN - 1, weight=1)
         self.body = ttk.Frame(self)
-        self.bind("<Button-1>", lambda _event: self.toggle())
+        self.mark = ttk.Button(self.head, style="Fold.TButton", width=3, command=self.toggle)
+        self.mark.grid(row=0, column=self.MARK_COLUMN, sticky="ne")
+        self.bind("<Button-1>", self._band_click)
         self.relabel()
 
+    def _band_click(self, event: tk.Event) -> None:
+        """The card's own border and its title open it; a field inside it does not."""
+        if event.widget is self:
+            self.toggle()
+
     def relabel(self) -> None:
-        mark = self.MARK["open" if self.open else "shut"]
-        self.configure(text=f"{self.app.t(self.key)}  {mark}")
+        self.configure(text=self.app.t(self.key))
+        self.mark.configure(text=self.MARK["open" if self.open else "shut"])
 
     def toggle(self) -> None:
         if self.open:
             self.close()
         else:
             self.open_body()
-            self.app._make_room(self)
+            if not self.app._maximised:
+                self.app._fit_window()
 
     def open_body(self) -> None:
         self.open = True
         self.body.pack(anchor="w", fill="x", pady=(6, 0))
         self.relabel()
+        if self.on_open is not None:
+            self.on_open()
 
     def close(self) -> None:
         self.open = False
+        if self.on_close is not None:
+            self.on_close()
         self.body.pack_forget()
         self.relabel()
 
@@ -792,6 +842,8 @@ class Browser:
 
 
 class App:
+    DRAGGED = (tk.Frame, ttk.Frame, tk.Label, ttk.Label)
+
     def __init__(self, root: tk.Misc, options: dict | None = None) -> None:
         self.root = root
         self.events: queue.Queue = queue.Queue()
@@ -800,6 +852,8 @@ class App:
         self.frameless = bool(self.options.get("frameless")) and not system_bar_kept()
         self._maximised = False
         self._restore_geometry = ""
+        self._placed = False
+        self._drag: tuple[int, int] | None = None
         self.pack_var = tk.StringVar()
         self.out_var = tk.StringVar(value=self.options.get("output_dir") or "")
         # What the last pack's lookup filled in. A cover, an author and a title the
@@ -906,15 +960,26 @@ class App:
             widget.configure(image=mark)
         return widget
 
-    def _card(self, parent: tk.Widget, key: str, row: int = 0, sticky: str = "nsew") -> Card:
-        card = Card(self, parent, key)
+    def _card(
+        self,
+        parent: tk.Widget,
+        key: str,
+        row: int = 0,
+        sticky: str = "nsew",
+        on_open: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
+    ) -> Card:
+        card = Card(self, parent, key, on_open, on_close)
         card.grid(row=row, column=0, sticky=sticky, pady=(0, 8))
         self.cards.append(card)
         return card
 
     def _build(self) -> None:
         self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(4, weight=1)
+        self.root.rowconfigure(1, weight=1)
+        self.root.bind("<ButtonPress-1>", self._press_drag, add="+")
+        self.root.bind("<B1-Motion>", self._move_drag, add="+")
+        self.root.bind("<ButtonRelease-1>", self._release_drag, add="+")
 
         # The window's own title block stands at the top left - the mark, the name with
         # its version, and what the window is for on the line under it. At the top right
@@ -925,26 +990,39 @@ class App:
         # short. Nothing is typed: a pack is dropped on the window or picked from a list.
         head = ttk.Frame(self.root, padding=(12, 12, 12, 0))
         head.grid(row=0, column=0, sticky="ew")
+        # The title card keeps its own width and the empty column between it and the
+        # buttons is what grows; on a screen narrower than the line asks to be, the card
+        # is the part that gives ground - its words wrap inside it - because the buttons
+        # and the language box are the fields the user aims at. `_fit_bar` does that.
         head.columnconfigure(1, weight=1)
         self.bar = TitleBar(self, head)
         self.bar.grid(row=0, column=0, sticky="w")
         picks = ttk.Frame(head)
-        picks.grid(row=0, column=1, sticky="e")
+        picks.grid(row=0, column=2, sticky="e")
         self._pick_button(picks, "browse_zip", self._pick_pack_file, "book").pack(side="left", padx=(6, 0))
         self._label(picks, "opt_story_language").pack(side="left", padx=(12, 6))
         self.story_language_box = ttk.Combobox(
-            picks, values=self._story_language_labels(), state="readonly", width=FIELD_WIDTH
+            picks, values=self._story_language_labels(), state="readonly", width=LANGUAGE_WIDTH
         )
         self.story_language_box.pack(side="left")
         self.story_language_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_story_language())
         self._show_story_language()
+        # The log has a window of its own, so its button stands at the top of the screen
+        # rather than on the line that writes the story - that line is already as wide as
+        # the window, and a small screen has nothing left to give it.
+        self.log_button = self._button(picks, "log", self._show_log)
+        self.log_button.pack(side="left", padx=(12, 0))
         self._paths_line = ttk.Label(head, text="", style="Brand.TLabel")
-        self._paths_line.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self._paths_line.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        # How the last round ended, read at the same glance as the two folders: the
+        # errors themselves are written out again in the log window.
+        self._report_line = ttk.Label(head, text="", justify="right", anchor="ne")
+        self._report_line.grid(row=1, column=2, sticky="e", pady=(6, 0))
 
         # Three sections, each folding away under its own title: what the cards say out
         # loud, what the screen shows, and which parts of the book the story is made of.
-        # The log is in none of them - it runs along the bottom of the window, as wide as
-        # the window is, because a log read one column at a time is not read.
+        # The log is in none of them - it opens from its own button, in a window of its
+        # own, as wide as a log line needs to be.
         grid = ttk.Frame(self.root, padding=(12, 8))
         grid.grid(row=1, column=0, sticky="nsew")
         grid.columnconfigure(0, weight=1)
@@ -966,16 +1044,12 @@ class App:
         # every button in the same column, so the whole card reads down one edge.
         fields = ttk.Frame(audio.body)
         fields.grid(row=0, column=0, sticky="nw")
-        fields.columnconfigure(1, weight=1)
 
-        # The voice the cards get is picked here, next to the machine they are read
-        # on; everything that goes with it - voices, installs, a sample to clone -
-        # sits behind its own button, on a page of its own.
+        # The voice the cards get is picked here, next to the machine they are read on.
         self._label(fields, "speech_label").grid(row=0, column=0, sticky="w")
         self.speech_box = ttk.Combobox(fields, values=self.engine_names(), state="readonly", width=FIELD_WIDTH)
         self.speech_box.grid(row=1, column=0, sticky="w")
         self.speech_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_engine())
-        self._button(fields, "speech_configure", self._open_speech).grid(row=1, column=1, sticky="w", padx=(6, 0))
         self._show_engines()
 
         # How long a card plays when it has nothing of its own to say.
@@ -986,21 +1060,15 @@ class App:
         for event in ("<Return>", "<FocusOut>"):
             self.seconds_box.bind(event, lambda _e: self._type_seconds())
 
-        # Where the story waits for OK. Without autoplay there is nothing to choose:
-        # such a story waits at its chapters, however it was cut.
-        self.autoplay_var = tk.BooleanVar(value=bool(self.options["autoplay"]))
-        self.autoplay_box = ttk.Checkbutton(
-            fields, text=self.t("opt_autoplay"), variable=self.autoplay_var, command=self._choose_autoplay
-        )
-        self.autoplay_box.grid(row=4, column=0, sticky="w", pady=(8, 0))
-        self._labels["opt_autoplay"] = self.autoplay_box
-        self.pause_keys = list(PAUSE_LEVELS)
-        self._label(fields, "opt_pause").grid(row=3, column=1, sticky="w", padx=(8, 0))
-        self.pause_box = ttk.Combobox(fields, values=self.pause_names(), state="readonly", width=12)
-        self.pause_box.grid(row=4, column=1, sticky="w", padx=(8, 0))
-        self.pause_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_pause())
         self._show_announce()
-        self._show_pause()
+
+        # Everything else about the audio is two cards folded inside this one - what the
+        # chapter cards are read with, and what the book is read with - rather than a
+        # window that covers the screen it was opened from.
+        audio.body.columnconfigure(0, weight=1)
+        self.speech_frame = ttk.Frame(audio.body)
+        self.speech_frame.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self.speech = Speech(self, self.speech_frame)
 
         # The cover, its frame and the words drawn on it. The picture and the two things
         # a drag cannot do stay in sight with the card shut; the cover itself and the
@@ -1177,7 +1245,9 @@ class App:
         # Which parts of the book the story is made of. The level the book is cut at
         # stays in sight with the card shut: it decides how many parts there are, and the
         # preview's card is numbered for them.
-        parts = self._card(grid, "chapters", row=2)
+        parts = self._card(
+            grid, "chapters", row=2, on_open=self._open_chapters, on_close=self._close_chapters
+        )
         self.chapters_card = parts
         self._label(parts.head, "cut_level").grid(row=0, column=0, sticky="w")
         self.cut_keys = list(CUT_LEVELS)
@@ -1186,10 +1256,30 @@ class App:
         self.cut_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_cut(self._cut_chosen()))
         self._show_cut()
 
-        self.chapters_button = self._button(parts.body, "chapters", self._open_chapters)
-        self.chapters_button.grid(row=0, column=0, sticky="w")
+        # Where the story waits for OK, on the line that never folds: both answers are
+        # about how the parts play one after the other, which is what this card decides.
+        # Without autoplay there is nothing to choose: such a story waits at its
+        # chapters, however it was cut.
+        self.autoplay_var = tk.BooleanVar(value=bool(self.options["autoplay"]))
+        self.autoplay_box = ttk.Checkbutton(
+            parts.head, text=self.t("opt_autoplay"), variable=self.autoplay_var, command=self._choose_autoplay
+        )
+        self.autoplay_box.grid(row=1, column=1, sticky="w", padx=(12, 0))
+        self._labels["opt_autoplay"] = self.autoplay_box
+        self.pause_keys = list(PAUSE_LEVELS)
+        self._label(parts.head, "opt_pause").grid(row=0, column=2, sticky="w", padx=(12, 0))
+        self.pause_box = ttk.Combobox(parts.head, values=self.pause_names(), state="readonly", width=12)
+        self.pause_box.grid(row=1, column=2, sticky="w", padx=(12, 0))
+        self.pause_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_pause())
+        self._show_pause()
+
         self.cut_counts = ttk.Label(parts.body, text=self.t("cut_hint"))
-        self.cut_counts.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.cut_counts.grid(row=0, column=0, sticky="w")
+        # The parts are drawn here, not in a window of their own: the level, how many
+        # parts it gives and the parts themselves read as one answer, top to bottom.
+        self.chapters_table = ttk.Frame(parts.body)
+        self.chapters_table.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        parts.body.columnconfigure(0, weight=1)
         self._label(parts.body, "chapters_hint").grid(row=2, column=0, sticky="w", pady=(4, 0))
 
         # The last line, in the order the work is asked for: which machine the story is
@@ -1198,25 +1288,36 @@ class App:
         # running stands at the line's right end, as tall as the button it answers.
         controls = ttk.Frame(self.root)
         controls.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 0))
-        self._label(controls, "format_label").pack(side="left")
-        self.format_box = ttk.Combobox(controls, values=self.format_names(), state="readonly", width=FIELD_WIDTH)
-        self.format_box.pack(side="left", padx=(6, 0))
+        # This line is the widest thing in the window, and a small screen is narrower
+        # than it asks to be. Grid gives ground only to the columns it weights, so the
+        # format box is the one field here that can be squeezed: the buttons and the
+        # wheel keep their size. The empty column before the wheel is weighted too, so
+        # the wheel still stands at the line's right end on a wide screen and that gap is
+        # the first thing to go on a narrow one.
+        controls.columnconfigure(1, weight=1)
+        controls.columnconfigure(5, weight=1)
+        self._label(controls, "format_label").grid(row=0, column=0, sticky="w")
+        self.format_box = ttk.Combobox(controls, values=self.format_names(), state="readonly", width=FORMAT_WIDTH)
+        self.format_box.grid(row=0, column=1, sticky="ew", padx=(6, 0))
         self.format_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_format())
         self._show_formats()
         self.test_button = self._button(controls, "test_story", self._test_story)
-        self.test_button.pack(side="left", padx=(12, 0))
+        self.test_button.grid(row=0, column=2, padx=(12, 0))
         self.options_button = self._button(controls, "options", self._open_options)
-        self.options_button.pack(side="left", padx=(12, 0))
+        self.options_button.grid(row=0, column=3, padx=(12, 0))
+        self.save_button = self._button(controls, "save", self._start, style="Work.TButton")
+        self.save_button.grid(row=0, column=4, padx=(12, 0))
+        # The wheel is read as the button's own state, so it stands as tall as it is.
+        self.progress = Wheel(controls, max(WORK_WHEEL, self.save_button.winfo_reqheight()))
+        self.progress.grid(row=0, column=6, padx=(12, 0))
+        # Whether an old story may be replaced is the one field on this line whose words
+        # are long enough to make the whole line wider than a small screen, so it reads
+        # on a line of its own under the format box instead of being crushed to nothing.
         self.force_box = ttk.Checkbutton(
             controls, text=self.t("overwrite"), variable=self.force_var
         )
         self._labels["overwrite"] = self.force_box
-        self.force_box.pack(side="left", padx=(12, 0))
-        self.save_button = self._button(controls, "save", self._start, style="Work.TButton")
-        self.save_button.pack(side="left", padx=(12, 0))
-        # The wheel is read as the button's own state, so it stands as tall as it is.
-        self.progress = Wheel(controls, max(WORK_WHEEL, self.save_button.winfo_reqheight()))
-        self.progress.pack(side="right")
+        self.force_box.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         # Every control the format decides between now exists.
         self._show_cover()
@@ -1224,16 +1325,18 @@ class App:
         self._show_negative()
         self._show_captions()
 
-        # The log runs the whole width of the window, and gives up height for it: a
-        # conversion says one line per part, and a line broken into three reads as
-        # three things that went wrong.
-        log_frame = ttk.Frame(self.root)
-        log_frame.grid(row=4, column=0, sticky="nsew", padx=12, pady=(6, 8))
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(0, weight=1)
+        # The log keeps a window of its own: a conversion says one line per part, and a
+        # line broken into three reads as three things that went wrong. It is shut until
+        # its button is pressed, and closing it only hides it - what it wrote stays.
+        self.log_window = tk.Toplevel(self.root)
+        self.log_window.title(self.t("log"))
+        self.log_window.protocol("WM_DELETE_WINDOW", self.log_window.withdraw)
+        set_icon(self.log_window)
+        self.log_window.columnconfigure(0, weight=1)
+        self.log_window.rowconfigure(0, weight=1)
         self.log_view = tk.Text(
-            log_frame,
-            height=5,
+            self.log_window,
+            height=18,
             width=96,
             state="disabled",
             wrap="word",
@@ -1249,7 +1352,7 @@ class App:
             pady=6,
         )
         self.log_view.grid(row=0, column=0, sticky="nsew")
-        scroll = ttk.Scrollbar(log_frame, command=self.log_view.yview)
+        scroll = ttk.Scrollbar(self.log_window, command=self.log_view.yview)
         scroll.grid(row=0, column=1, sticky="ns")
         self.log_view.configure(yscrollcommand=scroll.set)
         # An error has to be picked out of a page of progress lines, in the frame
@@ -1261,7 +1364,9 @@ class App:
         # The detailed log is fine print: ffmpeg's command lines are long, and they
         # should not read like the progress lines they sit under.
         self.log_view.tag_configure("detail", foreground=MUTED)
+        self.log_window.withdraw()
         self._errors: list[str] = []
+        self._last_report: tuple[int, int, str] | None = None
 
         # The name of the app along the bottom edge, where it is read last instead of
         # crowding the work above it; the window's own band sits at its right end.
@@ -1274,6 +1379,7 @@ class App:
 
     def _relabel(self) -> None:
         self.root.title(f"{self.t('app_title')} {__version__}")
+        self.log_window.title(self.t("log"))
         for key, widget in self._labels.items():
             widget.configure(text=self.t(key))
         self.bar.relabel()
@@ -1287,6 +1393,8 @@ class App:
         self._show_cut()
         self._show_card_text()
         self._show_crop()
+        self._show_report()
+        self._rebuild_speech()
         if not DND_FILES:
             self._append(self.t("drop_unavailable"))
 
@@ -1343,6 +1451,7 @@ class App:
 
     def _close_window(self) -> None:
         chapters.stop_preview(self._card_player)
+        self.speech._close()
         self.root.destroy()
 
     def set_frameless(self, on: bool) -> None:
@@ -1395,18 +1504,40 @@ class App:
             return
         self.root.after(REFIT_WAIT, self._fit_window)
 
+    def _fit_bar(self, room: int) -> None:
+        """Give the title card the width the screen cannot give the whole top line.
+
+        The card is the one part of that line the user does not aim at, so it is the part
+        that gives ground: its words wrap inside it. The buttons and the language box keep
+        their size, so what they ask for is taken off the room before the card is sized.
+        """
+        head = self.bar.master
+        fixed = head.winfo_reqwidth() - self.bar.winfo_reqwidth()
+        width = max(BAR_MIN_WIDTH, min(BAR_WIDTH, room - fixed))
+        if int(self.bar.cget("width")) != width:
+            self.bar.configure(width=width)
+
     def _fit_window(self) -> None:
         self.root.update_idletasks()
         screen = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         room = (screen[0] - 2 * WINDOW_MARGIN, screen[1] - 2 * WINDOW_MARGIN)
+        # 24 is the padding the top line carries on its own two sides.
+        self._fit_bar(room[0] - 24)
         width = min(max(self.root.winfo_reqwidth(), min(MIN_WIDTH, room[0])), room[0])
-        height = min(max(self.root.winfo_reqheight(), min(MIN_HEIGHT, room[1])), room[1])
+        # A section opened past the bottom of the screen is kept as it is: the window is
+        # dragged up and down to read what hangs past an edge, which is the only way two
+        # sections can be open at once on a small screen.
+        height = max(self.root.winfo_reqheight(), min(MIN_HEIGHT, room[1]))
         if (width, height) == (self.root.winfo_width(), self.root.winfo_height()):
             return
+        self.root.minsize(min(MIN_WIDTH, width), min(MIN_HEIGHT, height))
+        if self._placed:
+            self.root.geometry(f"{width}x{height}")
+            return
+        self._placed = True
         x = max(0, (screen[0] - width) // 2)
         y = max(0, (screen[1] - height) // 2)
         self.root.geometry(f"{width}x{height}+{x}+{y}")
-        self.root.minsize(min(MIN_WIDTH, width), min(MIN_HEIGHT, height))
 
     def _take_system_bar(self) -> None:
         """Take the system bar away, where Tk can do it and leave the window managed.
@@ -1433,11 +1564,21 @@ class App:
         Options(self)
 
     def _open_chapters(self) -> None:
+        """Draw the parts the chosen level gives, in the card the user just opened."""
+        if self.chapter_list is not None:
+            return
         source = self._typed_path(self.pack_var)
         if source is None or not source.exists():
+            # The card stays open: a card that folds back under the user's own click is
+            # the behaviour this window was asked to stop.
             self._append("ERROR: choose a DAISY pack first")
             return
-        ChapterList(self, source)
+        ChapterList(self, source, self.chapters_table)
+
+    def _close_chapters(self) -> None:
+        """Shutting the card gives up the pack it was reading and the part it was playing."""
+        if self.chapter_list is not None:
+            self.chapter_list._close()
 
     def _cut_labels(self) -> list[str]:
         """The levels this window's language names, in the order this book can be cut at them."""
@@ -1507,25 +1648,27 @@ class App:
         if self.chapter_list is not None:
             self.chapter_list._recut(level)
 
-    def _make_room(self, opened: Card) -> None:
-        """Give the card being opened the room the screen has, by folding the others away.
+    def _press_drag(self, event: tk.Event) -> None:
+        """Take hold of the window where nothing is being used.
 
-        A window taller than the screen is not scrolled or shrunk: Tk cuts what hangs
-        past the bottom, which is where the buttons and the log are.
+        A window that can be taller than the screen is only readable if it can be moved:
+        the space around the fields, the line under the buttons and a card's own padding
+        are the handle. A field, a button or a picture is being aimed at, so it is left
+        alone.
         """
-        limit = self.root.winfo_screenheight() - 2 * WINDOW_MARGIN
-        while self._needed_height() > limit:
-            others = [card for card in self.cards if card is not opened and card.open and card.winfo_ismapped()]
-            if not others:
-                break
-            others.sort(key=lambda card: -card.body.winfo_reqheight())
-            others[0].close()
-        if not self._maximised:
-            self._fit_window()
+        if isinstance(event.widget, ttk.Labelframe) or not isinstance(event.widget, self.DRAGGED):
+            return
+        self._drag = (event.x_root - self.root.winfo_rootx(), event.y_root - self.root.winfo_rooty())
 
-    def _needed_height(self) -> int:
-        self.root.update_idletasks()
-        return self.root.winfo_reqheight()
+    def _move_drag(self, event: tk.Event) -> None:
+        if self._drag is None:
+            return
+        x = max(0, event.x_root - self._drag[0])
+        y = max(0, event.y_root - self._drag[1])
+        self.root.geometry(f"+{x}+{y}")
+
+    def _release_drag(self, _event: tk.Event) -> None:
+        self._drag = None
 
     def _settings_key(self) -> tuple:
         """Everything a run reads from the window. Two runs with the same key write
@@ -1747,8 +1890,12 @@ class App:
         self._pack_title = None
         self._part_count, self._part_title, self._part_code = None, "", ""
         # A new book has its own outline: the levels the last one could cut at are not
-        # offered again until this one has been read.
+        # offered again until this one has been read, and neither is the language a
+        # language box was set to for the last book.
         self.cut_levels, self.cut_keys = [], list(CUT_LEVELS)
+        if self.options["speech_language"] is not None:
+            self.options["speech_language"] = None
+            settings.save(self.options)
         self.cut_counts.configure(text=self.t("cut_hint"))
         self._show_cut()
         self._show_story_language()
@@ -1817,10 +1964,19 @@ class App:
         named, which is what the preview's card is lettered with; and how many parts each
         cut level gives, which is what the window offers to cut at.
         """
+        book = None
         try:
             with open_pack(pack) as opened:
-                books = {level: extract(opened, level) for level in CUT_LEVELS}
-            book = books["chapter"]
+                books = {}
+                for level in CUT_LEVELS:
+                    try:
+                        books[level] = extract(opened, level)
+                    except Exception as exc:  # a level that reads badly must not hide the ones that read
+                        log.warning("%s gives nothing cut at %s: %s", pack.name, level, exc)
+            book = books[min(books, key=CUT_LEVELS.index)] if books else None
+        except Exception as exc:
+            log.warning("nothing read from %s: %s", pack.name, exc)
+        if book is not None:
             code = card_language(self.announce(), book)[0]
             self.events.put(
                 (
@@ -1832,11 +1988,12 @@ class App:
                 )
             )
             self.events.put(("levels", job, chapters.describe_levels(books)))
-            found = None if typed else covers.find(book, dest)
-            title, author = book.title, book.author or ""
+        try:
+            found = None if typed or book is None else covers.find(book, dest)
         except Exception as exc:  # a suggestion is worth nothing here: it must never break the window
             log.warning("no cover lookup for %s: %s", pack.name, exc)
-            found, title, author = None, "", ""
+            found = None
+        title, author = (book.title, book.author or "") if book is not None else ("", "")
         self.events.put(("cover", job, "" if found is None else str(found), title, author))
 
     def _search_words(self) -> None:
@@ -2251,6 +2408,7 @@ class App:
         keys = engine_keys()
         self.options["tts"] = keys[self.engine_names().index(self.speech_box.get())]
         settings.save(self.options)
+        self.speech._show_engine()
         if self.options["tts"] in tts.PACKAGES:
             threading.Thread(target=self._engine_probe, args=(self.options["tts"],), daemon=True).start()
 
@@ -2273,8 +2431,13 @@ class App:
         else:
             self._append(f"{label} is not installed: it will be asked for again when the story is saved")
 
-    def _open_speech(self) -> None:
-        Speech(self)
+    def _rebuild_speech(self) -> None:
+        """The two audio cards are built out of the window's words, so a new language
+        means building them again rather than re-labelling every box in them."""
+        self.speech._close()
+        for card in (self.speech.cards_card, self.speech.reading_card):
+            self.cards.remove(card)
+        self.speech = Speech(self, self.speech_frame)
 
     def _show_crop(self) -> None:
         """Draw the crop frame over the cover: which part of a tall cover the frame
@@ -2471,6 +2634,21 @@ class App:
             self.pack_var.set(dropped[0])
             self._find_cover()
 
+    def _show_log(self) -> None:
+        self.log_window.deiconify()
+        self.log_window.lift(self.root)
+
+    def _show_report(self) -> None:
+        """Two lines at the top of the window, on the line the two folders are written
+        on: how the last round ended, and the first thing that stopped it."""
+        if self._last_report is None:
+            return
+        code, count, first = self._last_report
+        words = self.t("report_done") if code == 0 else self.t("report_failed").format(errors=count)
+        self._report_line.configure(
+            text=f"{words}\n{first}" if first else words, foreground=INK if code == 0 else ALERT
+        )
+
     def _append(self, line: str, counted: bool = True) -> None:
         tags = _tag(line)
         if counted and tags == ("error",):
@@ -2495,6 +2673,8 @@ class App:
         self._append(f"REPORT: {head}, {len(errors)} error(s)" if errors else f"REPORT: {head}")
         for line in errors:
             self._append(line, counted=False)
+        self._last_report = (code, len(errors), errors[0].removeprefix("ERROR: ") if errors else "")
+        self._show_report()
 
     def _typed_path(self, var: tk.StringVar) -> Path | None:
         """The folder or file the box holds, or None when it is empty.
@@ -2782,9 +2962,10 @@ class App:
 
 
 class ChapterList:
-    """The pack's chapters: listen to one, uncheck the ones to leave out.
+    """The pack's chapters, drawn inside the chapters card: listen to one, uncheck the
+    ones to leave out.
 
-    The pack stays open while the window is up, so listening costs no extra work.
+    The pack stays open while the card is open, so listening costs no extra work.
     Durations and previews run on worker threads and post their results to a queue
     the Tk thread drains: widgets may only be touched from the thread that made
     them.
@@ -2799,40 +2980,34 @@ class ChapterList:
     TICK_COLUMN = "#1"
     SHOWN_ROWS = 16
 
-    def __init__(self, app: App, source: Path) -> None:
+    def __init__(self, app: App, source: Path, parent: tk.Widget) -> None:
         self.app = app
-        self.top = tk.Toplevel(app.root)
-        self.top.title(app.t("chapters"))
-        self.top.configure(background=PAPER)
         self.events: queue.Queue = queue.Queue()
         self.packs = contextlib.ExitStack()
         # The pack is given up when the last thread reading it is done, not when
-        # the window closes: a parse that outlived the window was reading a folder
-        # that had already been deleted, and reported the pack's own files missing.
+        # the card closes: a parse that outlived the card was reading a folder that
+        # had already been deleted, and reported the pack's own files missing.
         weakref.finalize(self, self.packs.close)
         try:
             self.pack = self.packs.enter_context(open_pack(source))
         except (DaisyPackError, OSError) as exc:
-            self.top.destroy()
             app._append(f"ERROR: {exc}")
             return
 
         self.cut = app.cut
         app.chapter_list = self
         # The chapter now playing, when the app started the player itself: only
-        # then can the window stop it, and only one chapter plays at a time.
+        # then can the card stop it, and only one chapter plays at a time.
         self._playing: subprocess.Popen | None = None
-        grid = ttk.Frame(self.top, padding=12)
-        grid.grid(sticky="nsew")
-        grid.columnconfigure(0, weight=1)
-        grid.rowconfigure(1, weight=1)
+        self.frame = ttk.Frame(parent)
+        self.frame.grid(row=0, column=0, sticky="nsew")
+        parent.columnconfigure(0, weight=1)
+        parent.rowconfigure(0, weight=1)
+        self.frame.columnconfigure(0, weight=1)
+        self.frame.rowconfigure(0, weight=1)
 
-        # The level is chosen on the main window, where the pack has already been read:
-        # this window shows the parts that level gives and lets lines be left out.
-        ttk.Label(grid, text=app.t("chapters_hint")).grid(row=0, column=0, sticky="w", pady=(0, 6))
-
-        listing = ttk.Frame(grid)
-        listing.grid(row=1, column=0, sticky="nsew")
+        listing = ttk.Frame(self.frame)
+        listing.grid(row=0, column=0, sticky="nsew")
         listing.columnconfigure(0, weight=1)
         listing.rowconfigure(0, weight=1)
         self.rows = ttk.Treeview(
@@ -2859,8 +3034,8 @@ class ChapterList:
         self.rows.bind("<Double-1>", lambda _event: self._play_selected())
         self.rows.bind("<Return>", lambda _event: self._play_selected())
 
-        actions = ttk.Frame(grid)
-        actions.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        actions = ttk.Frame(self.frame)
+        actions.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         actions.columnconfigure(1, weight=1)
         self.play_button = ttk.Button(
             actions, text=app.t("chapters_play"), command=self._play_or_stop
@@ -2868,14 +3043,10 @@ class ChapterList:
         self.play_button.grid(row=0, column=0)
         self.status = ttk.Label(actions, text="")
         self.status.grid(row=0, column=1, sticky="w", padx=(10, 0))
-        ttk.Button(actions, text=app.t("opt_close"), command=self._close).grid(row=0, column=2)
 
-        self.top.geometry("720x520")
         self._build()
-        self.top.protocol("WM_DELETE_WINDOW", self._close)
-
         threading.Thread(target=self._measure, daemon=True).start()
-        self.top.after(100, self._drain)
+        self.app.root.after(100, self._drain)
 
     def _build(self) -> None:
         """(Re)draw the part list for the level now chosen."""
@@ -2903,8 +3074,8 @@ class ChapterList:
         self.status.configure(text="")
 
     def _unread(self, error: object) -> None:
-        """Say what the pack could not be read as. The main window's log is behind
-        this one, and cut levels that never opened look like a book with no chapters."""
+        """Say what the pack could not be read as. The log is shut until it is asked
+        for, and cut levels that never opened look like a book with no chapters."""
         message = self.app.t("chapters_unread").format(error=error)
         self.status.configure(text=message)
         self.app._append(f"ERROR: {message}")
@@ -2918,6 +3089,7 @@ class ChapterList:
         box = self.keep[index]
         box.set(not box.get())
         self.rows.set(str(index), "keep", self._mark(box))
+        self._sync()
 
     def _click(self, event) -> str:
         """A click on the tick changes that part; anywhere else it just selects the row."""
@@ -2998,7 +3170,7 @@ class ChapterList:
         )
 
     def _drain(self) -> None:
-        if not self.top.winfo_exists():
+        if not self.frame.winfo_exists():
             return
         while True:
             try:
@@ -3032,27 +3204,32 @@ class ChapterList:
             # The part ran to its end on its own: the button goes back to Listen.
             self._playing = None
             self._enable()
-        self.top.after(100, self._drain)
+        self.app.root.after(100, self._drain)
 
     def _report(self, key: str, number: int, reason: object) -> None:
-        """Say what went wrong under the user's cursor: the main window's log is
-        behind this one, which is why a failed preview used to look like nothing."""
+        """Say what went wrong under the user's cursor: the log is shut until it is
+        asked for, which is why a failed preview used to look like nothing."""
         message = self.app.t(key).format(n=number, error=reason)
         self.status.configure(text=message)
         self.app._append(f"ERROR: {message}")
 
     def _close(self) -> None:
-        # "Chapters" can be pressed twice, so an older window must not clear the
-        # tracking of the one still open.
+        # A card can be opened again before the first one is finished with, so an older
+        # list must not clear the tracking of the one still open.
         if self.app.chapter_list is self:
             self.app.chapter_list = None
-        self.app.dropped = {
-            info.number for info, box in zip(self.info, self.keep) if not box.get()
-        }
+        self._sync()
         self.app.options["cut"] = self.cut
         settings.save(self.app.options)
         chapters.stop_preview(self._playing)
-        self.top.destroy()
+        self.frame.destroy()
+
+    def _sync(self) -> None:
+        """The parts left out are the card's answer, not something kept for a Close
+        button: the story is written with whatever the ticks say at that moment."""
+        self.app.dropped = {
+            info.number for info, box in zip(self.info, self.keep) if not box.get()
+        }
 
 
 class Settings:
@@ -3063,17 +3240,24 @@ class Settings:
     as the values it displays, reading the choice back by index.
     """
 
-    def __init__(self, app: App, title_key: str) -> None:
+    def __init__(self, app: App, title_key: str, parent: tk.Widget | None = None) -> None:
         self.app = app
-        self.top = tk.Toplevel(app.root)
-        self.top.title(app.t(title_key))
-        self.top.configure(background=PAPER)
-        self.top.resizable(False, False)
-        self.grid = ttk.Frame(self.top, padding=12)
+        if parent is None:
+            self.top = tk.Toplevel(app.root)
+            self.top.title(app.t(title_key))
+            self.top.configure(background=PAPER)
+            self.top.resizable(False, False)
+            host: tk.Widget = self.top
+        else:
+            # Built inside a card of the main window: the card is the page's frame, so
+            # there is no window to title and no window to shut.
+            self.top = None
+            host = parent
+        self.grid = ttk.Frame(host, padding=12)
         self.grid.grid(sticky="nsew")
         self.grid.columnconfigure(1, weight=1)
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
-        self.top.after(200, self._drain)
+        self.grid.after(200, self._drain)
 
     def _label_text(self, key: str | None, labels: dict[str, str] | None = None) -> str:
         # "off" means two different things here: a silent card on one row, no
@@ -3145,14 +3329,14 @@ class Settings:
 
     def _drain(self) -> None:
         """Whatever a background job finished, in the order the jobs were started."""
-        if not self.top.winfo_exists():
+        if not self.grid.winfo_exists():
             return
         try:
             while True:
                 self.finished(*self.events.get_nowait())
         except queue.Empty:
             pass
-        self.top.after(200, self._drain)
+        self.grid.after(200, self._drain)
 
     def finished(self, kind: str, result: object) -> None:
         """What a finished job changes: each page answers for the jobs it started."""
@@ -3342,21 +3526,20 @@ class Options(Settings):
 
 
 class Speech(Settings):
-    """Everything about the audio that is not said on the window's own Audio page.
+    """Everything about the audio that is not said on the window's own Audio card.
 
-    Two pages, because a card and a chapter are read differently: one says a few
-    words, the other is a page of prose, and each gets its own voice, reference
-    clip, device, speed and expressiveness. Every reading box starts at "Same as
-    the cards", so a book is read with the cards' settings until one is changed.
-    The engine is one choice for both pages, and it is made on the window's Audio
-    card: this page configures the engine that card names, and says its name in the
-    window's title.
+    Two cards folded inside that card, because a card and a chapter are read
+    differently: one says a few words, the other is a page of prose, and each gets its
+    own voice, reference clip, device, speed and expressiveness. Every reading box
+    starts at "Same as the cards", so a book is read with the cards' settings until one
+    is changed. The engine is one choice for both cards, and it is made on the Audio
+    card itself: these two configure the engine that card names.
 
-    The voices these pages read with are downloaded from here - a Piper voice, a
-    Coqui model, Chatterbox's model; the engine they belong to is installed where it
-    is chosen, and the Python it runs on is written in the options.
+    The voices these cards read with are downloaded from here - a Piper voice, a Coqui
+    model, Chatterbox's model; the engine they belong to is installed where it is
+    chosen, and the Python it runs on is written in the options.
     A box the chosen engine has nothing to do with is greyed out rather than taken
-    away, so the page keeps its shape when the engine changes.
+    away, so the cards keep their shape when the engine changes.
     """
 
     # The rows each engine can answer for. `auto` gets the voice downloads because
@@ -3374,8 +3557,8 @@ class Speech(Settings):
         "off": (),
     }
 
-    def __init__(self, app: App) -> None:
-        super().__init__(app, "speech_title")
+    def __init__(self, app: App, parent: tk.Widget) -> None:
+        super().__init__(app, "speech_title", parent)
 
         self.device_keys = list(tts.DEVICES)
         self.speed_keys = list(tts.SPEEDS)
@@ -3384,18 +3567,13 @@ class Speech(Settings):
         self._probe = 0
         self._answered = 0
 
-        engine = app.options["tts"]
-        if engine in tts.LABELS:
-            self.top.title(f"{app.t('speech_title')} — {tts.LABELS[engine]}")
-
-        self.tabs = ttk.Notebook(self.grid)
-        self.tabs.grid(row=0, column=0, columnspan=2, sticky="nsew")
-        cards = ttk.Frame(self.tabs, padding=(10, 8))
+        self.grid.columnconfigure(0, weight=1)
+        self.cards_card = app._card(self.grid, "speech_tab_cards", row=0)
+        self.reading_card = app._card(self.grid, "speech_tab_reading", row=1)
+        cards = self.cards_card.body
+        reading = self.reading_card.body
         cards.columnconfigure(1, weight=1)
-        reading = ttk.Frame(self.tabs, padding=(10, 8))
         reading.columnconfigure(1, weight=1)
-        self.tabs.add(cards, text=app.t("speech_tab_cards"))
-        self.tabs.add(reading, text=app.t("speech_tab_reading"))
 
         self.voice_keys: list[str | None] = [None]
         self.voice_box = self._combo(cards, self.voice_keys, app.options["voice"])
@@ -3415,27 +3593,25 @@ class Speech(Settings):
         self.try_button = ttk.Button(try_row, text=app.t("speech_try"), command=self._try_voice)
         self.try_button.pack(side="left", padx=(6, 0))
 
-        # The language the book is read in is asked once, at the top of the window,
-        # so both tabs start from it; the rows are numbered as the reading tab's so
-        # the two answer the same questions in the same places.
+        # The language the book is read in is asked once, at the top of the window, so
+        # both cards start from it; the rows are numbered as the reading card's so the
+        # two answer the same questions in the same places.
         self._row(cards, "opt_voice", 1, self.voice_box)
         self._row(cards, "opt_speed", 2, self.speed_box)
         self._row(cards, "opt_expression", 3, self.expression_box)
         self._row(cards, "opt_device", 4, self.device_box)
         self._row(cards, "opt_clip", 5, clip_row)
         self._row(cards, "speech_try_label", 6, try_row)
-
-        install = ttk.Labelframe(self.grid, text=app.t("speech_section"), padding=(10, 6))
-        install.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(14, 0))
-        install.columnconfigure(1, weight=1)
-        download_row = ttk.Frame(install)
+        # A voice is fetched once and serves both cards, so it is asked where the voice
+        # list itself is chosen.
+        download_row = ttk.Frame(cards)
         self.download_box = ttk.Combobox(download_row, values=[], state="readonly", width=26)
         self.download_box.pack(side="left")
         self.download_button = ttk.Button(
             download_row, text=app.t("speech_download"), command=self._download_voice
         )
         self.download_button.pack(side="left", padx=(6, 0))
-        self._row(install, "speech_download_label", 0, download_row)
+        self._row(cards, "speech_download_label", 7, download_row)
 
         ttk.Label(reading, text=app.t("speech_read_hint"), style="Brand.TLabel", wraplength=420).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 8)
@@ -3471,11 +3647,19 @@ class Speech(Settings):
         self._row(reading, "opt_clip", 5, read_clip_row)
         self._row(reading, "speech_try_label", 6, read_try_row)
 
-        ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
-            row=2, column=0, columnspan=2, sticky="e", pady=(12, 0)
-        )
-
+        for box in (
+            self.voice_box, self.speed_box, self.expression_box, self.device_box, self.clip_box,
+            self.read_voice_box, self.read_speed_box, self.read_expression_box, self.read_device_box,
+            self.read_clip_box,
+        ):
+            self._watch(box)
         self._show_engine()
+
+    def _watch(self, box: tk.Widget) -> None:
+        """A box in these cards is the answer, not a draft: the story is written with
+        the options, and the window has no Close button left to commit them with."""
+        for event in ("<<ComboboxSelected>>", "<FocusOut>", "<Return>"):
+            box.bind(event, lambda _event: self._commit())
 
     def engine(self) -> str:
         """The engine the Audio card chose: this page configures it, it does not pick it."""
@@ -3651,7 +3835,7 @@ class Speech(Settings):
                 chapters.stop_preview(self._playing)
                 self._playing = chapters.open_preview(Path(result))
 
-    def _close(self) -> None:
+    def _commit(self) -> None:
         self._save(
             {
                 "voice": self._chosen(self.voice_box, self.voice_keys),
@@ -3668,10 +3852,12 @@ class Speech(Settings):
                 ),
             }
         )
+    def _close(self) -> None:
+        self._commit()
         chapters.stop_preview(self._playing)
         if self._try_folder is not None:
             shutil.rmtree(self._try_folder, ignore_errors=True)
-        self.top.destroy()
+        self.grid.destroy()
 
 
 class Emulator:

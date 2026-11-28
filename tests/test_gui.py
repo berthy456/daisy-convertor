@@ -783,12 +783,21 @@ def test_the_folder_button_hands_back_the_folder_being_shown(app: gui.App, tmp_p
 
 def test_the_last_line_asks_in_the_order_the_work_is_done(app: gui.App) -> None:
     """Which machine the story is for, a look at it before it is written, the settings,
-    whether an old story may be replaced, then the button that writes it."""
+    then the button that writes it, with the wheel at the line's right end. Whether an old
+    story may be replaced reads on the line under, where it takes no room from the rest."""
     line = app.save_button.master
-    order = [line.pack_slaves().index(w) for w in (app.format_box, app.test_button, app.options_button, app.force_box, app.save_button)]
-    assert order == sorted(order), "the line reads in the order the work is asked for"
-    assert line.pack_slaves()[-1] is app.progress, "the wheel stands at the line's right end"
-    assert line.grid_info()["row"] > app.audio_card.master.grid_info()["row"], "the line stands under the cards it follows"
+    columns = [
+        int(w.grid_info()["column"])
+        for w in (app.format_box, app.test_button, app.options_button, app.save_button)
+    ]
+    assert columns == sorted(columns), "the line reads in the order the work is asked for"
+    assert int(app.progress.grid_info()["column"]) > columns[-1], "the wheel stands at the line's right end"
+    assert int(app.force_box.grid_info()["row"]) > int(app.save_button.grid_info()["row"]), (
+        "the overwrite reads under the line it belongs to"
+    )
+    assert int(line.grid_info()["row"]) > int(app.audio_card.master.grid_info()["row"]), (
+        "the line stands under the cards it follows"
+    )
 
 
 def test_conversion_log_lines_reach_the_window(app: gui.App) -> None:
@@ -864,6 +873,41 @@ def test_a_clean_round_says_there_was_nothing_to_report(app: gui.App) -> None:
     app._report(0)
     assert "REPORT: done" in app.log_view.get("1.0", "end")
     assert not app.log_view.tag_ranges("error")
+
+
+def test_the_log_is_a_window_of_its_own_behind_a_button(app: gui.App) -> None:
+    """The settings window has no room left for a page of log lines: the log is asked for."""
+    head = app._paths_line.master
+    assert app.log_button.master in head.grid_slaves(), "its button stands at the top of the window"
+    assert not app.log_window.winfo_viewable(), "the log window starts shut"
+
+    app.log_button.invoke()
+    app.root.update()
+    assert app.log_window.winfo_viewable(), "its button opens it"
+    assert app.log_view.master is app.log_window, "the log is not in the settings window"
+    assert app.root.tk.call("wm", "protocol", app.log_window), "closing it only hides it"
+    assert app.log_view.get("1.0", "end").strip(), "what it wrote before it opened is still there"
+
+
+def test_the_last_round_is_written_at_the_top_of_the_window(app: gui.App) -> None:
+    """Two lines beside the pack name carry the answer, so a run is read without opening
+    the log: how it ended, then the first thing that stopped it."""
+    app._append("ERROR: no such pack: /tmp/never.zip")
+    app._report(1)
+    top = app._report_line.cget("text")
+    assert app.t("report_failed").format(errors=1) in top
+    assert "no such pack" in top, "the second line says what stopped it"
+    assert str(app._report_line.cget("foreground")) == gui.ALERT
+
+    app._clear_log()
+    app._report(0)
+    assert app._report_line.cget("text") == app.t("report_done")
+    assert str(app._report_line.cget("foreground")) == gui.INK
+
+
+def test_the_report_line_stands_on_the_folder_line(app: gui.App) -> None:
+    assert app._report_line.master is app._paths_line.master
+    assert app._report_line.grid_info()["row"] == app._paths_line.grid_info()["row"]
 
 
 def test_a_missing_pack_is_refused_before_any_work(app: gui.App) -> None:
@@ -956,19 +1000,19 @@ def test_the_options_page_saves_what_it_shows(app: gui.App, tmp_path, monkeypatc
 
 def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
     """A box parented to the window instead of its frame is drawn outside the window."""
-    pages = [(gui.Options(app), "language_box input_box output_box python_box".split())]
-    pages.append(
+    options = gui.Options(app)
+    assert len(options.top.winfo_children()) == 1, "the window holds one frame"
+    pages = [
+        (options, "language_box input_box output_box python_box".split()),
         (
-            gui.Speech(app),
+            _speech_page(app),
             "voice_box speed_box expression_box "
             "device_box clip_box read_voice_box read_speed_box read_expression_box "
             "read_device_box read_clip_box".split(),
-        )
-    )
+        ),
+    ]
     for page, names in pages:
-        frames = page.top.winfo_children()
-        assert len(frames) == 1, "the window holds one frame"
-        inside, pending = set(), list(frames)
+        inside, pending = set(), [page.grid]
         while pending:
             widget = pending.pop()
             inside.add(widget)
@@ -976,14 +1020,13 @@ def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
         for name in names:
             box = getattr(page, name)
             assert box.master in inside, f"{page.__class__.__name__}.{name}"
-        page.top.destroy()
+        page.grid.destroy()
 
 
-def test_the_main_window_asks_for_the_engine_and_a_page_to_configure_it(app: gui.App) -> None:
+def test_the_main_window_asks_for_the_engine_it_configures(app: gui.App) -> None:
     app.options["tts"] = "auto"
     app._show_engines()
     assert app.speech_box.get() == app.t("engine_auto")
-    assert app._labels["speech_configure"].cget("text") == app.t("speech_configure")
 
     app.speech_box.set(app.engine_name("espeak"))
     app._choose_engine()
@@ -992,8 +1035,7 @@ def test_the_main_window_asks_for_the_engine_and_a_page_to_configure_it(app: gui
 
 def test_the_speech_page_saves_the_device_and_the_speed(app: gui.App, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    app.options["tts"] = "chatterbox"
-    page = gui.Speech(app)
+    page = _speech_page(app, "chatterbox")
     page.device_box.set("mps")
     page.speed_box.set(app.t("speed_fast"))
     page.clip_box.insert(0, "/tmp/voice.wav")
@@ -1037,6 +1079,18 @@ def test_the_window_pins_a_language_over_the_book(app: gui.App, tmp_path) -> Non
     app.story_language_box.set(app.t("speech_auto"))
     app._choose_story_language()
     assert app.options["speech_language"] is None
+
+
+def test_a_new_book_is_read_in_its_own_language(app: gui.App, tmp_path) -> None:
+    """A language set for one book is not carried into the next one."""
+    app.story_language_box.set("zh - 中文")
+    app._choose_story_language()
+    assert app.options["speech_language"] == "zh"
+
+    app.pack_var.set(str(tmp_path / "wesh-la-fee.zip"))
+    app._find_cover()
+    assert app.options["speech_language"] is None
+    assert app.story_language_box.get() == app.t("speech_auto")
 
 
 def test_the_options_page_holds_the_folder_the_file_lists_open_in(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -1119,17 +1173,26 @@ def _settled(app: gui.App, button: ttk.Button) -> None:
 def _probed(page: gui.Settings) -> None:
     """The page asks its engine off its own thread: wait for the newest answer."""
     for _ in range(300):
-        page.top.update()
+        page.grid.update()
         if page._answered == page._probe:
             return
         time.sleep(0.01)
     pytest.fail("the engine never answered")
 
 
-def _speech_page(app: gui.App, engine: str) -> gui.Speech:
-    """The speech page as it opens for one engine: the engine itself is chosen on the card."""
-    app.options["tts"] = engine
-    return gui.Speech(app)
+def _speech_page(app: gui.App, engine: str | None = None) -> gui.Speech:
+    """A speech panel of its own, so a test can name an engine without moving the
+    window's own box: the engine itself is chosen on the Audio card.
+
+    Its two cards are taken back out of the window's card list, or a later language
+    change would relabel widgets this test has already destroyed.
+    """
+    if engine is not None:
+        app.options["tts"] = engine
+    page = gui.Speech(app, app.audio_card.body)
+    for card in (page.cards_card, page.reading_card):
+        app.cards.remove(card)
+    return page
 
 
 def test_the_window_lists_the_engines_without_asking_which_are_installed(app: gui.App, monkeypatch) -> None:
@@ -1153,12 +1216,12 @@ def test_the_speech_page_asks_its_engine_off_the_window_thread(app: gui.App, mon
 
     monkeypatch.setattr(gui.tts, "voices", slow)
     app.options["tts"] = "chatterbox"
-    page = gui.Speech(app)
+    page = _speech_page(app)
     _probed(page)
 
     assert threads, "the page did ask its engine"
     assert threading.main_thread().name not in threads, "the window kept moving while it asked"
-    page.top.destroy()
+    page.grid.destroy()
 
 
 def _settled_window(app: gui.App, wanted, what: str) -> None:
@@ -1221,7 +1284,7 @@ def test_the_options_page_installs_the_engine_its_button_names(app: gui.App, mon
     page.install_buttons[gui.tts.CHATTERBOX].invoke()
 
     for _ in range(300):
-        page.top.update()
+        page.grid.update()
         if installed and page.python_box.get() == "/opt/venv/bin/python":
             break
         time.sleep(0.01)
@@ -1334,14 +1397,25 @@ def test_a_failing_install_is_reported(app: gui.App, monkeypatch, caplog) -> Non
 
 
 def test_the_speech_page_names_the_engine_it_configures_and_offers_no_other(app: gui.App) -> None:
-    """The engine is chosen once, on the Audio card; the page it opens says which one
-    it is here to configure, and holds no second selector."""
+    """The engine is chosen once, on the Audio card; the cards beside it configure that
+    one and hold no second selector."""
     app.options["tts"] = gui.tts.CHATTERBOX
-    page = gui.Speech(app)
+    page = _speech_page(app)
     _probed(page)
-    assert gui.tts.LABELS[gui.tts.CHATTERBOX] in page.top.title()
     assert not hasattr(page, "engine_box")
-    page.top.destroy()
+    own = {
+        box
+        for box in (
+            page.voice_box, page.speed_box, page.expression_box, page.device_box, page.clip_box,
+            page.download_box, page.read_voice_box, page.read_speed_box, page.read_expression_box,
+            page.read_device_box, page.read_clip_box,
+        )
+    }
+    for box in _walk(page.grid):
+        if isinstance(box, ttk.Combobox):
+            assert box in own, "the panel holds a selector of its own"
+    assert app.speech_box in _walk(app.audio_card), "the engine is chosen on the Audio card"
+    page.grid.destroy()
 
 
 def test_the_get_python_button_opens_the_downloads_page(app: gui.App, monkeypatch) -> None:
@@ -1392,18 +1466,81 @@ def test_the_speech_page_greys_out_the_rows_the_engine_cannot_answer_for(app: gu
 
 
 def test_the_speech_page_has_one_page_for_the_cards_and_one_for_the_book(app: gui.App) -> None:
-    page = gui.Speech(app)
-    assert [page.tabs.tab(tab, "text") for tab in page.tabs.tabs()] == [
+    page = _speech_page(app)
+    assert [page.cards_card.cget("text"), page.reading_card.cget("text")] == [
         app.t("speech_tab_cards"),
         app.t("speech_tab_reading"),
     ]
-    page.top.destroy()
+    assert page.cards_card.master is page.grid
+    assert page.reading_card.master is page.grid
+    assert int(page.reading_card.grid_info()["row"]) > int(page.cards_card.grid_info()["row"])
+    page.grid.destroy()
+
+
+def test_the_two_audio_cards_fold_inside_the_audio_card(app: gui.App) -> None:
+    """The audio settings are part of the Audio card, so nothing covers the screen it
+    was opened from - and opening one submenu does not shut the other."""
+    page = app.speech
+    assert page.grid.master is app.speech_frame
+    assert app.speech_frame.master is app.audio_card.body
+    assert page.cards_card.master is page.grid
+    assert page.reading_card.master is page.grid
+
+    app.audio_card.toggle()
+    page.cards_card.toggle()
+    app.root.update()
+    assert page.cards_card.body.winfo_ismapped()
+
+    page.reading_card.toggle()
+    app.root.update()
+    assert page.reading_card.body.winfo_ismapped()
+    assert page.cards_card.body.winfo_ismapped(), "opening one submenu shut the other"
+
+
+def test_a_box_in_the_two_cards_answers_as_it_changes(app: gui.App, tmp_path, monkeypatch) -> None:
+    """These cards have no Close button left to commit them with: what a box says is
+    the answer the story gets written with."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    page = _speech_page(app, "chatterbox")
+    page.device_box.set("mps")
+    page.device_box.event_generate("<<ComboboxSelected>>")
+    page.read_speed_box.set(app.t("speed_fast"))
+    page.read_speed_box.event_generate("<<ComboboxSelected>>")
+    page.clip_box.insert(0, "/tmp/voice.wav")
+    page._commit()  # a typed box commits on Return or FocusOut, which this screen has no keyboard for
+    page.grid.update()
+
+    assert app.options["device"] == "mps"
+    assert app.options["read_speed"] == "fast"
+    assert app.options["clip"] == "/tmp/voice.wav"
+    saved = (tmp_path / "daisy2telmi" / "config.json").read_text(encoding="utf-8")
+    assert '"device": "mps"' in saved
+    assert '"read_speed": "fast"' in saved
+    assert '"clip": "/tmp/voice.wav"' in saved
+    page.grid.destroy()
+
+
+def test_the_engine_box_greys_the_two_cards_as_it_changes(app: gui.App, monkeypatch) -> None:
+    """The cards sit under the engine box on the same card, so they follow it there and
+    then instead of waiting for a window to be reopened."""
+    monkeypatch.setattr(gui.tts, "available", lambda name, python=None: True)
+    monkeypatch.setattr(gui.tts, "voices", lambda *args, **kwargs: [])
+    app.options["tts"] = gui.tts.PIPER
+    app._show_engines()
+    assert str(app.speech.clip_box.cget("state")) == "disabled"
+
+    app.speech_box.set(app.engine_name(gui.tts.CHATTERBOX))
+    app._choose_engine()
+    assert app.options["tts"] == gui.tts.CHATTERBOX
+    assert str(app.speech.clip_box.cget("state")) == "normal"
+    assert str(app.speech.read_clip_box.cget("state")) == "normal"
+    assert str(app.speech.device_box.cget("state")) == "readonly"
 
 
 def test_the_reading_page_copies_the_cards_settings_row_for_row(app: gui.App) -> None:
     """The book is read with the cards' settings, until one is changed on this page."""
     app.options["tts"] = "piper"
-    page = gui.Speech(app)
+    page = _speech_page(app)
     same = app.t("speech_same_as_cards")
     boxes = (page.read_voice_box, page.read_speed_box, page.read_expression_box, page.read_device_box)
     assert [box.get() for box in boxes] == [same] * 4
@@ -1419,7 +1556,7 @@ def test_the_reading_page_saves_its_own_settings(app: gui.App, tmp_path, monkeyp
     monkeypatch.setattr(gui.tts, "available", lambda name, python=None: True)
     app.options["tts"] = "chatterbox"
 
-    page = gui.Speech(app)
+    page = _speech_page(app)
     page.read_speed_box.set(app.t("speed_fast"))
     page.read_expression_box.set(app.t("expression_expressive"))
     page.read_device_box.set("cpu")
@@ -1442,7 +1579,7 @@ def test_the_voice_lists_hold_the_voices_installed_for_another_language(app: gui
     app.options["language"] = "fr"
     app.options["tts"] = "piper"
 
-    page = gui.Speech(app)
+    page = _speech_page(app)
     assert "en_US-lessac-medium" in page.voice_keys
 
 
@@ -1475,7 +1612,7 @@ def test_the_expressiveness_row_follows_the_engine(app: gui.App) -> None:
 def test_the_cards_page_saves_the_expressiveness(app: gui.App, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     app.options["tts"] = "chatterbox"
-    page = gui.Speech(app)
+    page = _speech_page(app)
     page.expression_box.set(app.t("expression_expressive"))
     page._close()
 
@@ -1489,7 +1626,7 @@ def test_the_chatterbox_voice_box_lists_the_model_it_installed(app: gui.App, mon
     has to list that model, or the voice an install fetched looks like it never arrived."""
     monkeypatch.setattr(gui.tts, "available", lambda name, python=None: True)
     app.options["tts"] = "chatterbox"
-    page = gui.Speech(app)
+    page = _speech_page(app)
     _probed(page)
     assert gui.tts.CHATTERBOX_MODEL in page.voice_keys
 
@@ -1500,7 +1637,7 @@ def test_the_voice_list_follows_the_engine_and_language(app: gui.App) -> None:
     espeak = next(e for e in gui.tts.engines() if e.name == "espeak")
     if not espeak.found:
         pytest.skip("no espeak-ng on this machine")
-    page = gui.Speech(app)
+    page = _speech_page(app)
     _probed(page)
     assert any("French" in name or "fr" in name for name in page.voice_box.cget("values"))
 
@@ -1509,7 +1646,7 @@ def test_the_voice_box_lists_the_voices_the_language_still_lacks(app: gui.App, t
     monkeypatch.setattr(gui.tts.settings, "speech_voices", lambda: tmp_path)
     (tmp_path / "en_US-lessac-medium.onnx").write_bytes(b"")
     app.options["tts"] = "piper"
-    page = gui.Speech(app)
+    page = _speech_page(app)
     assert "en_US-lessac-medium" not in list(page.download_box.cget("values"))
     assert any(name.startswith("en_US-") for name in page.download_box.cget("values"))
     assert "en_US-lessac-medium" in [page._label_text(k) for k in page.voice_keys]
@@ -1525,7 +1662,7 @@ def test_installing_a_voice_adds_it_to_the_voice_list(app: gui.App, tmp_path, mo
 
     monkeypatch.setattr(gui.tts, "download_voice", fake)
     app.options["tts"] = "piper"
-    page = gui.Speech(app)
+    page = _speech_page(app)
     page.download_box.set("en_US-amy-medium")
     page._download_voice()
     _settled(app, page.download_button)
@@ -1537,10 +1674,10 @@ def test_the_neural_engines_have_a_model_to_install(app: gui.App) -> None:
     the one to fetch, or the download only happens in the middle of a conversion."""
     for engine in (gui.tts.COQUI, gui.tts.CHATTERBOX):
         app.options["tts"] = engine
-        page = gui.Speech(app)
+        page = _speech_page(app)
         assert str(page.download_box.cget("state")) == "readonly", engine
         assert list(page.download_box.cget("values")), f"{engine} offers nothing to install"
-        page.top.destroy()
+        page.grid.destroy()
 
 
 def test_installing_a_model_names_the_engine_it_is_for(app: gui.App, monkeypatch) -> None:
@@ -1551,7 +1688,7 @@ def test_installing_a_model_names_the_engine_it_is_for(app: gui.App, monkeypatch
 
     monkeypatch.setattr(gui.tts, "download_voice", fake)
     app.options["tts"] = gui.tts.CHATTERBOX
-    page = gui.Speech(app)
+    page = _speech_page(app)
     page._download_voice()
     _settled(app, page.download_button)
     assert asked == [(gui.tts.CHATTERBOX_MODEL, gui.tts.CHATTERBOX)]
@@ -1570,7 +1707,7 @@ def test_the_try_box_speaks_its_text_and_plays_it_back(app: gui.App, monkeypatch
     app.options["tts"] = "espeak"
     app.language_var.set("fr")
     app.options["language"] = "fr"
-    page = gui.Speech(app)
+    page = _speech_page(app)
     assert page.try_box.get() == "Chapitre 1", "the box starts with the card's own words"
 
     page.try_box.delete(0, "end")
@@ -1594,7 +1731,7 @@ def test_the_reading_try_box_speaks_with_the_reading_settings(app: gui.App, monk
     monkeypatch.setattr(gui.tts, "synthesize", fake)
     monkeypatch.setattr(gui.chapters, "open_preview", lambda path, resume=0.0: None)
     app.options["tts"] = "piper"
-    page = gui.Speech(app)
+    page = _speech_page(app)
 
     page.read_speed_box.set(app.t("speed_fast"))
     page.read_device_box.set("cpu")
@@ -1850,7 +1987,7 @@ def test_a_pack_that_will_not_be_read_says_so(app: gui.App, three_chapters, monk
 
     monkeypatch.setattr(gui, "extract", unreadable)
     _read_pack(app, tmp_path / "pack.zip")
-    page = gui.ChapterList(app, tmp_path / "pack.zip")
+    page = gui.ChapterList(app, tmp_path / "pack.zip", app.root)
     page._drain()
 
     assert "no outline" in page.status.cget("text")
@@ -1858,7 +1995,7 @@ def test_a_pack_that_will_not_be_read_says_so(app: gui.App, three_chapters, monk
 
 
 def test_the_chapter_window_lists_the_chapters(app: gui.App, three_chapters) -> None:
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._measure()
     page._drain()
 
@@ -1876,18 +2013,19 @@ def test_the_parts_are_drawn_rather_than_built(app: gui.App, three_chapters, mon
     )
     monkeypatch.setattr(gui, "extract", lambda pack, level="chapter": many)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
 
     assert len(page.rows.get_children()) == 1000
     assert page.rows.winfo_children() == []
 
 
 def test_clicking_a_row_s_tick_leaves_it_out(app: gui.App, three_chapters) -> None:
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._toggle(1)
 
     assert page.keep[1].get() is False
     assert page.rows.set("1", "keep") == "☐"
+    assert app.dropped == {2}, "the tick answers at once: the card has no Close button"
     page._close()
     assert app.dropped == {2}
 
@@ -1915,7 +2053,7 @@ def test_listening_to_a_part_says_so_in_its_own_window(
 ) -> None:
     started = _playback(app, monkeypatch, tmp_path)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._play(1)
     assert page.play_button.instate(["disabled"]), "the part is still being rendered"
     page._drain()
@@ -1931,7 +2069,7 @@ def test_the_button_stops_the_part_that_is_playing(
 ) -> None:
     started = _playback(app, monkeypatch, tmp_path)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._play(0)
     page._drain()
     page._play_or_stop()
@@ -1947,7 +2085,7 @@ def test_a_second_part_stops_the_one_before_it(
 ) -> None:
     started = _playback(app, monkeypatch, tmp_path)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._play(0)
     page._drain()
     page._play(1)
@@ -1964,7 +2102,7 @@ def test_a_part_that_ran_to_its_end_gives_the_button_back(
 ) -> None:
     started = _playback(app, monkeypatch, tmp_path)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._play(0)
     page._drain()
     assert page.play_button.cget("text") == app.t("chapters_stop")
@@ -1980,7 +2118,7 @@ def test_closing_the_window_stops_the_part_that_was_playing(
 ) -> None:
     started = _playback(app, monkeypatch, tmp_path)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._play(0)
     page._drain()
     page._close()
@@ -2018,7 +2156,7 @@ def test_a_part_that_will_not_play_says_why_under_the_cursor(
 
     monkeypatch.setattr(gui.chapters, "render_preview", refuse)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._render(page.info[0], page.book.chapters[0])
     page._drain()
 
@@ -2036,7 +2174,7 @@ def test_unchecking_a_chapter_leaves_it_out_of_the_story(
     app.pack_var.set(str(tmp_path / "pack.zip"))
     app.out_var.set(str(tmp_path / "out"))
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page.keep[1].set(False)
     page._close()
     assert app.dropped == {2}, "the pack being chosen does not undo what was dropped from it"
@@ -2050,7 +2188,7 @@ def test_keeping_every_chapter_sends_no_selection(app: gui.App, three_chapters, 
     seen: list = []
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append(args) or 0)
 
-    gui.ChapterList(app, Path("/tmp/pack.zip"))._close()
+    gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)._close()
 
     (tmp_path / "pack.zip").write_bytes(b"PK")
     app.pack_var.set(str(tmp_path / "pack.zip"))
@@ -2072,7 +2210,7 @@ def test_choosing_a_cut_level_redraws_the_parts(
         gui, "extract", lambda pack, level="chapter": three_chapters if level == "chapter" else sentences
     )
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     assert [box.get() for box in page.keep] == [True, True, True]
     page.keep[0].set(False)
 
@@ -2091,7 +2229,7 @@ def test_the_chosen_cut_level_reaches_the_conversion(
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append(args) or 0)
     monkeypatch.setattr(gui.settings, "save", lambda options: None)
 
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     app._choose_cut("paragraph")
     page._close()
     assert app.options["cut"] == "paragraph"
@@ -2215,7 +2353,7 @@ def test_the_window_asks_about_the_audio_the_screen_and_the_parts_in_three_cards
     the teller's screen shows, and which parts of the book the story is made of."""
     main = [app.audio_card, app.display_card, app.chapters_card]
     assert [card.key for card in main] == ["page_audio", "page_display", "chapters"]
-    assert [card.cget("text").removesuffix("  +") for card in main] == [
+    assert [card.cget("text") for card in main] == [
         app.t("page_audio"),
         app.t("page_display"),
         app.t("chapters"),
@@ -2233,13 +2371,49 @@ def test_the_window_asks_about_the_audio_the_screen_and_the_parts_in_three_cards
             widget = widget.master
         return "outside"
 
-    for name in ("speech_box", "announce_box", "seconds_box", "autoplay_box", "pause_box"):
+    for name in ("speech_box", "announce_box", "seconds_box"):
         assert card_of(getattr(app, name)) == "audio", f"{name} is an audio choice"
     for name in ("crop_frame", "contrast_box", "cover_entry_box", "card_text_box", "negative_box"):
         assert card_of(getattr(app, name)) == "display", f"{name} is a display choice"
-    for name in ("cut_box", "chapters_button"):
+    for name in ("cut_box", "chapters_table", "autoplay_box", "pause_box"):
         assert card_of(getattr(app, name)) == "chapters", f"{name} is a chapter choice"
     assert card_of(app.format_box) == "outside", "the machine the story is for is not one of the three"
+
+
+def test_the_play_settings_stand_on_the_chapter_line(app: gui.App) -> None:
+    """Autoplay and the pause say how the parts play one after the other, so they stand
+    with the cut, on the line the card keeps in sight when it is folded."""
+    head = app.chapters_card.head
+    for name in ("cut_box", "autoplay_box", "pause_box"):
+        assert getattr(app, name).master is head, f"{name} stands on the line that never folds"
+    rows = {str(box.grid_info()["row"]) for box in (app.cut_box, app.autoplay_box, app.pause_box)}
+    assert rows == {"1"}, "one line, beside one another"
+
+
+def test_the_parts_are_drawn_inside_the_chapters_card(
+    app: gui.App, three_chapters, tmp_path
+) -> None:
+    """Opening the chapters card draws the table in the card itself, and shutting it
+    gives up the pack and the part it was listening to."""
+    pack = tmp_path / "pack.zip"
+    pack.write_bytes(b"")
+    app.pack_var.set(str(pack))
+
+    app.chapters_card.toggle()
+    page = app.chapter_list
+    assert page is not None, "opening the card reads the pack"
+    assert page.frame.master is app.chapters_table
+    assert app.chapters_table.master is app.chapters_card.body, "the table is in the card, not a window"
+    assert page.rows.grid_info(), "the table stands in the card's body"
+
+    hint = app._labels["chapters_hint"]
+    assert int(hint.grid_info()["row"]) > int(app.chapters_table.grid_info()["row"]), (
+        "the help reads under the table it is about"
+    )
+
+    app.chapters_card.toggle()
+    assert app.chapter_list is None, "shutting the card gives the pack up"
+    assert not page.frame.winfo_exists(), "and the table with it"
 
 
 def test_a_card_folds_away_under_its_own_title(app: gui.App) -> None:
@@ -2247,14 +2421,29 @@ def test_a_card_folds_away_under_its_own_title(app: gui.App) -> None:
     opens on; a section's fields are there, only hidden under the line that names it."""
     card = app.audio_card
     assert not card.open and card.body.winfo_manager() == "", "the window opens with the cards shut"
-    assert card.cget("text").endswith("+")
+    assert card.mark.cget("text") == "+"
 
     card.toggle()
     assert card.body.winfo_manager() == "pack", "the fields under the title are shown"
-    assert card.cget("text").endswith("−")
+    assert card.mark.cget("text") == "−"
 
     card.toggle()
     assert card.body.winfo_manager() == "", "and folded away again"
+
+
+def test_the_fold_button_is_a_bordered_button(app: gui.App) -> None:
+    """The mark is aimed at, so it is a button with a border of its own and not a
+    character written into the card's title."""
+    mark = app.audio_card.mark
+    assert mark.grid_info(), "it stands at the end of the card's own line"
+    assert mark.cget("style") == "Fold.TButton"
+
+    def themed(option: str) -> str:
+        return str(app.root.tk.call("ttk::style", "configure", "Fold.TButton", option))
+
+    assert themed("-relief") == "solid", "the mark has a contour of its own"
+    assert int(themed("-borderwidth")) == 1
+    assert app.audio_card.cget("text") == app.t("page_audio"), "the title carries no mark"
 
 
 def test_the_title_band_is_what_opens_a_card(app: gui.App) -> None:
@@ -2264,18 +2453,52 @@ def test_the_title_band_is_what_opens_a_card(app: gui.App) -> None:
     assert not app.audio_card.open
 
 
-def test_opening_a_card_folds_the_ones_that_would_not_fit(app: gui.App, monkeypatch) -> None:
-    """A window taller than the screen is not scrolled or shrunk: Tk cuts what hangs
-    past its bottom, which is where the buttons and the log are."""
-    monkeypatch.setattr(app, "_needed_height", lambda: 4000)
-    monkeypatch.setattr(app, "_fit_window", lambda: None)
+def test_a_field_inside_an_open_card_does_not_fold_it(app: gui.App) -> None:
+    """A click on one of the card's own fields is a click on the field."""
+    app.audio_card.open_body()
+    app._labels["speech_label"].event_generate("<Button-1>")
+    assert app.audio_card.open
+
+
+def test_opening_a_card_keeps_the_other_cards_open(app: gui.App) -> None:
+    """Two sections open at once is what the window is for: nothing the user opened is
+    folded away to make room for the one they are opening now."""
     app.audio_card.open_body()
     app.chapters_card.open_body()
 
     app.display_card.toggle()
 
-    assert app.display_card.open, "the card that was asked for stays open"
-    assert not app.audio_card.open and not app.chapters_card.open, "the others gave their room away"
+    assert app.display_card.open and app.audio_card.open and app.chapters_card.open
+
+
+def test_a_window_taller_than_the_screen_is_kept(app: gui.App, monkeypatch) -> None:
+    """The window is given the height its open sections need, and is dragged to read
+    what hangs past an edge."""
+    asked: list[str] = []
+    monkeypatch.setattr(app.root, "geometry", lambda spec="": asked.append(spec))
+    monkeypatch.setattr(app.root, "winfo_reqheight", lambda: 4000)
+
+    app._fit_window()
+
+    width, height = asked[-1].split("+")[0].split("x")
+    assert int(height) == 4000, "the window is not cut to the screen"
+    assert int(width) <= app.root.winfo_screenwidth()
+
+
+def test_the_window_is_dragged_by_the_space_around_its_fields(app: gui.App, monkeypatch) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(app.root, "geometry", lambda spec="": asked.append(spec))
+
+    app._paths_line.event_generate("<ButtonPress-1>", rootx=320, rooty=180)
+    app._paths_line.event_generate("<B1-Motion>", rootx=320, rooty=180)
+    app._paths_line.event_generate("<ButtonRelease-1>")
+
+    assert asked and asked[-1].startswith("+"), "the line under the buttons is a handle"
+
+    asked.clear()
+    app.save_button.event_generate("<ButtonPress-1>", rootx=320, rooty=180)
+    app.save_button.event_generate("<B1-Motion>", rootx=320, rooty=180)
+    assert not asked, "a button is pressed, not held"
 
 
 def test_a_wheel_that_is_not_turning_draws_nothing(app: gui.App) -> None:
@@ -2292,6 +2515,38 @@ def test_the_wheel_stands_as_tall_as_the_button_it_answers(app: gui.App) -> None
     app.root.update()
     assert app.progress.winfo_height() >= app.save_button.winfo_height()
     assert app.progress.winfo_y() >= app.save_button.winfo_y()
+    assert app.progress.winfo_width() >= app.progress.winfo_reqwidth(), "the wheel is not squeezed away"
+
+
+def test_a_narrow_window_shrinks_the_format_box_not_the_buttons(app: gui.App, monkeypatch) -> None:
+    """The line that writes the story is the widest thing in the window. On a screen
+    narrower than it asks for, the format box is the field that gives ground."""
+    monkeypatch.setattr(app.root, "winfo_screenwidth", lambda: 900)
+    app._fit_window()
+    app.root.update()
+    assert app.root.winfo_width() <= 900
+    for name in ("test_button", "options_button", "save_button", "progress"):
+        widget = getattr(app, name)
+        assert widget.winfo_width() >= widget.winfo_reqwidth(), f"{name} keeps its size"
+    assert app.format_box.winfo_width() < app.format_box.winfo_reqwidth(), "the box gives ground"
+
+
+def test_a_small_screen_shrinks_the_title_card_not_the_buttons(app: gui.App, monkeypatch) -> None:
+    """The top line carries the title card, the pick buttons and the story language. On a
+    screen narrower than the line asks for, the card is what gives ground - its words wrap
+    inside it - and nothing the user aims at is pushed out of the window."""
+    monkeypatch.setattr(app.root, "winfo_screenwidth", lambda: 1024)
+    app._fit_window()
+    app.root.update()
+    assert app.bar.winfo_width() < gui.BAR_WIDTH, "the card gives ground"
+    assert app.bar.winfo_width() >= gui.BAR_MIN_WIDTH, "but keeps its mark and its controls"
+    picks = app._labels["browse_zip"].master
+    for widget in (picks, app.story_language_box, app.log_button):
+        assert widget.winfo_width() >= widget.winfo_reqwidth(), f"{widget.winfo_class()} keeps its size"
+    assert picks.winfo_rootx() >= app.bar.winfo_rootx() + app.bar.winfo_width(), "nothing overlaps"
+    assert picks.winfo_rootx() + picks.winfo_width() <= app.root.winfo_rootx() + app.root.winfo_width(), (
+        "the buttons stay inside the window"
+    )
 
 
 def test_the_card_is_lettered_on_two_lines(app: gui.App) -> None:
@@ -2408,7 +2663,7 @@ def test_a_book_cut_below_its_chapters_reads_on(app: gui.App, three_chapters, mo
         gui, "extract", lambda pack, level="chapter": three_chapters if level == "chapter" else sentences
     )
 
-    gui.ChapterList(app, Path("/tmp/pack.zip"))
+    gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     assert app.options["autoplay"] is False
     app._choose_cut("sentence")
     assert app.options["autoplay"] is True
@@ -2466,7 +2721,7 @@ def test_the_words_on_screen_recut_the_chapters_window_open_under_them(
     app: gui.App, three_chapters, monkeypatch
 ) -> None:
     monkeypatch.setattr(gui.settings, "save", lambda options: None)
-    page = gui.ChapterList(app, Path("/tmp/pack.zip"))
+    page = gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     page._measure = lambda: None
     assert app.chapter_list is page, "the window knows the list it has open"
 
@@ -2477,7 +2732,7 @@ def test_the_words_on_screen_recut_the_chapters_window_open_under_them(
     assert page.cut == "sentence", "the window lists the parts the run will cut"
     assert app.cut_box.get() == app.t("cut_sentence"), "and the box above it shows that cut"
 
-    second = gui.ChapterList(app, Path("/tmp/other.zip"))
+    second = gui.ChapterList(app, Path("/tmp/other.zip"), app.root)
     second._measure = lambda: None
     page._close()
     assert app.chapter_list is second, "an older window does not clear the one still open"
@@ -2709,7 +2964,7 @@ def test_a_pack_the_window_cannot_open_is_reported(app: gui.App, monkeypatch) ->
         raise DaisyPackError("no DAISY pack in that folder")
 
     monkeypatch.setattr(gui, "open_pack", refuse)
-    gui.ChapterList(app, Path("/tmp/pack.zip"))
+    gui.ChapterList(app, Path("/tmp/pack.zip"), app.root)
     assert "no DAISY pack" in app.log_view.get("1.0", "end")
 
 

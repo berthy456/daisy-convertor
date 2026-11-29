@@ -211,6 +211,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "as they are, more than 1 separates them, less than 1 brings them together (0.5 to 2)",
     )
     speech.add_argument(
+        "--card-luminosity",
+        type=float,
+        default=None,
+        metavar="FACTOR",
+        help="lift the whole cover up or bring it down on every card picture: 1 leaves it as it is, "
+        "more than 1 brightens it, less than 1 darkens it (0.5 to 1.5)",
+    )
+    speech.add_argument(
         "--language",
         choices=sorted(LANGUAGES),
         help="language of the chapter cards and the voice that reads them; by default the book's own, "
@@ -348,6 +356,7 @@ def announce_options(args: argparse.Namespace) -> Announce:
         read_speed=args.read_speed or saved["read_speed"],
         read_expression=args.read_expression or saved["read_expression"],
         contrast=saved["card_contrast"] if args.card_contrast is None else args.card_contrast,
+        luminosity=saved["card_luminosity"] if args.card_luminosity is None else args.card_luminosity,
     )
 
 

@@ -46,6 +46,7 @@ DEFAULTS: dict = {
     "card_number_at": "top_right",
     "card_title_at": "top_left",
     "card_contrast": 1.0,
+    "card_luminosity": 1.0,
     "card_negative": False,
     # Whether anyone ever ticked the bar box. A settings file written by a version
     # that had its own default for it carries that default, not a choice, so an

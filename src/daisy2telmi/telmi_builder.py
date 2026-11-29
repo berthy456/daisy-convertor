@@ -108,6 +108,9 @@ class Announce:
     # How far apart the cover's lights and shadows are drawn: a teller's screen shows
     # far fewer greys than the one a cover was picked out on.
     contrast: float = 1.0
+    # How high or low the whole cover is drawn: a dark cover disappears on a small
+    # screen, a washed-out one loses its shadows.
+    luminosity: float = 1.0
     engine: str = tts.AUTO
     voice: str | None = None
     command: str | None = None
@@ -643,6 +646,7 @@ def build_story(
                     view,
                     grey,
                     announce.contrast if announce is not None else 1.0,
+                    announce.luminosity if announce is not None else 1.0,
                     lettered,
                     number_at,
                     title_at,

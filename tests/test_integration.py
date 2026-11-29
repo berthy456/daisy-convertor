@@ -349,6 +349,34 @@ def test_the_card_contrast_comes_from_the_flag_or_from_the_saved_slider(tmp_path
 
 @requires_pack
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_the_card_luminosity_comes_from_the_flag_or_from_the_saved_slider(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    cover = tmp_path / "ramp.png"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "nullsrc=s=300x300,geq=lum='64+127*X/W':cb=128:cr=128",
+            "-frames:v", "1", str(cover),
+        ],
+        check=True,
+    )
+
+    def card(name: str, *flag: str) -> bytes:
+        out = tmp_path / name
+        assert main([str(PACK), str(out), "--cover", str(cover), *flag]) == 0
+        return (_story(out) / images.TITLE_IMAGE).read_bytes()
+
+    flat = card("flat")
+    lifted = card("lifted", "--card-luminosity", "1.4")
+    assert flat != lifted, "the flag moves the whole cover up"
+
+    settings.save({"card_luminosity": 1.4})
+    assert card("saved") == lifted, "the slider's saved value reaches a run with no flag"
+    assert card("overridden", "--card-luminosity", "1") == flat, "the flag still outranks it"
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_a_preview_writes_one_playable_file_per_chapter(tmp_path: Path) -> None:
     listen = tmp_path / "listen"
     assert main(["--preview", str(listen), str(PACK)]) == 0

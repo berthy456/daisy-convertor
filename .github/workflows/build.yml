@@ -240,8 +240,8 @@ jobs:
           # The Lunii archive the AppImage writes is an input too: reading one back is
           # how a Lunii pack is opened, and story_reader is imported inside the
           # function that needs it, which a frozen build can drop.
-          ./squashfs-root/AppRun "$GITHUB_WORKSPACE/gon-ruby-mp3.zip" /tmp/appimage-story --format lunii --announce off
-          archive=$(ls /tmp/appimage-story/*-lunii.zip)
+          ./squashfs-root/AppRun "$GITHUB_WORKSPACE/gon-ruby-mp3.zip" /tmp/appimage-lunii --format lunii --announce off
+          archive=$(ls /tmp/appimage-lunii/*-lunii.zip)
           ./squashfs-root/AppRun "$archive" /tmp/appimage-back --announce off
           count=$(ls /tmp/appimage-back/*/audios/s*.mp3 | wc -l)
           [ "$count" -eq 6 ] || { echo "expected 6 scene clips, found $count"; exit 1; }

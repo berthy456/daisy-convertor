@@ -311,3 +311,20 @@ def test_the_zipped_pack_is_not_named_after_the_tag_that_zipped_it(tmp_path: Pat
     assert main([str(first / "ごんぎつね-daisy2.zip"), str(second), "--announce", "off"]) == 0
     story = next(second.iterdir())
     assert story.name.startswith("_00_story_")
+
+
+@requires_pack
+@requires_ffmpeg
+def test_an_archive_without_a_folder_of_its_own_is_named_after_itself(tmp_path: Path) -> None:
+    """A pack whose files sit at the archive's root has no folder to fall back to, so
+    its own name is used - never the temporary folder it was unpacked into."""
+    with zipfile.ZipFile(PACK) as source:
+        flat = tmp_path / "gon-flat.zip"
+        with zipfile.ZipFile(flat, "w") as out:
+            for name in source.namelist():
+                if not name.endswith("/"):
+                    out.writestr(name.split("/", 1)[-1], source.read(name))
+    out_dir = tmp_path / "out"
+    assert main([str(flat), str(out_dir), "--announce", "off"]) == 0
+    story = next(out_dir.iterdir())
+    assert story.name.startswith("_00_gon-flat_")

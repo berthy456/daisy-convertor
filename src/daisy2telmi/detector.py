@@ -6,7 +6,7 @@ import json
 import tempfile
 import zipfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterator
 
@@ -19,12 +19,17 @@ class DaisyPackError(RuntimeError):
 
 @dataclass(frozen=True)
 class DaisyPack:
-    """A located pack. `root` is the folder holding every file the book links to."""
+    """A located pack. `root` is the folder holding every file the book links to.
+
+    `folder` is that folder's name as the user sees it, or None when an archive holds
+    its files at the root: there the only readable name is the archive's own.
+    """
 
     root: Path
     ncc: Path | None = None
     opf: Path | None = None
     ncx: Path | None = None
+    folder: str | None = None
 
     @property
     def toc_file(self) -> Path | None:
@@ -156,8 +161,14 @@ def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
     archive.extractall(dest, members=kept)
 
 
-def _story_pack(root: Path, layout: str) -> StoryPack:
-    return StoryPack(root=root, layout=layout, cover=_story_cover(root, layout))
+def _folder_name(root: Path, base: Path) -> str | None:
+    """The name of `root` inside `base`, or None when `root` is `base` itself."""
+    inner = root.relative_to(base)
+    return None if str(inner) == "." else inner.name
+
+
+def _story_pack(root: Path, layout: str, folder: str | None = None) -> StoryPack:
+    return StoryPack(root=root, layout=layout, cover=_story_cover(root, layout), folder=folder)
 
 
 @contextmanager
@@ -171,9 +182,9 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                 raise DaisyPackError(
                     f"no table of contents (ncc.html or *.ncx) found under {path}"
                 )
-            yield _story_pack(*story)
+            yield _story_pack(*story, folder=story[0].name)
             return
-        yield pack
+        yield replace(pack, folder=pack.root.name)
         return
 
     if path.is_file() and path.suffix.lower() in {".zip", ".epub"}:
@@ -190,9 +201,9 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                     raise DaisyPackError(
                         f"no table of contents (ncc.html or *.ncx) found inside {path}"
                     )
-                yield _story_pack(*story)
+                yield _story_pack(*story, folder=_folder_name(story[0], Path(tmp)))
                 return
-            yield pack
+            yield replace(pack, folder=_folder_name(pack.root, Path(tmp)))
         return
 
     raise DaisyPackError(f"input is neither a folder nor a .zip or .epub archive: {path}")

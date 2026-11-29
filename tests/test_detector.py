@@ -110,6 +110,29 @@ def test_open_pack_reads_a_zip(tmp_path: Path) -> None:
         assert (pack.root / "ncc.html").read_text(encoding="utf-8").startswith("<?xml")
 
 
+def test_a_pack_is_named_after_the_folder_it_lives_in(tmp_path: Path) -> None:
+    source = tmp_path / "book"
+    write_pack(source, opf=True)
+    archive = tmp_path / "book.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for file in sorted(source.rglob("*")):
+            zf.write(file, file.relative_to(source.parent))
+    with open_pack(source) as folder, open_pack(archive) as packed:
+        assert folder.folder == "book"
+        assert packed.folder == "book"
+
+
+def test_an_archive_holding_its_files_at_the_root_has_no_folder_of_its_own(tmp_path: Path) -> None:
+    source = tmp_path / "book"
+    write_pack(source, opf=True)
+    archive = tmp_path / "book.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for file in sorted(source.rglob("*")):
+            zf.write(file, file.relative_to(source))
+    with open_pack(archive) as pack:
+        assert pack.folder is None
+
+
 def test_open_pack_reads_an_epub(tmp_path: Path) -> None:
     """An .epub is a .zip whose outline is an NCX, so the same reader takes it."""
     source = tmp_path / "book"

@@ -1030,6 +1030,7 @@ async function buildPack() {
       : format === "daisy2"
         ? await buildDaisyZip(entries, progress, { cut, drop: [...dropped], version: VERSION })
         : await buildStoryZip(entries, silentMp3, progress, {
+            pack: source.name,
             cover,
             zoom,
             focus,

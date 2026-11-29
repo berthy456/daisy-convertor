@@ -138,9 +138,9 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // A story folder already named after its story keeps that name, so re-converting one
   // lands where the player already lists it. The pack's own folder is the fallback: the
   // archive this tool writes carries a format tag that is not part of the book's name.
-  const dirName = book.storyDir?.endsWith(uuid)
-    ? book.storyDir
-    : storyDirName(book.title, uuid, 0, "", book.storyDir ?? "");
+  // An archive with its files at the root has no folder, so its name is all there is.
+  const own = book.storyDir ?? (options.pack ?? "").replace(/\.[^.]*$/, "");
+  const dirName = own.endsWith(uuid) ? own : storyDirName(book.title, uuid, 0, "", own);
   const byline = book.author || book.narrator || "";
   const byName = new Map(entries.map((entry) => [normalizePath(entry.name), entry]));
   const bytesOfSrc = (src) => byName.get(src).data;

@@ -23,7 +23,7 @@ Python 3.11+. ffmpeg must be on `PATH` (`winget install Gyan.FFmpeg`, `brew inst
 daisy-convertor <pack> [output-folder]
 ```
 
-No arguments opens the GUI, and `-v` alone opens it with its log frame carrying every line the converter writes, ffmpeg's own command lines included. The output folder is a parent: inside it the story gets Telmi's `<category>_<age>_<title>_<uuid>` name, unless the path already has that name. The title is normalized the way Telmi-Sync normalizes it, so a title outside the Latin alphabet leaves nothing: the folder the pack lives in is used then, and `story` when that leaves nothing either.
+No arguments opens the GUI, and `-v` alone opens it with its log frame carrying every line the converter writes, ffmpeg's own command lines included. The output folder is a parent: inside it the story gets Telmi's `<category>_<age>_<title>_<uuid>` name, unless the path already has that name. The title is normalized the way Telmi-Sync normalizes it, so a title outside the Latin alphabet leaves nothing: the folder the pack lives in is used then — the archive's own name when it holds its files at its root — and `story` when that leaves nothing either.
 
 | Exit | Meaning |
 | :--- | :--- |
@@ -456,7 +456,7 @@ Builds:
 - **The drawn card label is uppercase.** `src/daisy2telmi/images.py` letters it with Arimo for the eight Latin-script languages plus accented letters, with Noto Sans Arabic for Arabic and with Noto Sans SC for Chinese and Japanese; a word in a script none of the three carries leaves the card its bare number.
 - **A sentence picture needs letters one of the three typefaces has.** They add lower case and accents, and cover Greek and Cyrillic too; a sentence in a script none of them carries — Hangul or Hebrew, for instance — gets no picture, only its audio. A sentence left with nothing but punctuation by that filter gets no picture either.
 - **A Merlin title longer than 66 bytes is shortened.** A DAISY or epub heading runs past the card's title field — an article name or a full subtitle does it on its own — and the words past it are dropped with an ellipsis, as the card's own screen would show them.
-- **A non-Latin title names the folder after the pack.** `stringNormalizeFileName` keeps only `a-zA-Z0-9-.`, so *ごんぎつね* normalizes to nothing; the converter then names the folder after the folder the pack lives in, and `story` when that normalizes to nothing too. Telmi-Sync's own naming would leave `_00_ _<uuid>`; `metadata.json` keeps the real title either way.
+- **A non-Latin title names the folder after the pack.** `stringNormalizeFileName` keeps only `a-zA-Z0-9-.`, so *ごんぎつね* normalizes to nothing; the converter then names the folder after the folder the pack lives in, or after the archive when it holds its files at its root, and `story` when that normalizes to nothing too. Telmi-Sync's own naming would leave `_00_ _<uuid>`; `metadata.json` keeps the real title either way.
 - **Chapter granularity is fixed.** A pack with a single flat heading level becomes one chapter; there is no option to split on `h2`.
 - **No resume or bookmarking.** Telmi has no position concept in this format, so a listener restarts at chapter 1.
 - **The web page does not re-encode.** It joins MP3 frame data, so audio keeps the source sample rate and bitrate, and each source file's encoder padding survives (about 0.1 s per file). The player resamples, so it plays. Use the CLI when the audio has to meet the 44100 Hz / 64–192 kbps range exactly.

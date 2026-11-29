@@ -435,6 +435,14 @@ test("the DAISY pack this page writes is not named after the tag that zipped it"
   assert.ok(story.dirName.startsWith("_00_story_"), story.dirName);
 });
 
+test("an archive with no folder of its own is named after itself", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const entries = (await pack("gon-ruby-mp3.zip")).map((entry) => ({ ...entry, name: entry.name.replace(/^[^/]+\//, "") }));
+  const story = await buildStoryZip(entries, silent, () => {}, { pack: "gon-flat.zip" });
+
+  assert.ok(story.dirName.startsWith("_00_gon-flat_"), story.dirName);
+});
+
 test("a story cut at sentences uses the timings it ships", async () => {
   const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
   const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);

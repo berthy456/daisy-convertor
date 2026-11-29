@@ -1,0 +1,297 @@
+"""Reading a story pack back in, against synthetic story folders; no ffmpeg."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PIL import Image
+
+from daisy2telmi import story_reader
+from daisy2telmi.detector import StoryPack
+from daisy2telmi.extractor import CUT_LEVELS, extract
+from daisy2telmi.telmi_builder import story_uuid
+
+UUID = "fe3ea2d2-4b0d-55eb-b18a-9a4d143ae318"
+DESCRIPTION = (
+    "Author: 新美南吉 - Narrator: 持田怜香 - Publisher: ATDO - Language: ja\n"
+    "- 一 (1/2)\n- 二 (2/2)"
+)
+
+
+def stage(image: str | None, audio: str, ok: dict | None, home: dict | None) -> dict:
+    return {
+        "image": image,
+        "audio": audio,
+        "ok": ok,
+        "home": home,
+        "control": {"ok": True, "home": True, "autoplay": False},
+    }
+
+
+NODES = {
+    "startAction": {"action": "m", "index": 0},
+    "stages": {
+        "m0": stage("m0.png", "c0.mp3", {"action": "s0", "index": 0}, None),
+        "s0": stage(None, "s0.mp3", {"action": "m", "index": 1}, {"action": "m", "index": 0}),
+        "m1": stage("m1.png", "c1.mp3", {"action": "s1", "index": 0}, None),
+        "s1": stage(None, "s1.mp3", None, {"action": "m", "index": 1}),
+    },
+    "actions": {
+        "m": [{"stage": "m0"}, {"stage": "m1"}],
+        "s0": [{"stage": "s0"}],
+        "s1": [{"stage": "s1"}],
+    },
+}
+
+NOTES = {
+    "m0": {"title": "m0", "notes": "一"},
+    "s0": {"title": "一", "notes": ""},
+    "m1": {"title": "m1", "notes": "二"},
+    "s1": {"title": "二", "notes": ""},
+}
+
+SRT = """1
+00:00:00,000 --> 00:00:02,500
+一
+
+2
+00:00:02,500 --> 00:00:05,000
+二
+"""
+
+LRC = """[ti:一]
+[au:新美南吉]
+[00:00.00]一
+[00:02.50]二
+"""
+
+
+def write_story(root: Path, nodes: dict = NODES, notes: dict = NOTES) -> Path:
+    """A Telmi-layout story folder, with the files the layout names beside its graph."""
+    (root / "audios").mkdir(parents=True, exist_ok=True)
+    (root / "images").mkdir(parents=True, exist_ok=True)
+    (root / "text").mkdir(parents=True, exist_ok=True)
+    (root / "metadata.json").write_text(
+        json.dumps(
+            {"title": "ごんぎつね", "uuid": UUID, "image": "cover.png", "description": DESCRIPTION},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (root / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+    (root / "notes.json").write_text(json.dumps(notes, ensure_ascii=False), encoding="utf-8")
+    for name in ("title.mp3", "cover.png", "title.png"):
+        (root / name).write_bytes(b"x")
+    for key, stage in nodes["stages"].items():
+        if stage["audio"]:
+            (root / "audios" / stage["audio"]).write_bytes(b"x")
+        if stage["image"]:
+            (root / "images" / stage["image"]).write_bytes(b"x")
+    (root / "text" / "s0.srt").write_text(SRT, encoding="utf-8")
+    (root / "text" / "s0.lrc").write_text(LRC, encoding="utf-8")
+    return root
+
+
+def pack_of(root: Path, layout: str = "telmi") -> StoryPack:
+    return StoryPack(root=root, layout=layout, cover=root / "cover.png")
+
+
+def test_a_telmi_story_reads_back_as_its_parts(tmp_path: Path) -> None:
+    story = write_story(tmp_path)
+    book = extract(pack_of(story))
+
+    assert book.title == "ごんぎつね"
+    assert book.author == "新美南吉"
+    assert book.narrator == "持田怜香"
+    assert book.publisher == "ATDO"
+    assert book.language == "ja"
+    assert book.identifier == UUID
+    assert [chapter.title for chapter in book.chapters] == ["一", "二"]
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == ["s0.mp3", "s1.mp3"]
+    assert all(len(chapter.segments) == 1 for chapter in book.chapters)
+    assert book.front_matter[0].src.name == "title.mp3"
+
+
+def test_the_story_keeps_its_own_id_when_it_is_written_out_again(tmp_path: Path) -> None:
+    assert story_uuid(extract(pack_of(write_story(tmp_path)))) == UUID
+
+
+def test_a_story_cut_at_sentences_uses_the_timings_it_ships(tmp_path: Path) -> None:
+    story = write_story(tmp_path)
+    book = extract(pack_of(story), "sentence")
+
+    first, second = book.chapters[0].segments
+    assert (first.begin, first.end) == (0.0, 2.5)
+    assert (second.begin, second.end) == (2.5, 5.0)
+    assert all(segment.src.name == "s0.mp3" for segment in book.chapters[0].segments)
+    # The part with no text of its own stays one part.
+    assert len(book.chapters[1].segments) == 1
+
+
+def test_the_synced_text_a_story_ships_is_read_back_with_it(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path)))
+    chapter = book.chapters[0]
+
+    assert chapter.text == "一"
+    assert chapter.body == "一 二"
+    assert [span.text for span in chapter.spans] == ["一", "二"]
+    assert [span.end for span in chapter.spans] == [2.5, 5.0]
+
+
+def test_a_story_with_no_text_gives_the_same_parts_at_every_level(tmp_path: Path) -> None:
+    story = write_story(tmp_path)
+    (story / "text" / "s0.srt").unlink()
+    (story / "text" / "s0.lrc").unlink()
+    books = {level: extract(pack_of(story), level) for level in CUT_LEVELS}
+
+    assert {len(book.chapters) for book in books.values()} == {2}
+    assert books["chapter"].chapters[0].segments == books["sentence"].chapters[0].segments
+
+
+def test_a_story_that_only_reads_its_lyric_file_keeps_its_lines(tmp_path: Path) -> None:
+    story = write_story(tmp_path)
+    (story / "text" / "s0.srt").unlink()
+    book = extract(pack_of(story), "sentence")
+
+    lines = book.chapters[0].spans
+    assert [line.begin for line in lines] == [0.0, 2.5]
+    # A lyric file stamps the start of each line, so the last one plays to the end.
+    assert lines[-1].end is None
+
+
+def test_a_story_without_cards_takes_every_stage_as_a_part(tmp_path: Path) -> None:
+    nodes = {
+        "startAction": {"action": "a", "index": 0},
+        "stages": {
+            "a0": stage("0.png", "0.mp3", {"action": "a", "index": 1}, None),
+            "a1": stage("1.png", "1.mp3", None, None),
+        },
+        "actions": {"a": [{"stage": "a0"}, {"stage": "a1"}]},
+    }
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes={})))
+
+    assert [chapter.title for chapter in book.chapters] == ["Part 1", "Part 2"]
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == ["0.mp3", "1.mp3"]
+
+
+def test_a_story_whose_graph_loops_is_read_once(tmp_path: Path) -> None:
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["s1"]["ok"] = {"action": "m", "index": 0}
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    assert [chapter.title for chapter in book.chapters] == ["一", "二"]
+
+
+STORY_JSON = {
+    "format": "v1",
+    "version": 1,
+    "title": "ごんぎつね",
+    "description": DESCRIPTION,
+    "nightModeAvailable": True,
+    "stageNodes": [
+        {
+            "uuid": "cover",
+            "type": "cover",
+            "name": "ごんぎつね",
+            "image": "A1.png",
+            "audio": "A0.mp3",
+            "okTransition": {"actionNode": "m", "optionIndex": 0},
+            "homeTransition": None,
+        },
+        {
+            "uuid": "u0",
+            "type": "stage",
+            "name": "m0",
+            "image": "B1.png",
+            "audio": "B0.mp3",
+            "okTransition": {"actionNode": "s0", "optionIndex": 0},
+            "homeTransition": None,
+        },
+        {
+            "uuid": "u1",
+            "type": "stage",
+            "name": "s0",
+            "image": None,
+            "audio": "C0.mp3",
+            "okTransition": {"actionNode": "m", "optionIndex": 1},
+            "homeTransition": {"actionNode": "m", "optionIndex": 0},
+        },
+        {
+            "uuid": "u2",
+            "type": "stage",
+            "name": "m1",
+            "image": "D1.png",
+            "audio": "D0.mp3",
+            "okTransition": {"actionNode": "s1", "optionIndex": 0},
+            "homeTransition": None,
+        },
+        {
+            "uuid": "u3",
+            "type": "stage",
+            "name": "s1",
+            "image": None,
+            "audio": "E0.mp3",
+            "okTransition": None,
+            "homeTransition": {"actionNode": "m", "optionIndex": 1},
+        },
+    ],
+    "actionNodes": [
+        {"id": "m", "name": "menu", "options": ["u0", "u2"]},
+        {"id": "s0", "name": "s0", "options": ["u1"]},
+        {"id": "s1", "name": "s1", "options": ["u3"]},
+    ],
+}
+
+
+def write_studio_archive(root: Path) -> Path:
+    (root / "assets").mkdir(parents=True, exist_ok=True)
+    (root / "story.json").write_text(json.dumps(STORY_JSON), encoding="utf-8")
+    (root / "thumbnail.png").write_bytes(b"x")
+    for node in STORY_JSON["stageNodes"]:
+        for asset in (node["image"], node["audio"]):
+            if asset:
+                (root / "assets" / asset).write_bytes(b"x")
+    return root
+
+
+def test_a_studio_archive_reads_back_as_the_same_story(tmp_path: Path) -> None:
+    archive = write_studio_archive(tmp_path)
+    book = extract(pack_of(archive, "studio"))
+
+    assert book.title == "ごんぎつね"
+    assert book.author == "新美南吉"
+    assert [chapter.title for chapter in book.chapters] == ["一", "二"]
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == ["C0.mp3", "E0.mp3"]
+    assert book.front_matter[0].src.name == "A0.mp3"
+
+
+def test_a_studio_archive_names_its_parts_after_the_graph_when_it_lists_none(tmp_path: Path) -> None:
+    archive = write_studio_archive(tmp_path)
+    story = json.loads((archive / "story.json").read_text(encoding="utf-8"))
+    story["description"] = "A story told without a part list."
+    (archive / "story.json").write_text(json.dumps(story, ensure_ascii=False), encoding="utf-8")
+    book = extract(pack_of(archive, "studio"))
+
+    # The stage names are the graph's own, so they are no title to read off.
+    assert [chapter.title for chapter in book.chapters] == ["Part 1", "Part 2"]
+
+
+def draw(path: Path, size: tuple[int, int]) -> None:
+    Image.new("RGB", size).save(path)
+
+
+def test_a_story_says_which_player_its_pictures_were_drawn_for(tmp_path: Path) -> None:
+    story = write_story(tmp_path)
+    draw(story / "title.png", (640, 480))
+    assert story_reader.player_of(pack_of(story)) == "telmi"
+
+    draw(story / "title.png", (320, 212))
+    assert story_reader.player_of(pack_of(story)) == "flam"
+
+    draw(story / "title.png", (320, 240))
+    assert story_reader.player_of(pack_of(story)) == "lunii"
+
+
+def test_a_studio_archive_is_always_a_lunii_story(tmp_path: Path) -> None:
+    assert story_reader.player_of(pack_of(write_studio_archive(tmp_path), "studio")) == "lunii"

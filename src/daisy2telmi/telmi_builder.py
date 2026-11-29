@@ -212,8 +212,18 @@ def card_language(announce: Announce | None, book: Book) -> tuple[str, str]:
     return story_language(book.language, language_sample(book), fallback)
 
 
+_UUID_TEXT = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
 def story_uuid(book: Book) -> str:
-    """Stable per book, so re-converting the same pack yields the same story id."""
+    """Stable per book, so re-converting the same pack yields the same story id.
+
+    A pack that already names its story with a uuid keeps it: a story read back in
+    then lands in the folder the player already knows, instead of beside it.
+    """
+    named = book.identifier.strip() if isinstance(book.identifier, str) else ""
+    if _UUID_TEXT.fullmatch(named):
+        return named.lower()
     seed = book.identifier or f"{book.title}|{book.author or ''}|{len(book.chapters)}"
     return str(uuid.uuid5(_UUID_NAMESPACE, seed))
 

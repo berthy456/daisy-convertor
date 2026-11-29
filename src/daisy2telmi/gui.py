@@ -29,9 +29,9 @@ from pathlib import Path
 from tkinter import font as tkfont, messagebox, ttk
 from urllib.parse import quote_plus
 
-from . import __version__, audio, chapters, covers, emulator, images, settings, tts
-from .cli import CAPTION_FORMATS, CARD_FORMATS, FORMATS, convert
-from .detector import DaisyPackError, open_pack
+from . import __version__, audio, chapters, covers, emulator, images, settings, story_reader, tts
+from .cli import CAPTION_FORMATS, CARD_FORMATS, FORMATS, PLAYER, convert
+from .detector import DaisyPackError, StoryPack, open_pack
 from .extractor import CUT_LEVELS, extract
 from .i18n import LANGUAGES, Language, text
 from .proc import NO_WINDOW
@@ -1995,6 +1995,7 @@ class App:
         cut level gives, which is what the window offers to cut at.
         """
         book = None
+        own_cover: Path | None = None
         try:
             with open_pack(pack) as opened:
                 books = {}
@@ -2003,6 +2004,12 @@ class App:
                         books[level] = extract(opened, level)
                     except Exception as exc:  # a level that reads badly must not hide the ones that read
                         log.warning("%s gives nothing cut at %s: %s", pack.name, level, exc)
+                if isinstance(opened, StoryPack):
+                    own_cover = opened.cover
+                    log.info(
+                        "already a story: its pictures were drawn for %s",
+                        PLAYER[story_reader.player_of(opened)],
+                    )
             book = books[min(books, key=CUT_LEVELS.index)] if books else None
         except Exception as exc:
             log.warning("nothing read from %s: %s", pack.name, exc)
@@ -2019,7 +2026,10 @@ class App:
             )
             self.events.put(("levels", job, chapters.describe_levels(books)))
         try:
-            found = None if typed or book is None else covers.find(book, dest)
+            # A story already carries the picture its cards were drawn over.
+            found = own_cover if own_cover is not None else (
+                None if typed or book is None else covers.find(book, dest)
+            )
         except Exception as exc:  # a suggestion is worth nothing here: it must never break the window
             log.warning("no cover lookup for %s: %s", pack.name, exc)
             found = None

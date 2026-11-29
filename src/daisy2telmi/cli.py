@@ -20,10 +20,11 @@ from . import (
     merlin,
     playlist,
     settings,
+    story_reader,
     tts,
 )
 from .chapters import ChapterError
-from .detector import DaisyPackError, open_pack
+from .detector import DaisyPackError, StoryPack, open_pack
 from .extractor import CUT_LEVELS, extract
 from .i18n import LANGUAGES, language
 from .lunii import LuniiError, write_studio_zip
@@ -385,6 +386,8 @@ def inspect(
     try:
         with open_pack(input_path) as pack:
             log.info("pack root: %s", pack.root)
+            if isinstance(pack, StoryPack):
+                log.info("already a story: its pictures were drawn for %s", PLAYER[story_reader.player_of(pack)])
             books = {level: extract(pack, level) for level in CUT_LEVELS}
             book = books[cut]
             if not book.chapters:
@@ -495,6 +498,8 @@ def convert(
         # The looked-up cover has to outlive the lookup: the cards are drawn below.
         with open_pack(input_path) as pack, tempfile.TemporaryDirectory(prefix="daisy-convertor-cover-") as scratch:
             log.info("pack root: %s", pack.root)
+            if isinstance(pack, StoryPack):
+                log.info("already a story: its pictures were drawn for %s", PLAYER[story_reader.player_of(pack)])
             book = extract(pack, cut)
             if not book.chapters:
                 log.error("no chapter with audio or text found in %s", input_path)
@@ -511,6 +516,10 @@ def convert(
             log.info("the cards will be written and spoken in %s: %s", language(code).name, source)
             if cover is None and find_cover:
                 cover = covers.find(book, Path(scratch) / "cover.jpg")
+            if cover is None and isinstance(pack, StoryPack) and pack.cover is not None:
+                # The story's cards were drawn over this picture already.
+                cover = pack.cover
+                log.info("cover: the story's own %s", cover.name)
             if drop:
                 book = chapters.drop_chapters(book, chapters.parse_selection(drop))
                 log.info("dropped %s: converting %d chapter(s)", drop, len(book.chapters))
@@ -518,10 +527,17 @@ def convert(
                 log.debug("  %s -> %s", chapter.title, [str(s.src.name) for s in chapter.segments])
             # A player shows the folder's name, so the packs without cards are named
             # after the book; the story formats keep Telmi's `<category>_<age>_<title>_<uuid>`.
+            # A story folder already named after its story keeps that name, so re-converting
+            # one lands where the player already lists it.
+            story_id = story_uuid(book)
             name = (
                 playlist.safe_name(book.title)
                 if fmt in NO_CARDS
-                else story_dir_name(book.title, story_uuid(book), fallback=input_path.stem)
+                else (
+                    pack.root.name
+                    if pack.root.name.endswith(story_id)
+                    else story_dir_name(book.title, story_id, fallback=input_path.stem)
+                )
             )
             target = output_dir if output_dir.name == name else output_dir / name
             if target.exists() and any(target.iterdir()) and not force:

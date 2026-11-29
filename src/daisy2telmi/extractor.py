@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 from lxml import etree
 
-from .detector import DaisyPack, DaisyPackError
+from .detector import DaisyPack, DaisyPackError, StoryPack
 
 log = logging.getLogger(__name__)
 
@@ -675,9 +675,18 @@ def extract(pack: DaisyPack, level: str = "chapter") -> Book:
     `chapter` follows the top TOC headings, `paragraph` every TOC heading, and
     `sentence` every mark the pack itself synced; a pack with no synced text
     gives the same parts at `sentence` as at `paragraph`, only silent cards.
+
+    A story pack is already cut: its parts are its stages, which story_reader
+    reads back into the same shape.
     """
     if level not in CUT_LEVELS:
         raise DaisyPackError(f"unknown cut level: {level}")
+
+    if isinstance(pack, StoryPack):
+        # Here rather than at the top of the module: story_reader builds on these types.
+        from .story_reader import read_story
+
+        return read_story(pack, level)
 
     entries, root = _toc_entries(pack)
     metadata = _ncc_meta(root)

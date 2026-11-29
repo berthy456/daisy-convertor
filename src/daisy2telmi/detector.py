@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import zipfile
 from contextlib import contextmanager
@@ -31,7 +32,20 @@ class DaisyPack:
         return self.ncc or self.ncx
 
 
-def _child_ci(directory: Path, name: str) -> Path | None:
+@dataclass(frozen=True)
+class StoryPack(DaisyPack):
+    """A story this tool already wrote, read back in.
+
+    `layout` is which of the two story layouts the folder uses — Telmi's own, or the
+    STUdio archive a Lunii takes — and `cover` the picture it carries, which its cards
+    were drawn over.
+    """
+
+    layout: str = "telmi"
+    cover: Path | None = None
+
+
+def child_ci(directory: Path, name: str) -> Path | None:
     """Find a child file by name, ignoring case (packs vary by producer)."""
     wanted = name.lower()
     for entry in directory.iterdir():
@@ -46,13 +60,13 @@ def _scan(directory: Path, max_depth: int = _MAX_SEARCH_DEPTH) -> DaisyPack | No
     depth = 0
     while frontier and depth <= max_depth:
         for current in frontier:
-            ncc = _child_ci(current, "ncc.html")
+            ncc = child_ci(current, "ncc.html")
             ncx = next((p for p in sorted(current.glob("*.ncx")) if p.is_file()), None)
             if ncc is None and ncx is None:
                 continue
             # A 2.02 pack names its package document `package.opf`; a 3.x one and an
             # EPUB name it after the book, so any .opf beside the outline will do.
-            opf = _child_ci(current, "package.opf") or next(
+            opf = child_ci(current, "package.opf") or next(
                 (p for p in sorted(current.glob("*.opf")) if p.is_file()), None
             )
             return DaisyPack(root=current, ncc=ncc, opf=opf, ncx=ncx)
@@ -70,17 +84,48 @@ def detect(path: Path) -> DaisyPack | None:
 
 # Telmi-Sync's readStoryMetadata() deletes a story folder missing one of these files.
 _TELMI_MARKERS = ("metadata.json", "nodes.json", "title.mp3", "title.png")
+# STUdio's own archive: one JSON graph, and the assets it names.
+_STUDIO_MARKER = "story.json"
 
 
-def _is_telmi(names: set[str]) -> bool:
-    return all(marker in names for marker in _TELMI_MARKERS)
+def _story_layout(directory: Path) -> str | None:
+    """Which story layout this folder holds: "telmi", "studio", or None for neither."""
+    names = {p.name.lower() for p in directory.iterdir() if p.is_file()}
+    if _STUDIO_MARKER in names:
+        return "studio"
+    if all(marker in names for marker in _TELMI_MARKERS):
+        return "telmi"
+    return None
 
 
-def find_telmi(path: Path, max_depth: int = _MAX_SEARCH_DEPTH) -> Path | None:
-    """Find a folder that is already a Telmi story.
+def _story_cover(root: Path, layout: str) -> Path | None:
+    """The picture the story's own cards were drawn over.
 
-    Worth detecting separately: such an input is this tool's own output, so the
-    message can say that instead of only reporting a missing table of contents.
+    metadata.json names it; a story written by hand does not always, so the two names
+    this tool writes are tried after it.
+    """
+    if layout == "studio":
+        return child_ci(root, "thumbnail.png")
+    named: str | None = None
+    metadata = child_ci(root, "metadata.json")
+    if metadata is not None:
+        try:
+            image = json.loads(metadata.read_text(encoding="utf-8")).get("image")
+        except (OSError, ValueError):
+            image = None
+        named = image if isinstance(image, str) else None
+    for name in (named, "cover.png", "title.png"):
+        found = child_ci(root, name) if name else None
+        if found is not None:
+            return found
+    return None
+
+
+def find_story(path: Path, max_depth: int = _MAX_SEARCH_DEPTH) -> tuple[Path, str] | None:
+    """Find a folder that is already a story, and which layout it uses.
+
+    Worth detecting separately: such an input is this tool's own output, so it can be
+    read back into the same part list a DAISY pack gives.
     """
     if not path.is_dir():
         return None
@@ -88,19 +133,12 @@ def find_telmi(path: Path, max_depth: int = _MAX_SEARCH_DEPTH) -> Path | None:
     depth = 0
     while frontier and depth <= max_depth:
         for current in frontier:
-            if _is_telmi({p.name.lower() for p in current.iterdir() if p.is_file()}):
-                return current
+            layout = _story_layout(current)
+            if layout is not None:
+                return current, layout
         frontier = [p for d in frontier for p in sorted(d.iterdir()) if p.is_dir()]
         depth += 1
     return None
-
-
-def _already_telmi(path: Path) -> str:
-    return (
-        f"{path} is already a Telmi story (metadata.json, nodes.json, title.mp3, title.png), "
-        "not a DAISY pack. A Telmi story goes straight onto the story teller; "
-        "convert the original DAISY pack instead."
-    )
 
 
 def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
@@ -118,17 +156,23 @@ def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
     archive.extractall(dest, members=kept)
 
 
+def _story_pack(root: Path, layout: str) -> StoryPack:
+    return StoryPack(root=root, layout=layout, cover=_story_cover(root, layout))
+
+
 @contextmanager
 def open_pack(path: Path) -> Iterator[DaisyPack]:
     """Yield a pack rooted on a real folder, unpacking the archive if needed."""
     if path.is_dir():
         pack = detect(path)
         if pack is None:
-            if find_telmi(path) is not None:
-                raise DaisyPackError(_already_telmi(path))
-            raise DaisyPackError(
-                f"no table of contents (ncc.html or *.ncx) found under {path}"
-            )
+            story = find_story(path)
+            if story is None:
+                raise DaisyPackError(
+                    f"no table of contents (ncc.html or *.ncx) found under {path}"
+                )
+            yield _story_pack(*story)
+            return
         yield pack
         return
 
@@ -141,11 +185,13 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                 raise DaisyPackError(f"not a readable .zip archive: {path}") from exc
             pack = _scan(Path(tmp))
             if pack is None:
-                if find_telmi(Path(tmp)) is not None:
-                    raise DaisyPackError(_already_telmi(path))
-                raise DaisyPackError(
-                    f"no table of contents (ncc.html or *.ncx) found inside {path}"
-                )
+                story = find_story(Path(tmp))
+                if story is None:
+                    raise DaisyPackError(
+                        f"no table of contents (ncc.html or *.ncx) found inside {path}"
+                    )
+                yield _story_pack(*story)
+                return
             yield pack
         return
 

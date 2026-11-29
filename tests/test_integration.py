@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import audio, cli, images, merlin, settings
+from daisy2telmi import audio, cli, images, merlin, settings, story_reader
 from daisy2telmi.cli import CARD_FORMATS, main
-from daisy2telmi.detector import open_pack
+from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import extract
 from daisy2telmi.telmi_builder import story_dir_name
 from lunii_validator import validate_studio_zip
@@ -752,3 +752,67 @@ def test_an_epub_is_spoken_from_its_pages(tmp_path: Path) -> None:
         assert audio.probe(scene) == ("mp3", 44100, "mono")
         assert audio.duration(scene) > 1.0
     assert validate_story_dir(story) == []
+
+
+@requires_pack
+def test_a_story_folder_reads_back_into_the_parts_it_plays(story: Path) -> None:
+    with open_pack(story) as pack:
+        assert isinstance(pack, StoryPack)
+        assert pack.layout == "telmi"
+        book = extract(pack)
+
+    assert [chapter.title for chapter in book.chapters] == CHAPTER_TITLES
+    assert [chapter.segments[0].src for chapter in book.chapters] == sorted((story / "audios").glob("s*.mp3"))
+    assert book.front_matter[0].src == story / "title.mp3"
+
+
+@requires_pack
+def test_a_story_read_back_in_keeps_the_id_its_player_knows(story: Path) -> None:
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    with open_pack(story) as pack:
+        assert extract(pack).identifier == metadata["uuid"]
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_story_converted_again_lands_in_the_folder_its_player_knows(story: Path, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    out = tmp_path / "again"
+    assert main([str(story), str(out)]) == 0
+    again = _story(out)
+
+    assert again.name == story.name, "re-converting a story does not make a second story"
+    assert validate_story_dir(again) == []
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_lunii_archive_converts_into_a_telmi_story(tmp_path, monkeypatch) -> None:
+    """The two story layouts are one story: a Lunii archive reads back and writes out as Telmi's."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    lunii = tmp_path / "lunii"
+    assert main([str(PACK), str(lunii), "--format", "lunii"]) == 0
+    archive = next(lunii.glob("*-lunii.zip"))
+
+    out = tmp_path / "telmi"
+    assert main([str(archive), str(out)]) == 0
+    story = _story(out)
+
+    assert validate_story_dir(story) == []
+    with open_pack(story) as pack:
+        assert [chapter.title for chapter in extract(pack).chapters] == CHAPTER_TITLES
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_story_says_which_player_it_was_drawn_for(story: Path, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    with open_pack(story) as pack:
+        assert story_reader.player_of(pack) == "telmi"
+
+    for player in ("lunii", "flam"):
+        out = tmp_path / f"out-{player}"
+        assert main([str(PACK), str(out), "--format", player]) == 0
+        archive = next(out.glob(f"*-{player}.zip"))
+        with open_pack(archive) as pack:
+            assert story_reader.player_of(pack) == player

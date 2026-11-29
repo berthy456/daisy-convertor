@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi.detector import DaisyPackError, detect, find_telmi, open_pack
+from daisy2telmi.detector import DaisyPackError, StoryPack, detect, find_story, open_pack
 
 NCC = """<?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "xhtml1-transitional.dtd">
@@ -164,29 +164,46 @@ def write_telmi_story(root: Path) -> Path:
     return story
 
 
-def test_find_telmi_recognises_a_story_folder(tmp_path: Path) -> None:
+def test_find_story_recognises_a_story_folder(tmp_path: Path) -> None:
     story = write_telmi_story(tmp_path)
-    assert find_telmi(tmp_path) == story
+    assert find_story(tmp_path) == (story, "telmi")
 
 
-def test_find_telmi_ignores_a_pack_missing_a_marker(tmp_path: Path) -> None:
+def test_find_story_recognises_a_studio_archive(tmp_path: Path) -> None:
+    story = tmp_path / "story"
+    story.mkdir()
+    (story / "story.json").write_text("{}", encoding="utf-8")
+    assert find_story(tmp_path) == (story, "studio")
+
+
+def test_find_story_ignores_a_pack_missing_a_marker(tmp_path: Path) -> None:
     write_telmi_story(tmp_path)
     (tmp_path / "story" / "nodes.json").unlink()
-    assert find_telmi(tmp_path) is None
+    assert find_story(tmp_path) is None
 
 
-def test_a_telmi_story_says_so_instead_of_blaming_the_table_of_contents(tmp_path: Path) -> None:
-    write_telmi_story(tmp_path)
-    with pytest.raises(DaisyPackError, match="already a Telmi story"):
-        with open_pack(tmp_path / "story"):
-            pass
+def test_a_story_folder_is_read_as_a_story(tmp_path: Path) -> None:
+    story = write_telmi_story(tmp_path)
+    with open_pack(tmp_path / "story") as pack:
+        assert isinstance(pack, StoryPack)
+        assert pack.layout == "telmi"
+        assert pack.root == story
+        assert pack.cover == story / "title.png"
 
 
-def test_a_telmi_archive_says_so_too(tmp_path: Path) -> None:
+def test_a_story_archive_is_read_as_a_story(tmp_path: Path) -> None:
     archive = tmp_path / "story.zip"
     with zipfile.ZipFile(archive, "w") as zf:
         for name in ("metadata.json", "nodes.json", "title.mp3", "title.png"):
             zf.writestr(f"story/{name}", "x")
-    with pytest.raises(DaisyPackError, match="already a Telmi story"):
-        with open_pack(archive):
-            pass
+    with open_pack(archive) as pack:
+        assert isinstance(pack, StoryPack)
+        assert pack.layout == "telmi"
+
+
+def test_the_cover_a_story_names_is_the_one_it_is_read_with(tmp_path: Path) -> None:
+    story = write_telmi_story(tmp_path)
+    (story / "cover.png").write_bytes(b"x")
+    (story / "metadata.json").write_text('{"image": "cover.png"}', encoding="utf-8")
+    with open_pack(story) as pack:
+        assert pack.cover == story / "cover.png"

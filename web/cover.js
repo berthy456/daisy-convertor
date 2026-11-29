@@ -152,6 +152,7 @@ export function greyLevel(luminance, negative = false) {
 }
 
 export const CONTRAST_LIMITS = [0.5, 1.5];
+export const LUMINOSITY_LIMITS = [0.5, 1.5];
 
 /**
  * Pull the lights and the shadows further apart, the way ffmpeg's eq=contrast does:
@@ -167,6 +168,27 @@ export function applyContrast(ctx, width, height, value = 1) {
   for (let at = 0; at < image.data.length; at += 4) {
     for (const channel of [0, 1, 2]) {
       const light = Math.round((image.data[at + channel] - 128) * factor + 128);
+      image.data[at + channel] = Math.min(255, Math.max(0, light));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+}
+
+/**
+ * Lift the whole picture up or bring it down, the way ffmpeg's eq=brightness does:
+ * every value moves by `value - 1` of the full range, so 1 leaves the picture alone.
+ *
+ * It runs after the contrast, as the desktop build runs it: the shift is the last
+ * thing done to the cover before the card's greys are chosen.
+ */
+export function applyLuminosity(ctx, width, height, value = 1) {
+  const factor = Math.min(LUMINOSITY_LIMITS[1], Math.max(LUMINOSITY_LIMITS[0], value));
+  if (factor === 1) return;
+  const shift = (factor - 1) * 255;
+  const image = ctx.getImageData(0, 0, width, height);
+  for (let at = 0; at < image.data.length; at += 4) {
+    for (const channel of [0, 1, 2]) {
+      const light = Math.round(image.data[at + channel] + shift);
       image.data[at + channel] = Math.min(255, Math.max(0, light));
     }
   }
@@ -309,6 +331,7 @@ export function drawPreview(
   title = "",
   numberAt = CARD_NUMBER_PLACE,
   titleAt = CARD_TITLE_PLACE,
+  luminosity = 1,
 ) {
   // The frame is painted over each time it is drawn, so the room the cover leaves
   // takes the band and a cover with transparency has something of its own to sit on.
@@ -317,6 +340,7 @@ export function drawPreview(
   if (cover) {
     drawCover(ctx, cover, 0, 0, width, height, view, style);
     applyContrast(ctx, width, height, contrast);
+    applyLuminosity(ctx, width, height, luminosity);
   }
   if (label || title) cardLettering(ctx, label, width, height, style, numberAt, title, titleAt);
   if (style === "bw") toGreys(ctx, width, height, negative);
@@ -500,6 +524,7 @@ export async function cardPng(
   contrast = 1,
   numberAt = CARD_NUMBER_PLACE,
   titleAt = CARD_TITLE_PLACE,
+  luminosity = 1,
 ) {
   await prepare([label, title, text]);
   const canvas = surface(width, height);
@@ -514,6 +539,7 @@ export async function cardPng(
   if (cover) {
     drawCover(ctx, cover, 0, 0, width, height, view, style);
     applyContrast(ctx, width, height, contrast);
+    applyLuminosity(ctx, width, height, luminosity);
   }
 
   if (grey) {
@@ -650,11 +676,21 @@ export async function captionPng(text, width = IMAGE_SIZE[0], height = IMAGE_SIZ
 }
 
 /** The cover, cropped to width x height. */
-export async function coverPng(cover, width, height, view = {}, style = "colour", negative = false, contrast = 1) {
+export async function coverPng(
+  cover,
+  width,
+  height,
+  view = {},
+  style = "colour",
+  negative = false,
+  contrast = 1,
+  luminosity = 1,
+) {
   const canvas = surface(width, height);
   const ctx = canvas.getContext("2d");
   drawCover(ctx, cover, 0, 0, width, height, view, style);
   applyContrast(ctx, width, height, contrast);
+  applyLuminosity(ctx, width, height, luminosity);
   if (style === "bw") toGreys(ctx, width, height, negative);
   return toPng(canvas);
 }

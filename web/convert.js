@@ -99,6 +99,7 @@ export function firstSeconds(segments, bytesOf, seconds) {
  * options.style: "colour", or "bw" for a plain Lunii's sixteen greys.
  * options.negative: with "bw", swap light and dark, as an old film's negative reads.
  * options.contrast: how far the cover's lights and shadows are pulled apart.
+ * options.luminosity: how high or low the whole cover is drawn.
  * options.player: "telmi", "lunii", "lunii-pk", "merlin" or "flam" — whose screen
  *   sizes every picture is drawn at.
  * options.cardLabel(number, total, worded): the words drawn on a card.
@@ -155,6 +156,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // colour card has nothing to invert.
   const negative = Boolean(options.negative) && style === "bw";
   const contrast = options.contrast ?? 1;
+  const luminosity = options.luminosity ?? 1;
   const [scene, coverSize] = screen(options.player ?? "telmi");
   const cardLabel = options.cardLabel ?? ((number, count) => `Chapter ${number}/${count}`);
   const say = options.t ?? ((key) => key);
@@ -202,6 +204,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
         contrast,
         numberAt,
         titleAt,
+        luminosity,
       ),
     });
 
@@ -254,13 +257,13 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   files.push({
     name: `${dirName}/title.png`,
     data: cover
-      ? await coverPng(cover, ...scene, view, style, negative, contrast)
+      ? await coverPng(cover, ...scene, view, style, negative, contrast, luminosity)
       : await placeholderPng(...scene, style, negative),
   });
   files.push({
     name: `${dirName}/cover.png`,
     data: cover
-      ? await coverPng(cover, ...coverSize, view, style, negative, contrast)
+      ? await coverPng(cover, ...coverSize, view, style, negative, contrast, luminosity)
       : await placeholderPng(...coverSize, style, negative),
   });
   step(say("prog_title_images"));

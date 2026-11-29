@@ -64,6 +64,7 @@ export const UI = {
     cover_crop_label: "Image crop to fit:",
     crop_zoom: "Zoom",
     contrast: "Contrast",
+    luminosity: "Luminosity",
     crop_hint: "Drag the picture to move it.",
     what_title: "What you get",
     what_p1:
@@ -215,6 +216,7 @@ export const UI = {
     cover_crop_label: "Recadrer l'image pour ajuster :",
     crop_zoom: "Zoom",
     contrast: "Contraste",
+    luminosity: "Luminosité",
     crop_hint: "Faites glisser l'image pour la déplacer.",
     what_title: "Ce que vous obtenez",
     what_p1:
@@ -365,6 +367,7 @@ export const UI = {
     cover_crop_label: "图像裁剪以适应：",
     crop_zoom: "缩放",
     contrast: "对比度",
+    luminosity: "亮度",
     crop_hint: "拖动图片以移动。",
     what_title: "你会得到什么",
     what_p1: "按你选择的章节、段落或句子切出故事部分，每部分前都有一张菜单卡，方便用故事机的按钮导航。包里的口述标题成为 title.mp3。",
@@ -510,6 +513,7 @@ export const UI = {
     cover_crop_label: "اقتصاص الصورة للملاءمة:",
     crop_zoom: "تكبير",
     contrast: "التباين",
+    luminosity: "السطوع",
     crop_hint: "اسحب الصورة لتحريكها.",
     what_title: "ماذا تحصل",
     what_p1: "جزء لكل فصل أو فقرة أو جملة تختارها، مع بطاقة قائمة قبل كل جزء لتسهيل التنقل بأزرار الجهاز. العنوان المنطوق في الحزمة يصبح title.mp3.",
@@ -656,6 +660,7 @@ export const UI = {
     cover_crop_label: "Sığdırmak için görüntü kırpma:",
     crop_zoom: "Yakınlaştır",
     contrast: "Kontrast",
+    luminosity: "Parlaklık",
     crop_hint: "Taşımak için resmi sürükleyin.",
     what_title: "Ne elde edersiniz",
     what_p1:
@@ -807,6 +812,7 @@ export const UI = {
     cover_crop_label: "Bild zuschneiden:",
     crop_zoom: "Zoom",
     contrast: "Kontrast",
+    luminosity: "Helligkeit",
     crop_hint: "Bild ziehen zum Verschieben.",
     what_title: "Was Sie erhalten",
     what_p1:
@@ -958,6 +964,7 @@ export const UI = {
     cover_crop_label: "Ritaglio immagine per adattare:",
     crop_zoom: "Zoom",
     contrast: "Contrasto",
+    luminosity: "Luminosità",
     crop_hint: "Trascina l'immagine per spostarla.",
     what_title: "Cosa ottieni",
     what_p1:
@@ -1109,6 +1116,7 @@ export const UI = {
     cover_crop_label: "Recorte de imagen para ajustar:",
     crop_zoom: "Zoom",
     contrast: "Contraste",
+    luminosity: "Luminosidad",
     crop_hint: "Arrastra la imagen para moverla.",
     what_title: "Qué obtienes",
     what_p1:
@@ -1260,6 +1268,7 @@ export const UI = {
     cover_crop_label: "Corte da imagem para ajustar:",
     crop_zoom: "Zoom",
     contrast: "Contraste",
+    luminosity: "Luminosidade",
     crop_hint: "Arraste a imagem para movê-la.",
     what_title: "O que você recebe",
     what_p1:
@@ -1411,6 +1420,7 @@ export const UI = {
     cover_crop_label: "Afbeelding bijsnijden om te passen:",
     crop_zoom: "Zoom",
     contrast: "Contrast",
+    luminosity: "Helderheid",
     crop_hint: "Sleep de afbeelding om te verschuiven.",
     what_title: "Wat je krijgt",
     what_p1:

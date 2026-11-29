@@ -7,6 +7,7 @@ import {
   CROP_FOCUS,
   MAX_ZOOM,
   CONTRAST_LIMITS,
+  LUMINOSITY_LIMITS,
   MIN_ZOOM,
   cropRect,
   drawPreview,
@@ -53,6 +54,7 @@ const cutInputs = [...document.querySelectorAll('input[name="cut"]')];
 const cropCanvas = document.getElementById("crop-canvas");
 const cropZoom = document.getElementById("crop-zoom");
 const cropContrast = document.getElementById("crop-contrast");
+const cropLuminosity = document.getElementById("crop-luminosity");
 // One box per field, on the line that asks for it: the four a card can carry, and
 // the two a card can say around its number.
 const cardTextBoxes = {
@@ -105,6 +107,7 @@ const STORED_CARD_LANGUAGE = "daisy2telmi.cardLanguage";
 const STORED_NEGATIVE = "daisy2telmi.negative";
 const STORED_CAPTIONS = "daisy2telmi.captions";
 const STORED_CONTRAST = "daisy2telmi.contrast";
+const STORED_LUMINOSITY = "daisy2telmi.luminosity";
 // What a card plays: one of the recorded clips, the part's own opening, or nothing.
 const CARD_SOURCES = ["voice", "snippet", "off"];
 const CARD_SECONDS_LIMITS = [0.5, 30];
@@ -142,8 +145,10 @@ const NO_CARDS = ["mp3", "daisy2"];
 // sits on the middle of the cover.
 let focus = null;
 let zoom = 1;
-// How far the cover's lights and shadows are pulled apart before it is drawn.
+// How far the cover's lights and shadows are pulled apart, and how high the whole
+// cover sits, before it is drawn.
 let contrast = 1;
+let luminosity = 1;
 // What the card between two parts shows and says. `title`, `chapter`, `number` and
 // `total` are the words drawn on the picture; `word` and `count` are the ones spoken
 // around the part's number; `audio` is what the card plays — a recorded phrase, the
@@ -643,6 +648,7 @@ async function drawCrop() {
     title,
     cards.numberAt,
     cards.titleAt,
+    luminosity,
   );
 }
 
@@ -693,6 +699,15 @@ function startCrop() {
   cropContrast.addEventListener("input", () => {
     contrast = clamp(Number(cropContrast.value), CONTRAST_LIMITS[0], CONTRAST_LIMITS[1]);
     remember(STORED_CONTRAST, String(contrast));
+    drawCrop();
+  });
+
+  luminosity = Number(saved(STORED_LUMINOSITY)) || 1;
+  luminosity = clamp(luminosity, LUMINOSITY_LIMITS[0], LUMINOSITY_LIMITS[1]);
+  cropLuminosity.value = String(luminosity);
+  cropLuminosity.addEventListener("input", () => {
+    luminosity = clamp(Number(cropLuminosity.value), LUMINOSITY_LIMITS[0], LUMINOSITY_LIMITS[1]);
+    remember(STORED_LUMINOSITY, String(luminosity));
     drawCrop();
   });
 
@@ -997,6 +1012,7 @@ function settingsKey() {
     focus,
     negative,
     contrast,
+    luminosity,
     captionsOn(),
     lang,
     cards.title,
@@ -1057,6 +1073,7 @@ async function buildPack() {
             style: format === "lunii" ? "bw" : "colour",
             negative,
             contrast,
+            luminosity,
             captions: captionsOn(),
             cardTitle: cards.title,
             cardNumberAt: cards.numberAt,

@@ -5,7 +5,15 @@ import { test } from "node:test";
 
 import { DRAWS, FILLS, FLATTENS, StubCanvas, installCanvasStub } from "./canvas-stub.mjs";
 
-const { GREY_LEVELS, cardPng, coverPng, drawPreview, greyLevel } = await import("../../web/cover.js");
+const {
+  CARD_NUMBER_PLACE,
+  CARD_TITLE_PLACE,
+  GREY_LEVELS,
+  cardPng,
+  coverPng,
+  drawPreview,
+  greyLevel,
+} = await import("../../web/cover.js");
 
 // The desktop build's ffmpeg chain lands on the same sixteen: 255 in fifteen steps.
 const LEVELS = Array.from({ length: GREY_LEVELS }, (_, level) => level * 17);
@@ -113,6 +121,43 @@ test("the contrast slider moves the cover's shades away from the middle", async 
   assert.ok(FLATTENS[0][3][40] > 40, "and at its floor, which pulls the shades back");
 });
 
+// The Display page's luminosity slider, which moves every shade the same way the
+// desktop build's ffmpeg `eq=brightness` does.
+test("the luminosity slider moves the whole cover up or down", async () => {
+  installCanvasStub();
+  const cover = { width: 600, height: 400, close: () => {} };
+
+  FLATTENS.length = 0;
+  await coverPng(cover, 160, 120, "center", "colour", false, 1, 1);
+  assert.deepEqual(FLATTENS, [], "the slider's middle leaves the picture alone");
+
+  FLATTENS.length = 0;
+  await coverPng(cover, 160, 120, "center", "colour", false, 1, 1.4);
+  const lifted = FLATTENS[0][3];
+  assert.ok(lifted[80] > 128, "every shade moves up by the same amount");
+  assert.equal(lifted[120], 255, "a shade near the top stops at white");
+
+  FLATTENS.length = 0;
+  await coverPng(cover, 160, 120, "center", "colour", false, 1, 0.6);
+  const sunk = FLATTENS[0][3];
+  assert.ok(sunk[80] < 128, "the other way brings them all down");
+  assert.equal(sunk[40], 0, "and a shade near the bottom stops at black");
+
+  FLATTENS.length = 0;
+  await coverPng(cover, 160, 120, "center", "colour", false, 1, 1.5);
+  const ceiling = FLATTENS[0][3];
+  FLATTENS.length = 0;
+  await coverPng(cover, 160, 120, "center", "colour", false, 1, 3);
+  assert.deepEqual(FLATTENS[0][3], ceiling, "the drawing stops at the slider's ceiling");
+
+  FLATTENS.length = 0;
+  await coverPng(cover, 160, 120, "center", "colour", false, 1, 0.5);
+  const floor = FLATTENS[0][3];
+  FLATTENS.length = 0;
+  await coverPng(cover, 160, 120, "center", "colour", false, 1, 0.1);
+  assert.deepEqual(FLATTENS[0][3], floor, "and at its floor");
+});
+
 test("a card is contrasted on its cover, before its number and its greys", async () => {
   installCanvasStub();
   const cover = { width: 600, height: 400, close: () => {} };
@@ -125,4 +170,28 @@ test("a card is contrasted on its cover, before its number and its greys", async
   FLATTENS.length = 0;
   await cardPng("3", "il etait une fois", null, {}, 160, 120, "bw", false, "", 1.5);
   assert.equal(FLATTENS.length, 1, "a card with no cover has nothing to contrast");
+});
+
+test("a card lifts its cover before its number and its greys", async () => {
+  installCanvasStub();
+  const cover = { width: 600, height: 400, close: () => {} };
+
+  FLATTENS.length = 0;
+  await cardPng(
+    "3",
+    "il etait une fois",
+    cover,
+    "center",
+    160,
+    120,
+    "bw",
+    false,
+    "",
+    1,
+    CARD_NUMBER_PLACE,
+    CARD_TITLE_PLACE,
+    1.4,
+  );
+  assert.equal(FLATTENS.length, 2, "the cover is lifted, then the card is flattened");
+  assert.deepEqual(FLATTENS[1][2].sort((a, b) => a - b), LEVELS, "the levels are set last");
 });

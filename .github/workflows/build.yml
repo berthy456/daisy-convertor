@@ -285,6 +285,15 @@ jobs:
         run: python build_binary.py
       - name: Smoke test the binary
         run: dist/daisy-convertor --version
+      # The macOS binary is a frozen build too: story_reader is imported inside
+      # the function that reads a story back in, which a frozen build can drop.
+      - name: Smoke test the story read-back
+        run: |
+          dist/daisy-convertor gon-ruby-mp3.zip /tmp/macos-lunii --format lunii --announce off
+          archive=$(ls /tmp/macos-lunii/*-lunii.zip)
+          dist/daisy-convertor "$archive" /tmp/macos-back --announce off
+          count=$(ls /tmp/macos-back/*/audios/s*.mp3 | wc -l)
+          [ "$count" -eq 6 ] || { echo "expected 6 scene clips, found $count"; exit 1; }
       # Unsigned: Gatekeeper blocks the first run, so the dmg carries the
       # right-click > Open instruction next to the binary.
       - name: Package the .dmg

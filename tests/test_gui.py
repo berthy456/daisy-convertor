@@ -632,6 +632,23 @@ def test_a_verbose_window_writes_the_command_lines_it_would_otherwise_hide(app: 
     assert app.log_view.tag_ranges("detail"), "the detailed lines read as fine print"
 
 
+def test_the_window_reads_the_converter_s_own_errors(app: gui.App) -> None:
+    """The converter and the window log through the same logger, or a run that stops
+    says nothing where the user is looking at it."""
+    from daisy2telmi import cli
+
+    handler = gui.attach_log_handler(app)
+    try:
+        cli.log.error("a file of the same name already exists: %s holds a story", "story")
+        app._drain()
+    finally:
+        logging.getLogger("daisy2telmi").removeHandler(handler)
+
+    assert app._errors, "the converter's error was counted"
+    app._report(2)
+    assert "already exists" in app._report_line.cget("text")
+
+
 def test_a_launch_with_only_a_verbosity_flag_opens_the_window(monkeypatch) -> None:
     """`daisy-convertor --verbose` is the window, told to write everything it does."""
     from daisy2telmi import cli

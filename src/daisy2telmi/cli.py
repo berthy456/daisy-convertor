@@ -43,7 +43,7 @@ from .telmi_builder import (
     write_story_zip,
 )
 
-log = logging.getLogger("daisy-convertor")
+log = logging.getLogger(__name__)
 
 # The players, and the archive each one imports. Telmi, the Flam and a commercial
 # Lunii card carry colour; a plain Lunii screen has sixteen greys, so its cards are

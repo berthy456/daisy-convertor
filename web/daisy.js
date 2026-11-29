@@ -2,6 +2,7 @@
 // outline, resolve each chapter's audio. Port of src/daisy2telmi/{detector,extractor}.py.
 
 import { credited } from "./covers.js";
+import { findStoryDir, readStory } from "./story.js";
 import { parseXml, parseClock } from "./xml.js";
 
 const HEADING_LEVELS = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
@@ -23,7 +24,7 @@ export function dirName(path) {
   return at < 0 ? "" : path.slice(0, at);
 }
 
-function isIgnored(name) {
+export function isIgnored(name) {
   const parts = name.split("/");
   return parts.includes("__MACOSX") || parts[parts.length - 1].startsWith("._");
 }
@@ -104,23 +105,6 @@ export function findPack(entries) {
       files.find((f) => baseName(f) === "package.opf") ??
       files.filter((f) => baseName(f).endsWith(".opf")).sort((a, b) => a.name.localeCompare(b.name))[0];
     return { root: dir, toc: ncc ?? ncx, opf, isNcc: Boolean(ncc) };
-  }
-  return null;
-}
-
-const TELMI_MARKERS = ["metadata.json", "nodes.json", "title.mp3", "title.png"];
-
-/** The folder holding every Telmi story marker, when the input is already a Telmi pack. */
-export function findTelmiDir(entries) {
-  const byDir = new Map();
-  for (const entry of entries) {
-    if (isIgnored(entry.name)) continue;
-    const dir = dirName(entry.name);
-    if (!byDir.has(dir)) byDir.set(dir, new Set());
-    byDir.get(dir).add(entry.name.split("/").pop().toLowerCase());
-  }
-  for (const [dir, names] of byDir) {
-    if (TELMI_MARKERS.every((name) => names.has(name))) return dir;
   }
   return null;
 }
@@ -302,12 +286,8 @@ export function extractBook(entries, level = "chapter") {
   if (!CUT_LEVELS.includes(level)) throw new DaisyError(`unknown cut level: ${level}`);
   const pack = findPack(entries);
   if (!pack) {
-    if (findTelmiDir(entries)) {
-      throw new DaisyError(
-        "this is already a Telmi story (metadata.json, nodes.json, title.mp3, title.png), not a DAISY pack. " +
-          "A Telmi zip goes straight onto the story teller; convert the original DAISY pack instead."
-      );
-    }
+    // A story this tool wrote, or a Lunii archive, reads back into the same part list.
+    if (findStoryDir(entries)) return readStory(entries, level);
     throw new DaisyError("no table of contents (ncc.html or *.ncx) found");
   }
 

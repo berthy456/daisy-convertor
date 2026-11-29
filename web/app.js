@@ -23,6 +23,7 @@ import { LANGUAGES, NAMES, apply, chapterWords, pickLanguage, storyLanguage, tex
 import { buildPlainPk, buildStudioZip, packName } from "./lunii.js";
 import { buildMerlinFiles } from "./merlin.js";
 import { buildPlaylistZip } from "./playlist.js";
+import { findStoryCover } from "./story.js";
 import { cardAudio } from "./voices.js";
 import { readZip, writeZip } from "./zip.js";
 
@@ -741,12 +742,19 @@ function clearCover() {
 async function suggestCover() {
   const job = ++coverJob;
   if (cover) return;
-  showSearching();
   let book = null;
   let found = { bitmap: null };
+  let carried = null;
   try {
-    book = extractBook(await packEntries(), cut);
-    found = await findCover(book, location.href);
+    const entries = await packEntries();
+    // A story carries the picture its own cards were drawn over; only a pack that
+    // carries none is looked up.
+    carried = findStoryCover(entries);
+    if (!carried) showSearching();
+    book = extractBook(entries, cut);
+    found = carried
+      ? { bitmap: await createImageBitmap(new Blob([carried.data])) }
+      : await findCover(book, location.href);
   } catch {
     found = { bitmap: null };
   }
@@ -760,7 +768,7 @@ async function suggestCover() {
   if (book) fillCoverWords(book);
   if (cover) return;
   // The service names are its own, so they are not translated, only appended.
-  log(found.bitmap ? `${t("cover_found")} (${found.source})` : t("cover_none"));
+  if (!carried) log(found.bitmap ? `${t("cover_found")} (${found.source})` : t("cover_none"));
   if (found.bitmap) setCover(found.bitmap, true);
 }
 

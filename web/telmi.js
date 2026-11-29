@@ -3,6 +3,7 @@
 // Helpers/Strings.js and Helpers/Stories.js.
 
 const UUID_NAMESPACE = "f0e2af62-201e-5155-80a5-f38f2108b694"; // uuid5(NAMESPACE_URL, daisy2telmi wiki url)
+const UUID_TEXT = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 function stripDiacritics(value) {
   return [...value.normalize("NFD")]
@@ -57,6 +58,10 @@ export async function uuid5(namespace, value) {
 }
 
 export async function storyUuid(book) {
+  // A pack that already names its story with a uuid keeps it, so a story read back in
+  // lands in the folder the player already knows, instead of beside it.
+  const named = typeof book.identifier === "string" ? book.identifier.trim() : "";
+  if (UUID_TEXT.test(named)) return named.toLowerCase();
   const seed = book.identifier || `${book.title}|${book.author ?? ""}|${book.chapters.length}`;
   return uuid5(UUID_NAMESPACE, seed);
 }

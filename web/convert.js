@@ -135,7 +135,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   if (drop.size) book.chapters = book.chapters.filter((_, k) => !drop.has(k + 1));
 
   const uuid = await storyUuid(book);
-  const dirName = storyDirName(book.title, uuid, 0, "", options.pack);
+  // A story folder already named after its story keeps that name, so re-converting one
+  // lands where the player already lists it.
+  const packName = (options.pack ?? "").replace(/\.[^.]*$/, "");
+  const dirName = book.storyDir?.endsWith(uuid) ? book.storyDir : storyDirName(book.title, uuid, 0, "", packName);
   const byline = book.author || book.narrator || "";
   const byName = new Map(entries.map((entry) => [normalizePath(entry.name), entry]));
   const bytesOfSrc = (src) => byName.get(src).data;

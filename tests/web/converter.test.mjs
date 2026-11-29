@@ -15,6 +15,7 @@ const { extractBook } = await import("../../web/daisy.js");
 const { buildStoryFiles, buildStoryZip, pausePoints, partTitle } = await import("../../web/convert.js");
 const { buildNodes, normalizeFileName, slugify, storyDirName, storyUuid } = await import("../../web/telmi.js");
 const { mp3Frames, trimFrames } = await import("../../web/mp3.js");
+const { findStoryCover } = await import("../../web/story.js");
 const { cardWords } = await import("../../web/cover.js");
 const { chapterWords } = await import("../../web/i18n.js");
 
@@ -352,9 +353,120 @@ test("leaving parts out renumbers the story", async () => {
   assert.deepEqual(Object.keys(nodes.stages).sort(), ["m0", "m1", "m2", "m3", "s0", "s1", "s2", "s3"]);
 });
 
-test("feeding back a converted story says what it is", async () => {
-  const entries = await pack("gon-ruby-mp3-telmi.zip");
-  assert.throws(() => extractBook(entries), /already a Telmi story/);
+const utf8 = (value) => new TextEncoder().encode(value);
+
+const DESCRIPTION = "Author: 新美南吉 - Narrator: 持田怜香 - Publisher: ATDO - Language: ja\n- 一 (1/2)\n- 二 (2/2)";
+const STUDIO = {
+  format: "v1",
+  version: 1,
+  title: "ごんぎつね",
+  description: DESCRIPTION,
+  nightModeAvailable: true,
+  stageNodes: [
+    { uuid: "cover", type: "cover", name: "ごんぎつね", image: "A1.png", audio: "A0.mp3", okTransition: { actionNode: "m", optionIndex: 0 }, homeTransition: null },
+    { uuid: "u0", type: "stage", name: "m0", image: "B1.png", audio: "B0.mp3", okTransition: { actionNode: "s0", optionIndex: 0 }, homeTransition: null },
+    { uuid: "u1", type: "stage", name: "s0", image: null, audio: "C0.mp3", okTransition: { actionNode: "m", optionIndex: 1 }, homeTransition: { actionNode: "m", optionIndex: 0 } },
+    { uuid: "u2", type: "stage", name: "m1", image: "D1.png", audio: "D0.mp3", okTransition: { actionNode: "s1", optionIndex: 0 }, homeTransition: null },
+    { uuid: "u3", type: "stage", name: "s1", image: null, audio: "E0.mp3", okTransition: null, homeTransition: { actionNode: "m", optionIndex: 1 } },
+  ],
+  actionNodes: [
+    { id: "m", name: "menu", options: ["u0", "u2"] },
+    { id: "s0", name: "s0", options: ["u1"] },
+    { id: "s1", name: "s1", options: ["u3"] },
+  ],
+};
+
+/** A Lunii archive: story.json, its thumbnail and the assets its graph names. */
+function studioEntries() {
+  const entries = [{ name: "story.json", data: utf8(JSON.stringify(STUDIO)) }, { name: "thumbnail.png", data: utf8("x") }];
+  for (const node of STUDIO.stageNodes) {
+    for (const asset of [node.image, node.audio]) {
+      if (asset) entries.push({ name: `assets/${asset}`, data: utf8("x") });
+    }
+  }
+  return entries;
+}
+
+test("a story this page wrote reads back as the parts it plays", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const back = await readZip(story.zip);
+  const book = extractBook(back, "chapter");
+
+  assert.deepEqual(book.chapters.map((part) => part.title), story.book.chapters.map((part) => part.title));
+  assert.deepEqual(
+    book.chapters.map((part) => part.segments[0].src),
+    story.files.filter((file) => /\/audios\/s\d+\.mp3$/.test(file.name)).map((file) => file.name),
+  );
+  assert.equal(book.frontMatter[0].src, `${story.dirName}/title.mp3`);
+  assert.equal(book.identifier, story.uuid);
+  assert.equal(book.storyDir, story.dirName);
+});
+
+test("re-converting a story lands in the folder its player knows", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const again = await buildStoryZip(await readZip(story.zip), silent);
+
+  assert.equal(again.dirName, story.dirName, "re-converting a story makes a second story");
+  assert.equal(again.uuid, story.uuid);
+});
+
+test("the story folder is named after the pack, not after its archive", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent, () => {}, {
+    pack: "gon-ruby-mp3.zip",
+  });
+
+  assert.ok(story.dirName.includes("gon-ruby-mp3"), story.dirName);
+  assert.ok(!story.dirName.includes(".zip"), `${story.dirName}: the archive suffix was kept`);
+});
+
+test("a story cut at sentences uses the timings it ships", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const back = await readZip(story.zip);
+
+  const whole = extractBook(back, "chapter");
+  const cut = extractBook(back, "sentence");
+
+  assert.deepEqual(cut.chapters.map((part) => part.title), whole.chapters.map((part) => part.title));
+  assert.deepEqual(cut.chapters.map((part) => part.segments[0].src), whole.chapters.map((part) => part.segments[0].src));
+  assert.ok(whole.chapters.every((part) => part.segments.length === 1), "a part was cut without being asked");
+  assert.ok(cut.chapters.every((part) => part.segments.length > 1), "the story's own text cut nothing finer");
+  for (const part of cut.chapters) {
+    assert.equal(part.segments[0].begin, 0, `${part.title}: its first clip does not start at the top`);
+    part.segments.slice(1).forEach((clip, index) => {
+      assert.equal(clip.begin, part.segments[index].end, `${part.title}: a clip starts late after ${index}`);
+    });
+  }
+});
+
+test("a Lunii archive reads back as the same story", () => {
+  const book = extractBook(studioEntries(), "chapter");
+
+  assert.equal(book.title, "ごんぎつね");
+  assert.equal(book.author, "新美南吉");
+  assert.equal(book.language, "ja");
+  assert.deepEqual(book.chapters.map((part) => part.title), ["一", "二"]);
+  assert.deepEqual(book.chapters.map((part) => part.segments[0].src), ["assets/C0.mp3", "assets/E0.mp3"]);
+  assert.equal(book.frontMatter[0].src, "assets/A0.mp3");
+});
+
+test("a Lunii archive with no text gives the same parts at every level", () => {
+  const entries = studioEntries();
+  for (const level of ["chapter", "paragraph", "sentence"]) {
+    assert.deepEqual(extractBook(entries, level).chapters.map((part) => part.segments.length), [1, 1]);
+  }
+});
+
+test("a story carries the picture its own cards were drawn over", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const own = findStoryCover(await readZip(story.zip));
+
+  assert.equal(own.name, `${story.dirName}/cover.png`);
+  assert.equal(findStoryCover(studioEntries()).name, "thumbnail.png");
 });
 
 test("the written zip reads back identically", async () => {

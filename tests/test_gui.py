@@ -9,6 +9,7 @@ import os
 import shutil
 import threading
 import time
+import types
 import zipfile
 from pathlib import Path
 
@@ -1547,13 +1548,26 @@ def test_the_speech_page_has_one_page_for_the_cards_and_one_for_the_book(app: gu
     ]
     assert page.cards_card.master is page.grid
     assert page.reading_card.master is page.grid
-    assert int(page.reading_card.grid_info()["row"]) > int(page.cards_card.grid_info()["row"])
+    assert int(page.cards_card.grid_info()["column"]) < int(page.reading_card.grid_info()["column"])
     page.grid.destroy()
+
+
+def test_the_two_audio_cards_stand_side_by_side(app: gui.App) -> None:
+    """The two cards answer the same questions about two readings of one book, so they
+    stand beside each other and are read across, not scrolled down."""
+    page = app.speech
+    app.root.geometry("1300x700")
+    app.audio_card.toggle()
+    app.root.update()
+    assert page.cards_card.winfo_rooty() == page.reading_card.winfo_rooty()
+    assert page.cards_card.winfo_rootx() < page.reading_card.winfo_rootx()
+    assert abs(page.cards_card.winfo_width() - page.reading_card.winfo_width()) <= 8
+    assert page.cards_card.winfo_width() + page.reading_card.winfo_width() > page.grid.winfo_width() - 60
 
 
 def test_the_two_audio_cards_fold_inside_the_audio_card(app: gui.App) -> None:
     """The audio settings are part of the Audio card, so nothing covers the screen it
-    was opened from - and opening one submenu does not shut the other."""
+    was opened from - and the pair folds under one button, at its right end."""
     page = app.speech
     assert page.grid.master is app.speech_frame
     assert app.speech_frame.master is app.audio_card.body
@@ -1561,14 +1575,19 @@ def test_the_two_audio_cards_fold_inside_the_audio_card(app: gui.App) -> None:
     assert page.reading_card.master is page.grid
 
     app.audio_card.toggle()
-    page.cards_card.toggle()
+    app.root.update()
+    assert not page.cards_card.mark.winfo_ismapped(), "the pair has one fold button"
+    assert page.reading_card.mark.winfo_ismapped()
+
+    page.cards_card._press()
     app.root.update()
     assert page.cards_card.body.winfo_ismapped()
+    assert page.reading_card.body.winfo_ismapped(), "the card beside it opened with it"
 
-    page.reading_card.toggle()
+    page.reading_card._press()
     app.root.update()
-    assert page.reading_card.body.winfo_ismapped()
-    assert page.cards_card.body.winfo_ismapped(), "opening one submenu shut the other"
+    assert not page.cards_card.body.winfo_ismapped()
+    assert not page.reading_card.body.winfo_ismapped()
 
 
 def test_a_box_in_the_two_cards_answers_as_it_changes(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -2433,7 +2452,12 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
     assert 0 <= gap <= 24, "the knobs stand next to the frame, not in the next column over"
     assert side.winfo_y() == frame.winfo_y(), "the top of the frame is where they start"
     assert app.crop_zoom_in.master.master is side, "the zoom stands on it"
-    assert app.contrast_box.master is side, "and the contrast too"
+    assert app.contrast_box.master.master.master is side, "and the contrast too"
+    assert app.luminosity_box.master.master is app.contrast_box.master.master, (
+        "the luminosity stands on the same line as the contrast"
+    )
+    assert app.luminosity_box.winfo_rooty() == app.contrast_box.winfo_rooty()
+    assert app.luminosity_box.winfo_rootx() > app.contrast_box.winfo_rootx()
     assert app.negative_box.master is not side, "the negative belongs to the cover, not to the knobs"
     beside = {w for w in _walk(side) if isinstance(w, ttk.Button)}
     assert beside == {app.crop_zoom_out, app.crop_zoom_in, app.cover_search_button}, (
@@ -2593,6 +2617,27 @@ def test_the_window_is_dragged_by_the_space_around_its_fields(app: gui.App, monk
     app.save_button.event_generate("<ButtonPress-1>", rootx=320, rooty=180)
     app.save_button.event_generate("<B1-Motion>", rootx=320, rooty=180)
     assert not asked, "a button is pressed, not held"
+
+
+def test_the_window_is_dragged_past_the_top_of_the_screen(app: gui.App, monkeypatch) -> None:
+    """The screen's own bar sits at y=0, so a window taller than the screen can never
+    show what hangs above it. Its top edge is allowed past the top, keeping a strip on
+    the screen to be taken hold of again."""
+    app.root.geometry("1300x700")
+    app.root.update()
+    height = app.root.winfo_height()
+
+    asked: list[str] = []
+    monkeypatch.setattr(app.root, "geometry", lambda spec="": asked.append(spec))
+
+    app._drag = (0, 0)
+    app._move_drag(types.SimpleNamespace(x_root=0, y_root=120))
+    assert int(asked[-1].split("+")[-1]) == 120, "a window moved down stays where it was put"
+
+    app._move_drag(types.SimpleNamespace(x_root=0, y_root=-4000))
+    y = int(asked[-1].split("+")[-1])
+    assert y < 0, "the top edge goes above the top of the screen"
+    assert y == app.DRAG_KEEP - height, "and a strip of the window stays on the screen"
 
 
 def test_a_wheel_that_is_not_turning_draws_nothing(app: gui.App) -> None:
@@ -2777,6 +2822,14 @@ def test_the_contrast_reaches_the_conversion(app: gui.App) -> None:
     app._pick_contrast()
     assert app.options["card_contrast"] == 1.3
     assert app.announce().contrast == 1.3
+
+
+def test_the_luminosity_reaches_the_conversion(app: gui.App) -> None:
+    """A cover that is too dark for a teller's small screen is lifted by its own slider."""
+    app.luminosity_box.set(120)
+    app._pick_luminosity()
+    assert app.options["card_luminosity"] == 1.2
+    assert app.announce().luminosity == 1.2
 
 
 def test_the_negative_reaches_the_conversion(app: gui.App, tmp_path, monkeypatch) -> None:

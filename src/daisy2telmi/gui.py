@@ -591,15 +591,20 @@ class Card(ttk.Labelframe):
         self.head.pack(anchor="w", fill="x")
         self.head.columnconfigure(self.MARK_COLUMN - 1, weight=1)
         self.body = ttk.Frame(self)
-        self.mark = ttk.Button(self.head, style="Fold.TButton", width=3, command=self.toggle)
+        # A card whose fold belongs to a pair of cards is opened by its owner instead.
+        self.fold: Callable[[], None] | None = None
+        self.mark = ttk.Button(self.head, style="Fold.TButton", width=3, command=self._press)
         self.mark.grid(row=0, column=self.MARK_COLUMN, sticky="ne")
         self.bind("<Button-1>", self._band_click)
         self.relabel()
 
+    def _press(self) -> None:
+        (self.fold or self.toggle)()
+
     def _band_click(self, event: tk.Event) -> None:
         """The card's own border and its title open it; a field inside it does not."""
         if event.widget is self:
-            self.toggle()
+            self._press()
 
     def relabel(self) -> None:
         self.configure(text=self.app.t(self.key))
@@ -844,6 +849,7 @@ class Browser:
 
 class App:
     DRAGGED = (tk.Frame, ttk.Frame, tk.Label, ttk.Label)
+    DRAG_KEEP = 40
 
     def __init__(self, root: tk.Misc, options: dict | None = None) -> None:
         self.root = root
@@ -893,7 +899,9 @@ class App:
         self.format_var = tk.StringVar(value=self.options["format"])
         # The cover drawn at the frame's ratio: the file it came from, the player it
         # was drawn for, the zoom it was drawn at, then the picture and its size.
-        self._crop_cover: tuple[str, str, float, bool, float, tuple[bytes, tuple[int, int]]] | None = None
+        self._crop_cover: (
+            tuple[str, str, float, bool, float, float, tuple[bytes, tuple[int, int]]] | None
+        ) = None
         self._crop_photo: tk.PhotoImage | None = None
         # The card's lettering over that picture: everything it was drawn from, kept so
         # moving the frame does not redraw the same words.
@@ -967,12 +975,13 @@ class App:
         parent: tk.Widget,
         key: str,
         row: int = 0,
+        column: int = 0,
         sticky: str = "nsew",
         on_open: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
     ) -> Card:
         card = Card(self, parent, key, on_open, on_close)
-        card.grid(row=row, column=0, sticky=sticky, pady=(0, 8))
+        card.grid(row=row, column=column, sticky=sticky, pady=(0, 8))
         self.cards.append(card)
         return card
 
@@ -1081,6 +1090,10 @@ class App:
         audio.body.columnconfigure(0, weight=1)
         self.speech_frame = ttk.Frame(audio.body)
         self.speech_frame.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        # Without a weighted column of its own the frame is only as wide as what it holds,
+        # and the two cards inside it would sit at their own widths instead of sharing the
+        # card's width with each other.
+        self.speech_frame.columnconfigure(0, weight=1)
         self.speech = Speech(self, self.speech_frame)
 
         # The cover, its frame and the words drawn on it. The picture and the two things
@@ -1149,13 +1162,20 @@ class App:
             self.crop_zoom_box.bind(event, lambda _e: self._type_crop_zoom())
         self._show_crop_zoom()
 
-        # How far apart the picture's lights and shadows are pulled. The player's
-        # screen is small and its greys are not a monitor's, so a cover that reads on
-        # this one can be mud on that one.
-        self._label(side, "contrast").pack(anchor="w", pady=(10, 0))
+        # How far apart the picture's lights and shadows are pulled, and how high the
+        # whole picture sits. The player's screen is small and its greys are not a
+        # monitor's, so a cover that reads on this one can be mud on that one. The two
+        # are read together - one spreads the greys, the other moves them all up or
+        # down - so they stand side by side rather than one under the other.
+        levels = ttk.Frame(side)
+        levels.pack(anchor="w", pady=(10, 0))
+
+        contrast = ttk.Frame(levels)
+        contrast.pack(side="left", padx=(0, 14))
+        self._label(contrast, "contrast").pack(anchor="w")
         self.contrast_var = tk.IntVar(value=int(round(100 * float(self.options["card_contrast"]))))
         self.contrast_box = ttk.Scale(
-            side,
+            contrast,
             from_=50,
             to=150,
             orient="horizontal",
@@ -1164,6 +1184,21 @@ class App:
             command=lambda _value: self._pick_contrast(),
         )
         self.contrast_box.pack(anchor="w", pady=(2, 0))
+
+        luminosity = ttk.Frame(levels)
+        luminosity.pack(side="left")
+        self._label(luminosity, "luminosity").pack(anchor="w")
+        self.luminosity_var = tk.IntVar(value=int(round(100 * float(self.options["card_luminosity"]))))
+        self.luminosity_box = ttk.Scale(
+            luminosity,
+            from_=50,
+            to=150,
+            orient="horizontal",
+            length=150,
+            variable=self.luminosity_var,
+            command=lambda _value: self._pick_luminosity(),
+        )
+        self.luminosity_box.pack(anchor="w", pady=(2, 0))
         self.cover_var.trace_add("write", lambda *_: self._show_crop())
 
         # When none of the catalogues has the book, the two words the user types are the
@@ -1697,7 +1732,11 @@ class App:
         if self._drag is None:
             return
         x = max(0, event.x_root - self._drag[0])
-        y = max(0, event.y_root - self._drag[1])
+        # The top edge is allowed past the top of the screen, where the screen's own bar
+        # is: a window taller than the screen is read by dragging it up and down, and the
+        # part that hangs above is the part that would otherwise never be reachable. A
+        # strip stays on the screen so the window can be taken hold of again.
+        y = max(self.DRAG_KEEP - self.root.winfo_height(), event.y_root - self._drag[1])
         self.root.geometry(f"+{x}+{y}")
 
     def _release_drag(self, _event: tk.Event) -> None:
@@ -1734,6 +1773,7 @@ class App:
             announce.number_at,
             announce.title_at,
             float(self.options["card_contrast"]),
+            float(self.options["card_luminosity"]),
         )
 
     def _test_story(self) -> None:
@@ -1854,6 +1894,7 @@ class App:
             number_at=number_at,
             title_at=title_at,
             contrast=float(self.options["card_contrast"]),
+            luminosity=float(self.options["card_luminosity"]),
             engine=self.options["tts"],
             voice=self.options["voice"],
             command=self.options["command"],
@@ -2384,6 +2425,12 @@ class App:
         self._crop_cover = None
         self._show_crop()
 
+    def _pick_luminosity(self) -> None:
+        self.options["card_luminosity"] = self.luminosity_var.get() / 100
+        settings.save(self.options)
+        self._crop_cover = None
+        self._show_crop()
+
     def format_names(self) -> list[str]:
         """Every output, by the name this window's language gives it."""
         return [self.t(f"fmt_{player.replace('-', '_')}") for player in FORMATS]
@@ -2541,18 +2588,21 @@ class App:
         # A colour card has nothing to invert, so the preview inverts with the card.
         negative = self.negative_var.get() and style == "bw"
         contrast = float(self.options["card_contrast"])
+        luminosity = float(self.options["card_luminosity"])
         self.crop_frame.configure(width=size[0], height=size[1], background=images.band_colour(style, negative))
         self._draw_osd(size, style, negative)
         source = self._typed_path(self.cover_var)
         if source is None or not source.is_file():
             self._clear_crop()
             return
-        key = (str(source), self.format_var.get(), self._crop_zoom_value, negative, contrast)
-        if self._crop_cover is None or self._crop_cover[:5] != key:
+        key = (str(source), self.format_var.get(), self._crop_zoom_value, negative, contrast, luminosity)
+        if self._crop_cover is None or self._crop_cover[:6] != key:
             try:
                 self._crop_cover = (
                     *key,
-                    images.cover_fit(source, size, self._crop_zoom_value, style, negative, contrast),
+                    images.cover_fit(
+                        source, size, self._crop_zoom_value, style, negative, contrast, luminosity
+                    ),
                 )
             except images.ImageError as exc:
                 self._append(f"ERROR: {exc}")
@@ -2609,7 +2659,7 @@ class App:
         """Slide the drawn cover under the frame until the frame sits at its focus."""
         if self._crop_cover is None:
             return
-        png, picture = self._crop_cover[5]
+        png, picture = self._crop_cover[6]
         frame = images.preview_size(self.format_var.get(), self._crop_width)
         focus = self._crop_focus or images.CROP_FOCUS.get(self.crop_var.get(), images.CROP_FOCUS["center"])
         self._crop_photo = tk.PhotoImage(master=self.root, data=png)
@@ -2653,7 +2703,7 @@ class App:
         if self._crop_cover is None:
             return
         frame = images.preview_size(self.format_var.get(), self._crop_width)
-        picture = self._crop_cover[5][1]
+        picture = self._crop_cover[6][1]
         focus = start or self._current_focus()
         room = (picture[0] - frame[0], picture[1] - frame[1])
         self._crop_focus = (
@@ -3652,9 +3702,18 @@ class Speech(Settings):
         self._answered = 0
         self._spoken = ""
 
+        # Side by side, one beside the other: the two answer the same questions about
+        # two readings of the same book, so they are read across rather than scrolled
+        # down. One fold button, at their right end, opens and shuts both.
         self.grid.columnconfigure(0, weight=1)
-        self.cards_card = app._card(self.grid, "speech_tab_cards", row=0)
-        self.reading_card = app._card(self.grid, "speech_tab_reading", row=1)
+        self.grid.columnconfigure(1, weight=1)
+        self.cards_card = app._card(self.grid, "speech_tab_cards", row=0, column=0)
+        self.reading_card = app._card(self.grid, "speech_tab_reading", row=0, column=1)
+        self.cards_card.grid_configure(padx=(0, 6))
+        self.reading_card.grid_configure(padx=(6, 0))
+        self.cards_card.mark.grid_remove()
+        self.cards_card.fold = self._fold_both
+        self.reading_card.fold = self._fold_both
         cards = self.cards_card.body
         reading = self.reading_card.body
         cards.columnconfigure(1, weight=1)
@@ -3740,6 +3799,18 @@ class Speech(Settings):
         ):
             self._watch(box)
         self._show_engine()
+
+    def _fold_both(self) -> None:
+        """One button for the pair: the card's voice and the book's are chosen together,
+        so the two cards open and shut together rather than one hiding the other."""
+        if self.cards_card.open:
+            self.cards_card.close()
+            self.reading_card.close()
+            return
+        self.cards_card.open_body()
+        self.reading_card.open_body()
+        if not self.app._maximised:
+            self.app._fit_window()
 
     def _watch(self, box: tk.Widget) -> None:
         """A box in these cards is the answer, not a draft: the story is written with

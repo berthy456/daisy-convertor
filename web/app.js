@@ -19,6 +19,7 @@ import {
 } from "./cover.js";
 import { findCover } from "./covers.js";
 import { CAPTION_FORMATS, CARD_SNIPPET_SECONDS, PAUSE_LEVELS, buildStoryZip, firstSeconds, partTitle } from "./convert.js";
+import { prepare } from "./fonts.js";
 import { LANGUAGES, NAMES, apply, chapterWords, pickLanguage, storyLanguage, text } from "./i18n.js";
 import { buildPlainPk, buildStudioZip, packName } from "./lunii.js";
 import { buildMerlinFiles } from "./merlin.js";
@@ -600,8 +601,13 @@ function previewTitle() {
   return partTitle(previewCard.title, chapterWords(cardLanguage()));
 }
 
-function drawCrop() {
+async function drawCrop() {
   if (NO_CARDS.includes(format)) return;
+  const label = previewLabel();
+  const title = previewTitle();
+  // The frame letters the card's own words, so their typeface has to be there before
+  // any of them is measured.
+  await prepare([label, title]);
   const [scene] = screen(format);
   const width = CROP_WIDTH;
   const height = Math.round((width * scene[1]) / scene[0]);
@@ -618,8 +624,8 @@ function drawCrop() {
     format === "lunii" ? "bw" : "colour",
     negative,
     contrast,
-    previewLabel(),
-    previewTitle(),
+    label,
+    title,
     cards.numberAt,
     cards.titleAt,
   );

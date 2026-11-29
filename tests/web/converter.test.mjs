@@ -17,6 +17,7 @@ const { buildNodes, normalizeFileName, slugify, storyDirName, storyUuid } = awai
 const { mp3Frames, trimFrames } = await import("../../web/mp3.js");
 const { findStoryCover } = await import("../../web/story.js");
 const { cardWords } = await import("../../web/cover.js");
+const { lettered, scriptHere } = await import("../../web/fonts.js");
 const { chapterWords } = await import("../../web/i18n.js");
 
 const { installCanvasStub } = await import("./canvas-stub.mjs");
@@ -198,8 +199,13 @@ test("a story cut at sentences carries a picture of each part's own words", asyn
     captions: true,
   });
   const scenes = story.files.filter((file) => /\/images\/s\d+\.png$/.test(file.name));
-  const worded = story.book.chapters.filter((part) => part.text.trim());
+  const worded = story.book.chapters.filter((part) => lettered(scriptHere(part.text), part.text));
   assert.equal(scenes.length, worded.length, "one picture per part that has words to draw");
+  // The pack's outline parts say only which part they are. A number is not a word, so
+  // those parts keep the card's own picture, as they do in the app.
+  assert.equal(story.book.chapters[1].text, "1");
+  assert.equal(story.files.some((file) => file.name.endsWith("/images/s1.png")), false);
+  assert.equal(story.nodes.stages.s1.image, null);
   assert.equal(story.nodes.stages.s0.image, "s0.png");
   // The card keeps its own picture: only the part being played shows its words.
   assert.equal(story.nodes.stages.m0.image, "m0.png");

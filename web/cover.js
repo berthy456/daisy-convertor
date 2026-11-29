@@ -5,6 +5,13 @@
 // target ratio and write the chapter number over it in white with a black
 // border, which is what stays legible on an unknown photograph.
 
+import { family, lettered, prepare, scriptHere } from "./fonts.js";
+
+/** The canvas's `font` for one line: its size, its weight, and the typeface that can write it. */
+function letter(size, text, bold = false) {
+  return `${bold ? "bold " : ""}${size}px ${family(scriptHere(text))}`;
+}
+
 export const IMAGE_SIZE = [640, 480];
 export const COVER_SIZE = [512, 512];
 // The Merlin card's picture: it has no screen, only a 128 px square by each of
@@ -360,7 +367,7 @@ export function cardWords(ctx, text, width) {
 function numberSize(ctx, label, width, height) {
   const base = Math.max(1, Math.round(height / CARD_NUMBER_SIZE));
   const room = width - 2 * layout(width).margin;
-  ctx.font = `bold ${base}px system-ui, sans-serif`;
+  ctx.font = letter(base, label, true);
   const wide = ctx.measureText(label).width;
   if (wide <= room) return base;
   return Math.max(Math.max(1, Math.round(height / CARD_WORD_SIZE)), Math.floor((base * room) / wide));
@@ -374,7 +381,7 @@ function numberSize(ctx, label, width, height) {
  */
 function titleSize(ctx, title, room, height) {
   const base = Math.max(1, Math.round(height / CARD_WORD_SIZE));
-  ctx.font = `bold ${base}px system-ui, sans-serif`;
+  ctx.font = letter(base, title, true);
   const wide = ctx.measureText(title).width;
   if (wide <= room) return base;
   const size = Math.floor((base * room) / wide);
@@ -410,14 +417,14 @@ export function cardLettering(
     // three-digit number, so every card of a story carries a number of the same
     // height and a hundred-part story fills the width.
     const base = Math.round(height / 11);
-    ctx.font = `bold ${base}px system-ui, sans-serif`;
+    ctx.font = letter(base, label, true);
     const widest = Math.max(ctx.measureText(label).width, ctx.measureText("888").width);
     const size = Math.min((base * room) / widest, (height - 2 * margin) / DIGIT_INK);
     const middle = Math.round(height / 2);
     const ink = Math.round(size * DIGIT_INK);
     ctx.fillStyle = PALETTE[style].background;
     ctx.fillRect(0, middle - ink / 2 - margin, width, ink + 2 * margin);
-    ctx.font = `bold ${size}px system-ui, sans-serif`;
+    ctx.font = letter(size, label, true);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineWidth = Math.max(4, Math.round(size / 12));
@@ -437,7 +444,7 @@ export function cardLettering(
     const x = span
       ? { left: span[0], centre: Math.floor((span[0] + span[1]) / 2), right: span[1] }[side(spot)]
       : held.x;
-    ctx.font = `bold ${size}px system-ui, sans-serif`;
+    ctx.font = letter(size, content, true);
     ctx.textAlign = held.align;
     ctx.textBaseline = held.baseline;
     ctx.lineWidth = outline(size);
@@ -451,7 +458,7 @@ export function cardLettering(
   if (label) {
     const size = numberSize(ctx, label, width, height);
     ink(label, numberPlace, size);
-    ctx.font = `bold ${size}px system-ui, sans-serif`;
+    ctx.font = letter(size, label, true);
     drawn = ctx.measureText(label).width;
   }
   if (!title) return;
@@ -494,6 +501,7 @@ export async function cardPng(
   numberAt = CARD_NUMBER_PLACE,
   titleAt = CARD_TITLE_PLACE,
 ) {
+  await prepare([label, title, text]);
   const canvas = surface(width, height);
   const ctx = canvas.getContext("2d");
   const { margin, coverTop } = layout(width);
@@ -520,13 +528,13 @@ export async function cardPng(
   const pitch = Math.round(size * 1.3);
   const room = width - 2 * margin;
   // The words are measured in the font they will be drawn in, so it goes on first.
-  ctx.font = `${size}px system-ui, sans-serif`;
+  ctx.font = letter(size, text);
   const lines = cardWords(ctx, text, room);
   const wordsTop = margin + coverTop + margin;
 
   cardLettering(ctx, label, width, height, style, numberAt, title, titleAt);
 
-  ctx.font = `${size}px system-ui, sans-serif`;
+  ctx.font = letter(size, text);
   ctx.textAlign = "left";
   ctx.lineWidth = 4;
   for (const [index, line] of lines.entries()) {
@@ -585,14 +593,16 @@ function wrapWords(ctx, words, room) {
 export function captionFit(ctx, text, width, height) {
   const { margin } = layout(width);
   const room = [width - 2 * margin, height - 2 * margin];
-  const words = (text ?? "").trim().split(/\s+/).filter(Boolean);
+  // A sentence the chosen typeface has no letters for gets no lines at all: the audio
+  // is still there, only the words are not something the page can draw.
+  const words = lettered(scriptHere(text), text).split(/\s+/u).filter(Boolean);
   if (!words.length) return { size: CAPTION_MIN_SIZE, lines: [] };
   for (let size = CAPTION_MAX_SIZE; size > CAPTION_MIN_SIZE; size -= 2) {
-    ctx.font = `${size}px system-ui, sans-serif`;
+    ctx.font = letter(size, text);
     const lines = wrapWords(ctx, words, room[0]);
     if (lines && (lines.length - 1) * linePitch(size) + size <= room[1]) return { size, lines };
   }
-  ctx.font = `${CAPTION_MIN_SIZE}px system-ui, sans-serif`;
+  ctx.font = letter(CAPTION_MIN_SIZE, text);
   const lines = wrapWords(ctx, words, room[0]) ?? [];
   const room_for_lines = Math.max(1, Math.floor((room[1] - CAPTION_MIN_SIZE) / linePitch(CAPTION_MIN_SIZE)) + 1);
   return { size: CAPTION_MIN_SIZE, lines: lines.slice(0, room_for_lines) };
@@ -613,6 +623,7 @@ export function captionLines(ctx, text, width, height) {
  * keeps the card's own picture.
  */
 export async function captionPng(text, width = IMAGE_SIZE[0], height = IMAGE_SIZE[1], style = "colour", negative = false) {
+  await prepare([text]);
   const canvas = surface(width, height);
   const ctx = canvas.getContext("2d");
   const { margin } = layout(width);
@@ -624,7 +635,7 @@ export async function captionPng(text, width = IMAGE_SIZE[0], height = IMAGE_SIZ
   ctx.miterLimit = 2;
   ctx.textBaseline = "top";
   ctx.textAlign = "center";
-  ctx.font = `${size}px system-ui, sans-serif`;
+  ctx.font = letter(size, text);
   ctx.lineWidth = Math.max(2, Math.round(size / 10));
   ctx.strokeStyle = PALETTE[style].border;
   ctx.fillStyle = PALETTE[style].ink;

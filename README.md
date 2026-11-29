@@ -25,13 +25,13 @@ The Mac archive is not signed by Apple, so the first run needs right-click → *
 
 The steps below name the app's buttons; the web page has the same ones under the same words.
 
-The settings stand in three cards — **Audio**, **Display** and **Chapters** — each shut when the window opens, marked with a **+**. Press the line that names a card to open it, press it again to fold it away. **Display** holds two cards of its own, **Cover** and **Display text**. When the screen cannot hold every open card, opening one folds the others away.
+The settings stand in three cards — **Audio**, **Display** and **Chapters** — each shut when the window opens, marked with a **+**. Press the line that names a card to open it, press it again to fold it away. **Audio** holds two cards of its own, **Chapters cards** and **Ebook reading**, side by side under one fold button; **Display** holds two, **Cover** and **Display text**. Opening a card makes the window as tall as the open cards need, past the edge of the screen if that is what they need, and a window taller than the screen is moved by dragging any empty part of it.
 
 ### 1. Open the book
 
-Type the book's path in the **DAISY pack** line — a `.zip`, an `.epub` or an unzipped folder — or press **Browse zip...** for a `.zip` or `.epub` file. **Options** holds the folder the file lists open in. The web page has **Choose a zip** and **Choose a folder**, and takes a book dropped onto the page.
+Press **Open a pack** and pick the book from the file list, or drop it on the window: a `.zip`, an `.epub` or an unzipped folder. **Options** holds the folder the file lists open in. The web page has **Open a pack** and **Choose a folder**, and takes a book dropped onto the page.
 
-**Story language**, beside the pack line, reads the book's language from the pack (**Auto**) or forces one, which decides the words the cards say and show.
+**Story language**, beside the **Open a pack** button, reads the book's language from the pack (**Auto**) or forces one, which decides the words the cards say and show.
 
 The story is written next to the book, so you find it where the book already is.
 
@@ -51,7 +51,7 @@ Without a cover the cards still work: they get a plain background and the chapte
 
 The **Display** card opens on a picture, under **Image crop to fit**: that box is exactly what the machine will show, at that machine's shape. A tall book cover does not fit a wide screen, and which part survives is easier to see than to describe.
 
-Drag the picture to move it, or nudge it with the arrow keys. The mouse wheel, the two **Zoom** buttons or a typed percentage scale it: at **0%** the whole cover shows and the card's own colour fills the room a differently-shaped screen leaves, at **100%** the cover fills the screen, and past that it grows and the frame cuts it, which also opens room to move sideways. Beside the picture stand the **Contrast** slider, the **Author** and **Title** fields and **Manual search**; the **Cover** and **Display text** cards under it hold the rest.
+Drag the picture to move it, or nudge it with the arrow keys. The mouse wheel, the two **Zoom** buttons or a typed percentage scale it: at **0%** the whole cover shows and the card's own colour fills the room a differently-shaped screen leaves, at **100%** the cover fills the screen, and past that it grows and the frame cuts it, which also opens room to move sideways. Beside the picture stand the **Contrast** and **Luminosity** sliders, the **Author** and **Title** fields and **Manual search**; the **Cover** and **Display text** cards under it hold the rest.
 
 ### 5. Choose how the book is cut
 

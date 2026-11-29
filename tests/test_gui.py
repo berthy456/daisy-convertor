@@ -2531,19 +2531,21 @@ def test_a_narrow_window_shrinks_the_format_box_not_the_buttons(app: gui.App, mo
     assert app.format_box.winfo_width() < app.format_box.winfo_reqwidth(), "the box gives ground"
 
 
-def test_a_small_screen_shrinks_the_title_card_not_the_buttons(app: gui.App, monkeypatch) -> None:
+def test_a_small_screen_gives_the_buttons_their_own_line(app: gui.App, monkeypatch) -> None:
     """The top line carries the title card, the pick buttons and the story language. On a
-    screen narrower than the line asks for, the card is what gives ground - its words wrap
-    inside it - and nothing the user aims at is pushed out of the window."""
+    screen narrower than the line asks for, the buttons take a line of their own under the
+    card: the card keeps the width its words need, and nothing the user aims at is pushed
+    out of the window."""
     monkeypatch.setattr(app.root, "winfo_screenwidth", lambda: 1024)
     app._fit_window()
     app.root.update()
-    assert app.bar.winfo_width() < gui.BAR_WIDTH, "the card gives ground"
-    assert app.bar.winfo_width() >= gui.BAR_MIN_WIDTH, "but keeps its mark and its controls"
+    assert app.bar.winfo_width() >= gui.BAR_MIN_WIDTH, "the card keeps its mark and its controls"
     picks = app._labels["browse_zip"].master
     for widget in (picks, app.story_language_box, app.log_button):
         assert widget.winfo_width() >= widget.winfo_reqwidth(), f"{widget.winfo_class()} keeps its size"
-    assert picks.winfo_rootx() >= app.bar.winfo_rootx() + app.bar.winfo_width(), "nothing overlaps"
+    assert picks.winfo_rooty() >= app.bar.winfo_rooty() + app.bar.winfo_height(), (
+        "the buttons stand under the card, not over it"
+    )
     assert picks.winfo_rootx() + picks.winfo_width() <= app.root.winfo_rootx() + app.root.winfo_width(), (
         "the buttons stay inside the window"
     )

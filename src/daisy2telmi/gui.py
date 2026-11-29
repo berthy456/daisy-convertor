@@ -305,6 +305,8 @@ WORK_WHEEL = 34
 MIN_WIDTH = 900
 MIN_HEIGHT = 560
 WINDOW_MARGIN = 40
+# The padding the top line carries on its own two sides.
+HEAD_PADDING = 24
 REFIT_WAIT = 50
 REFIT_SETTLE = 600
 
@@ -853,6 +855,7 @@ class App:
         self._maximised = False
         self._restore_geometry = ""
         self._placed = False
+        self._head_wrapped = False
         self._drag: tuple[int, int] | None = None
         self.pack_var = tk.StringVar()
         self.out_var = tk.StringVar(value=self.options.get("output_dir") or "")
@@ -991,14 +994,14 @@ class App:
         head = ttk.Frame(self.root, padding=(12, 12, 12, 0))
         head.grid(row=0, column=0, sticky="ew")
         # The title card keeps its own width and the empty column between it and the
-        # buttons is what grows; on a screen narrower than the line asks to be, the card
-        # is the part that gives ground - its words wrap inside it - because the buttons
-        # and the language box are the fields the user aims at. `_fit_bar` does that.
+        # buttons is what grows; a window narrower than the two together gives the
+        # buttons a line of their own under the card. `_fit_head` does that.
         head.columnconfigure(1, weight=1)
         self.bar = TitleBar(self, head)
         self.bar.grid(row=0, column=0, sticky="w")
         picks = ttk.Frame(head)
         picks.grid(row=0, column=2, sticky="e")
+        self._picks = picks
         self._pick_button(picks, "browse_zip", self._pick_pack_file, "book").pack(side="left", padx=(6, 0))
         self._label(picks, "opt_story_language").pack(side="left", padx=(12, 6))
         self.story_language_box = ttk.Combobox(
@@ -1496,6 +1499,7 @@ class App:
         self._fit_window()
         self._settling = True
         self.root.bind("<Configure>", self._refit, add="+")
+        self.root.bind("<Configure>", self._refit_head, add="+")
         self.root.after(REFIT_SETTLE, lambda: setattr(self, "_settling", False))
 
     def _refit(self, _event: tk.Event) -> None:
@@ -1504,25 +1508,51 @@ class App:
             return
         self.root.after(REFIT_WAIT, self._fit_window)
 
-    def _fit_bar(self, room: int) -> None:
-        """Give the title card the width the screen cannot give the whole top line.
+    def _fit_head(self, room: int) -> None:
+        """Lay the top line out in the width the window has.
 
-        The card is the one part of that line the user does not aim at, so it is the part
-        that gives ground: its words wrap inside it. The buttons and the language box keep
-        their size, so what they ask for is taken off the room before the card is sized.
+        The card keeps its width and the buttons keep theirs. A window narrower than the
+        two together gives the buttons a line of their own under the card: the card is
+        sized for the room its words need, and squeezing it under that spills them out of
+        the card itself, which is the one thing on this line the user only reads.
         """
-        head = self.bar.master
-        fixed = head.winfo_reqwidth() - self.bar.winfo_reqwidth()
-        width = max(BAR_MIN_WIDTH, min(BAR_WIDTH, room - fixed))
+        wrapped = self.bar.winfo_reqwidth() + self._picks.winfo_reqwidth() > room
+        if wrapped != self._head_wrapped:
+            self._head_wrapped = wrapped
+            row = 1 if wrapped else 0
+            for widget in (self._picks, self._paths_line, self._report_line):
+                widget.grid_forget()
+            self._picks.grid(
+                row=row,
+                column=0 if wrapped else 2,
+                columnspan=3 if wrapped else 1,
+                sticky="e",
+                pady=(6, 0) if wrapped else 0,
+            )
+            self._paths_line.grid(row=row + 1, column=0, sticky="w", pady=(6, 0))
+            self._report_line.grid(row=row + 1, column=2, sticky="e", pady=(6, 0))
+        width = max(BAR_MIN_WIDTH, min(BAR_WIDTH, room))
         if int(self.bar.cget("width")) != width:
             self.bar.configure(width=width)
+
+    def _refit_head(self, _event: tk.Event) -> None:
+        """Move what stands in the top line when the window's own width changes.
+
+        The window keeps the size the user gave it; only the line inside it is laid out
+        again, so a window dragged narrow never spills the card's words out of the card.
+        """
+        width = self.root.winfo_width()
+        if width > 1:
+            self._fit_head(width - HEAD_PADDING)
 
     def _fit_window(self) -> None:
         self.root.update_idletasks()
         screen = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         room = (screen[0] - 2 * WINDOW_MARGIN, screen[1] - 2 * WINDOW_MARGIN)
-        # 24 is the padding the top line carries on its own two sides.
-        self._fit_bar(room[0] - 24)
+        width = min(max(self.root.winfo_reqwidth(), min(MIN_WIDTH, room[0])), room[0])
+        # The top line is laid out for the width the window ends up with: that width is
+        # what decides whether the buttons stand beside the card or under it.
+        self._fit_head(width - HEAD_PADDING)
         width = min(max(self.root.winfo_reqwidth(), min(MIN_WIDTH, room[0])), room[0])
         # A section opened past the bottom of the screen is kept as it is: the window is
         # dragged up and down to read what hangs past an edge, which is the only way two

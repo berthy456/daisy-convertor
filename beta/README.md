@@ -13,7 +13,7 @@ Builds from runs of the `build` workflow, before they are a release. Each build 
 | `beta7` | `057541e` | [45976688144](https://github.com/berthy456/daisy-convertor/actions/runs/45976688144) | 142649492 bytes |
 | `beta8` | `bee5722` | built on this machine, not a workflow run | 121525440 bytes |
 | `beta9` | `a0dfbe0` | built on this machine, not a workflow run | 121541824 bytes |
-| `beta10` | `7606b98` | built on this machine, not a workflow run | 121554112 bytes |
+| `beta10` | `7606b98` | [46236342209](https://github.com/berthy456/daisy-convertor/actions/runs/46236342209), except its AppImage | 148954378 bytes |
 
 `beta1` to `beta3` hold the Windows build only; the other builds of those commits (macOS, .deb, AppImage) are the artifacts of the run named beside it. `beta4` to `beta7` hold four builds each:
 
@@ -55,9 +55,12 @@ Builds from runs of the `build` workflow, before they are a release. Each build 
 
 | File in `beta10` | Size |
 | :--- | :--- |
+| `daisy-convertor-1.6-setup.exe` | 148954378 bytes, in two parts |
 | `daisy-convertor-0.0.0-dev-7606b98-x86_64.AppImage` | 121554112 bytes, in two parts |
+| `daisy-convertor-0.0.0-dev-7606b98-macos-arm64.dmg` | 61137856 bytes |
+| `daisy-convertor-0.0.0-dev-7606b98-macos-x86_64.dmg` | 63529688 bytes |
 
-`beta8` to `beta10` hold the Linux AppImage only: each was built on this machine instead of by the workflow, so the other three builds of those commits were not made.
+`beta8` and `beta9` hold the Linux AppImage only: each was built on this machine instead of by the workflow, so the other three builds of those commits were not made. `beta10`'s AppImage was built the same way; its Windows setup and its two macOS images are the artifacts of the run named beside it.
 
 A build of a commit that is not a release tag carries `0.0.0-dev-<commit>` in its name instead of a version; the app inside still reports the version it was built with. `beta5` is the `v1.6` build, and `beta6`'s and `beta7`'s Windows setup keep that name because the app inside still reports 1.6.
 

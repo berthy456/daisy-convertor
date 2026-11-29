@@ -1788,6 +1788,11 @@ class App:
         """What the cards fall back to: the language picked on the speech page, else the window's own."""
         return self.options["speech_language"] or self.options["language"]
 
+    def story_code(self) -> str:
+        """The language this book's cards are written and spoken in: the one its own pack
+        was read as, or the one pinned over it on the story language box."""
+        return self._part_code or self.speech_language()
+
     def _story_language_label(self, code: str | None) -> str:
         """One line of the story language box. Auto names the language the opened
         pack was read as, so the box says what it is about to do rather than leaving
@@ -1805,6 +1810,16 @@ class App:
         self.story_language_box.configure(values=self._story_language_labels())
         self.story_language_box.set(self._story_language_label(self.options["speech_language"]))
 
+    def _show_book_language(self) -> None:
+        """Redraw everything the book's own language decides: the words offered for the
+        card's first line, and the voices offered to read the card out loud.
+
+        Both are drawn from the last answer, so a new book has to be written over them
+        whether its pack has been read yet or not.
+        """
+        self._show_card_text()
+        self.speech._show_language()
+
     def _choose_story_language(self) -> None:
         """Pin the book's language, or leave it to the pack.
 
@@ -1818,6 +1833,7 @@ class App:
         self.options["speech_language"] = chosen
         settings.save(self.options)
         self._show_story_language()
+        self._show_book_language()
         self._show_crop()
 
     def announce(self) -> Announce:
@@ -1929,6 +1945,7 @@ class App:
         self.cut_counts.configure(text=self.t("cut_hint"))
         self._show_cut()
         self._show_story_language()
+        self._show_book_language()
         self._spin_off()
         self._drop_lookup()
         if pack is None or not pack.exists():
@@ -2152,7 +2169,7 @@ class App:
     def card_word(self) -> str:
         """The story's own word for a part of it: the language the pack was read as,
         or the one the user pinned over it."""
-        return LANGUAGES.get(self._part_code or self.speech_language(), LANGUAGES["en"]).card
+        return LANGUAGES.get(self.story_code(), LANGUAGES["en"]).card
 
     def card_title_names(self) -> list[str]:
         """What the line under the number holds."""
@@ -2165,6 +2182,11 @@ class App:
         titles = self.card_title_names()
         self.card_title_box.configure(values=titles)
         self.card_title_box.set(titles[1 if self.options["card_title"] else 0])
+        lettered = self.cards_lettered()
+        for box in (self.card_text_box, self.card_title_box):
+            box.configure(state="readonly" if lettered else "disabled")
+        for key in ("card_text_label", "card_text_next"):
+            self._labels[key].configure(foreground=INK if lettered else MUTED)
         self._show_card_at()
 
     def card_at_names(self, apart_from: str | None = None) -> list[str]:
@@ -2190,12 +2212,17 @@ class App:
 
     def _show_card_at(self) -> None:
         number, title = self._card_at()
+        lettered = self.cards_lettered()
         self.card_number_at_box.configure(values=self.card_at_names())
         self.card_number_at_box.set(self.t(f"card_at_{number}"))
         self.card_title_at_box.configure(values=self.card_at_names(number))
         self.card_title_at_box.set(self.t(f"card_at_{title}"))
+        self.card_number_at_box.configure(state="readonly" if lettered else "disabled")
+        self._labels["card_at_label"].configure(foreground=INK if lettered else MUTED)
         # A card lettering no title has no title to place.
-        self.card_title_at_box.state(["!disabled"] if self.options["card_title"] else ["disabled"])
+        self.card_title_at_box.state(
+            ["!disabled"] if lettered and self.options["card_title"] else ["disabled"]
+        )
 
     def _choose_card_at(self, key: str) -> None:
         box = self.card_number_at_box if key == "card_number_at" else self.card_title_at_box
@@ -2371,6 +2398,7 @@ class App:
         self._show_announce()
         self._show_negative()
         self._show_captions()
+        self._show_card_text()
         self._pick_format()
 
     def _show_cover(self) -> None:
@@ -2392,6 +2420,14 @@ class App:
     def _show_negative(self) -> None:
         """Only a grey screen can be turned inside out; the colour ones ignore it."""
         self.negative_box.configure(state="normal" if self.format_var.get() == "lunii" else "disabled")
+
+    def cards_lettered(self) -> bool:
+        """Whether the chosen output writes words on its cards at all.
+
+        A Lunii card carries the part's number alone, so every choice about the words
+        beside it is an answer with nothing to answer for.
+        """
+        return self.format_var.get() != "lunii"
 
     def _pick_negative(self) -> None:
         self.options["card_negative"] = self.negative_var.get()
@@ -2526,7 +2562,7 @@ class App:
         """
         chapters = self.cut == "chapter" and self._part_count is not None
         return images.card_label(
-            self._part_code or self.speech_language(),
+            self.story_code(),
             1,
             self._part_count or 1,
             self.cut == "chapter" and bool(self.options["card_word"]),
@@ -2833,7 +2869,7 @@ class App:
         A thread that asks Tk for a word dies with "main thread is not in main loop",
         so nothing the install has to say may be read inside it.
         """
-        return engine, self.speech_language(), self.t("engine_installing").format(engine=tts.LABELS[engine])
+        return engine, self.story_code(), self.t("engine_installing").format(engine=tts.LABELS[engine])
 
     def _install_answers(self, engine: str, language: str, notice: str) -> None:
         python = self.options.get("python") or None
@@ -2952,6 +2988,7 @@ class App:
             return
         self._part_count, self._part_title, self._part_code = parts, named, code
         self._show_story_language()
+        self._show_book_language()
         self._show_crop()
 
     def _took_levels(self, job: int, rows: list[chapters.LevelInfo]) -> None:
@@ -3606,6 +3643,7 @@ class Speech(Settings):
         self._playing: subprocess.Popen | None = None
         self._probe = 0
         self._answered = 0
+        self._spoken = ""
 
         self.grid.columnconfigure(0, weight=1)
         self.cards_card = app._card(self.grid, "speech_tab_cards", row=0)
@@ -3627,8 +3665,9 @@ class Speech(Settings):
         self.clip_box.pack(side="left")
         ttk.Button(clip_row, text=app.t("browse_output"), command=self._pick_clip).pack(side="left", padx=(6, 0))
         try_row = ttk.Frame(cards)
+        self._sample = self._sample_text()
         self.try_box = ttk.Entry(try_row, width=22)
-        self.try_box.insert(0, self._sample_text())
+        self.try_box.insert(0, self._sample)
         self.try_box.pack(side="left")
         self.try_button = ttk.Button(try_row, text=app.t("speech_try"), command=self._try_voice)
         self.try_button.pack(side="left", padx=(6, 0))
@@ -3675,7 +3714,7 @@ class Speech(Settings):
         )
         read_try_row = ttk.Frame(reading)
         self.read_try_box = ttk.Entry(read_try_row, width=22)
-        self.read_try_box.insert(0, self._sample_text())
+        self.read_try_box.insert(0, self._sample)
         self.read_try_box.pack(side="left")
         self.read_try_button = ttk.Button(read_try_row, text=app.t("speech_try"), command=self._try_reading)
         self.read_try_button.pack(side="left", padx=(6, 0))
@@ -3706,11 +3745,44 @@ class Speech(Settings):
         return self.app.options["tts"]
 
     def language(self) -> Language:
-        return LANGUAGES.get(self.app.speech_language(), LANGUAGES["en"])
+        return LANGUAGES.get(self.app.story_code(), LANGUAGES["en"])
 
     def _sample_text(self) -> str:
         """What the try box holds before the user types anything: the card's own words."""
         return self.language().chapter.format(n=1)
+
+    def _show_language(self) -> None:
+        """Refill both voice cards for the language the book is read in now.
+
+        A voice belongs to a language, so a book read as Japanese has to be offered the
+        Japanese ones. An engine that answers its voice list slowly is asked again on a
+        thread; the two that keep their voices on disk are read here, as they are when
+        the engine itself changes.
+        """
+        code = self.language().code
+        if code == self._spoken:
+            return
+        self._spoken = code
+        self._fill_downloads()
+        self._show_sample()
+        engine = self.engine()
+        if engine in (tts.PIPER, tts.COQUI):
+            self._fill_voices(tts.voices(engine, self.language(), any_language=True))
+        else:
+            self._ask_engine()
+
+    def _show_sample(self) -> None:
+        """Write the card's words over the try boxes, in the language the book is read in.
+
+        Only the words this page wrote itself are replaced: a sample the user typed is
+        theirs to keep.
+        """
+        sample = self._sample_text()
+        for box in (self.try_box, self.read_try_box):
+            if box.get() in ("", self._sample):
+                box.delete(0, "end")
+                box.insert(0, sample)
+        self._sample = sample
 
     def _show_engine(self) -> None:
         """Grey out the rows this engine cannot answer for, then ask it what it has.
@@ -3720,6 +3792,7 @@ class Speech(Settings):
         interpreter. Asked on the window's own thread, the page sits frozen until
         every one of them has answered.
         """
+        self._spoken = self.language().code
         self._fill_downloads()
         self._show_live()
         engine = self.engine()

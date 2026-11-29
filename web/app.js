@@ -344,9 +344,12 @@ function startCardChoice(box, answers, value, choose) {
   box.addEventListener("change", () => choose(box.value === "true"));
 }
 
+/** Whether the chosen output letters its cards at all. */
+const cardsLetter = () => format !== "lunii";
+
 /** The total is the number's tail: a card that draws no number has no total to draw. */
 function showCardTotal() {
-  cardTextBoxes.total.disabled = !cards.number;
+  cardTextBoxes.total.disabled = !cards.number || !cardsLetter();
 }
 
 /** One box of the nine places, minus the one another line already holds. */
@@ -381,7 +384,7 @@ function fillPlaces(box, choices, chosen) {
 function showCardPlaces() {
   fillPlaces(cardNumberAtSelect, CARD_PLACES, cards.numberAt);
   fillPlaces(cardTitleAtSelect, placeChoices(cards.numberAt), cards.titleAt);
-  cardTitleAtSelect.disabled = !cards.title;
+  cardTitleAtSelect.disabled = !cards.title || !cardsLetter();
 }
 
 function chooseCardPlace(key) {
@@ -508,6 +511,17 @@ function startCaptions() {
   showCaptions();
 }
 
+/** The fields that letter a card, put out of reach for the player that draws the
+ *  part's number alone. */
+function showCardText() {
+  const greyed = !cardsLetter();
+  for (const box of Object.values(cardTextBoxes)) box.disabled = greyed;
+  for (const box of [cardNumberAtSelect, cardTitleAtSelect]) box.disabled = greyed;
+  for (const row of [cardsTextRow, cardsPlaceRow]) row.classList.toggle("off", greyed);
+  showCardTotal();
+  showCardPlaces();
+}
+
 function showFormat() {
   // Only the plain Lunii screen has no colour, so only its cards can be read the
   // other way round; the choice stays put while another player is chosen.
@@ -521,6 +535,7 @@ function showFormat() {
   cardsTextRow.hidden = NO_CARDS.includes(format);
   cardsPlaceRow.hidden = NO_CARDS.includes(format);
   testButton.hidden = NO_CARDS.includes(format);
+  showCardText();
   showCardSeconds();
   showCaptions();
 }

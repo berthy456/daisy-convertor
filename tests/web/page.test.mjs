@@ -61,6 +61,25 @@ test("the fields a pack with no pictures has nothing to answer for are put away"
   }
 });
 
+test("the fields that letter a card are greyed for the player that draws the number alone", () => {
+  assert.ok(
+    js.includes('const cardsLetter = () => format !== "lunii";'),
+    "the page does not ask which player letters its cards at all",
+  );
+  assert.ok(
+    js.includes("for (const row of [cardsTextRow, cardsPlaceRow]) row.classList.toggle(\"off\", greyed)"),
+    "the two lines that letter a card are not greyed with their boxes",
+  );
+  assert.ok(
+    js.includes("cardTextBoxes.total.disabled = !cards.number || !cardsLetter()"),
+    "a card that draws no words has no total to draw",
+  );
+  assert.ok(
+    js.includes("cardTitleAtSelect.disabled = !cards.title || !cardsLetter()"),
+    "a card that letters no title has no title to place",
+  );
+});
+
 test("the extract length is out of reach for the pack that plays no extract", () => {
   assert.ok(
     js.includes('cardSecondsInput.disabled = cards.audio !== "snippet" || NO_CARDS.includes(format)'),

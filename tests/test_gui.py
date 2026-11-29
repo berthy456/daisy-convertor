@@ -1083,6 +1083,32 @@ def test_the_auto_line_names_the_language_the_pack_was_read_as(app: gui.App) -> 
     assert app.story_language_box.get() == app.t("speech_auto")
 
 
+def test_the_card_s_words_and_voices_are_rewritten_by_each_pack(app: gui.App) -> None:
+    """The card's first line and the voice cards are drawn from the last book read, so a
+    new book has to be written over them as soon as it is read."""
+    app._took_pack(app._cover_job, 3, "第一", "zh")
+
+    assert app.card_word() == gui.LANGUAGES["zh"].card
+    assert app.card_text_box.cget("values")[0] == f"{gui.LANGUAGES['zh'].card.upper()} 1"
+    assert app.speech.language().code == "zh"
+    assert app.speech.try_box.get() == gui.LANGUAGES["zh"].chapter.format(n=1)
+    assert app.speech.read_try_box.get() == gui.LANGUAGES["zh"].chapter.format(n=1)
+
+    app._took_pack(app._cover_job, 3, "Chapitre 1", "fr")
+    assert app.card_text_box.cget("values")[0] == f"{gui.LANGUAGES['fr'].card.upper()} 1"
+    assert app.speech.try_box.get() == gui.LANGUAGES["fr"].chapter.format(n=1)
+
+
+def test_a_typed_try_sample_survives_the_next_pack(app: gui.App) -> None:
+    app.speech.try_box.delete(0, "end")
+    app.speech.try_box.insert(0, "mon texte")
+
+    app._took_pack(app._cover_job, 3, "Chapitre 1", "fr")
+
+    assert app.speech.try_box.get() == "mon texte"
+    assert app.speech.read_try_box.get() == gui.LANGUAGES["fr"].chapter.format(n=1)
+
+
 def test_the_window_pins_a_language_over_the_book(app: gui.App, tmp_path) -> None:
     app.story_language_box.set("tr - Türkçe")
     app._choose_story_language()
@@ -2345,6 +2371,26 @@ def test_the_negative_is_offered_for_the_grey_screen_only(app: gui.App) -> None:
     app.format_var.set("lunii-pk")
     app._show_negative()
     assert app.negative_box.instate(["disabled"]), "a Commercial PK keeps its colours"
+
+
+def test_the_card_s_words_are_greyed_for_the_card_that_draws_the_number_alone(app: gui.App) -> None:
+    """A Lunii card carries the part's number alone, so every field that letters it is
+    an answer with nothing to answer for."""
+    app.format_var.set("lunii")
+    app._show_card_text()
+    assert app.card_text_box.instate(["disabled"]), "a Lunii card draws no word beside its number"
+    assert app.card_title_box.instate(["disabled"]), "nor the part's own title"
+    assert app.card_number_at_box.instate(["disabled"]), "and no lettered line to place"
+    assert app.card_title_at_box.instate(["disabled"])
+    assert str(app._labels["card_text_label"].cget("foreground")) == gui.MUTED
+    assert str(app._labels["card_at_label"].cget("foreground")) == gui.MUTED
+
+    app.format_var.set("telmi")
+    app._show_card_text()
+    assert app.card_text_box.instate(["!disabled"]), "a Telmi card letters its own lines"
+    assert app.card_number_at_box.instate(["!disabled"])
+    assert str(app._labels["card_text_label"].cget("foreground")) == gui.INK
+    assert str(app._labels["card_at_label"].cget("foreground")) == gui.INK
 
 
 def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:

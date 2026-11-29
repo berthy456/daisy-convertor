@@ -215,6 +215,12 @@ input[type="file"] {
   color: var(--muted);
 }
 
+/* A Lunii card carries the part's number alone, so the whole line that letters it is
+   greyed, its name with it. */
+.cards-row.off {
+  color: var(--muted);
+}
+
 .cards-seconds input {
   width: 5rem;
 }

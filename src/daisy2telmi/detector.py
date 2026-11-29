@@ -84,7 +84,8 @@ def detect(path: Path) -> DaisyPack | None:
     """Return the pack inside `path` (a folder), or None if it holds no DAISY book."""
     if not path.is_dir():
         return None
-    return _scan(path)
+    pack = _scan(path)
+    return None if pack is None else replace(pack, folder=pack.root.name)
 
 
 # Telmi-Sync's readStoryMetadata() deletes a story folder missing one of these files.
@@ -188,7 +189,7 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                 )
             yield _story_pack(*story, folder=story[0].name)
             return
-        yield replace(pack, folder=pack.root.name)
+        yield pack
         return
 
     if path.is_file() and path.suffix.lower() in {".zip", ".epub"}:

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import zipfile
 from pathlib import Path
 
 from PIL import Image
 
 from daisy2telmi import story_reader
-from daisy2telmi.detector import StoryPack
+from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import CUT_LEVELS, extract
 from daisy2telmi.telmi_builder import story_uuid
 
@@ -111,6 +112,31 @@ def test_a_telmi_story_reads_back_as_its_parts(tmp_path: Path) -> None:
     assert [chapter.segments[0].src.name for chapter in book.chapters] == ["s0.mp3", "s1.mp3"]
     assert all(len(chapter.segments) == 1 for chapter in book.chapters)
     assert book.front_matter[0].src.name == "title.mp3"
+
+
+def test_a_story_with_no_title_of_its_own_is_named_after_the_folder_it_lives_in(
+    tmp_path: Path,
+) -> None:
+    story = tmp_path / "story"
+    story.mkdir()
+    write_story(story)
+    (story / "metadata.json").write_text(json.dumps({"uuid": UUID}), encoding="utf-8")
+
+    nested = tmp_path / "nested.zip"
+    with zipfile.ZipFile(nested, "w") as zf:
+        for file in sorted(story.rglob("*")):
+            if file.is_file():
+                zf.write(file, file.relative_to(story.parent))
+    with open_pack(nested) as pack:
+        assert extract(pack).title == "story"
+
+    flat = tmp_path / "flat.zip"
+    with zipfile.ZipFile(flat, "w") as zf:
+        for file in sorted(story.rglob("*")):
+            if file.is_file():
+                zf.write(file, file.relative_to(story))
+    with open_pack(flat) as pack:
+        assert extract(pack).title == "Untitled"
 
 
 def test_the_story_keeps_its_own_id_when_it_is_written_out_again(tmp_path: Path) -> None:

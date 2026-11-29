@@ -716,7 +716,7 @@ def extract(pack: DaisyPack, level: str = "chapter") -> Book:
     )
 
     return Book(
-        title=metadata.get("dc:title") or pack.root.name,
+        title=metadata.get("dc:title") or pack.folder or "Untitled",
         chapters=chapters,
         front_matter=tuple(front_matter),
         author=_credited(metadata.get("dc:creator")),

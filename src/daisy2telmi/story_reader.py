@@ -215,7 +215,7 @@ def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return parts or [(key, stage) for key, stage in order if stage.get("audio")]
 
 
-def _telmi_story(root: Path) -> _Story:
+def _telmi_story(root: Path, folder: str | None) -> _Story:
     metadata = _read_json(child_ci(root, "metadata.json"))
     nodes = _read_json(child_ci(root, "nodes.json"))
     notes = _read_json(child_ci(root, "notes.json"))
@@ -232,7 +232,7 @@ def _telmi_story(root: Path) -> _Story:
             )
         )
     return _Story(
-        title=_text(metadata.get("title")) or root.name,
+        title=_text(metadata.get("title")) or folder or "Untitled",
         identifier=_text(metadata.get("uuid")),
         author=credits.get("author"),
         narrator=credits.get("narrator"),
@@ -243,7 +243,7 @@ def _telmi_story(root: Path) -> _Story:
     )
 
 
-def _studio_story(root: Path) -> _Story:
+def _studio_story(root: Path, folder: str | None) -> _Story:
     story = _read_json(child_ci(root, "story.json"))
     credits = _credits(story.get("description"))
     order = _studio_order(story)
@@ -258,7 +258,7 @@ def _studio_story(root: Path) -> _Story:
         title = listed[index] if len(listed) == len(stages) else ("" if _STAGE_NAME.match(name) else name)
         parts.append(_Part(title=title, audio=_asset(root, "assets", stage.get("audio")), lines=()))
     return _Story(
-        title=_text(story.get("title")) or root.name,
+        title=_text(story.get("title")) or folder or "Untitled",
         identifier=None,
         author=credits.get("author"),
         narrator=credits.get("narrator"),
@@ -276,7 +276,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
     at the timings of the text the story carries beside its audio; `paragraph` finds
     nothing finer than the parts themselves.
     """
-    story = _telmi_story(pack.root) if pack.layout == "telmi" else _studio_story(pack.root)
+    story = _telmi_story(pack.root, pack.folder) if pack.layout == "telmi" else _studio_story(pack.root, pack.folder)
     chapters: list[Chapter] = []
     for index, part in enumerate(story.parts, start=1):
         spans = (

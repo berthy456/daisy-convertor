@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import zipfile
 from pathlib import Path
 
 import pytest
 
-from daisy2telmi.detector import DaisyPackError, detect
+from daisy2telmi.detector import DaisyPackError, detect, open_pack
 from daisy2telmi.extractor import Book, Chapter, _npt, extract, language_sample
 
 NCC = """<?xml version="1.0" encoding="utf-8"?>
@@ -27,6 +28,9 @@ NCC = """<?xml version="1.0" encoding="utf-8"?>
   </body>
 </html>
 """
+
+
+UNTITLED_NCC = NCC.replace('    <meta name="dc:title" content="Sample"/>\n', "")
 
 
 def smil(*clips: str) -> str:
@@ -73,6 +77,31 @@ def test_a_producer_s_filler_is_not_an_author(tmp_path: Path) -> None:
         (root / f"{name}.smil").write_text(smil('src="one.mp3"'), encoding="utf-8")
     (root / "one.mp3").write_bytes(b"\xff\xfb")
     assert extract(detect(tmp_path)).author is None
+
+
+def test_a_pack_with_no_title_of_its_own_is_named_after_its_folder(tmp_path: Path) -> None:
+    root = tmp_path / "pack"
+    root.mkdir()
+    (root / "ncc.html").write_text(UNTITLED_NCC, encoding="utf-8")
+    (root / "a.smil").write_text(smil('src="one.mp3"'), encoding="utf-8")
+    (root / "one.mp3").write_bytes(b"\xff\xfb")
+    assert extract(detect(tmp_path)).title == "pack"
+
+
+def test_an_archive_with_no_folder_of_its_own_is_not_named_after_the_folder_it_was_unpacked_in(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "book"
+    source.mkdir()
+    (source / "ncc.html").write_text(NCC.replace('    <meta name="dc:title" content="Sample"/>\n', ""), encoding="utf-8")
+    (source / "a.smil").write_text(smil('src="one.mp3"'), encoding="utf-8")
+    (source / "one.mp3").write_bytes(b"\xff\xfb")
+    archive = tmp_path / "book.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for file in sorted(source.rglob("*")):
+            zf.write(file, file.relative_to(source))
+    with open_pack(archive) as pack:
+        assert extract(pack).title == "Untitled"
 
 
 def test_top_level_headings_open_chapters(book) -> None:

@@ -83,6 +83,19 @@ jobs:
           if ($LASTEXITCODE) { Write-Error "the exe could not convert the pack"; exit 1 }
           $count = (Get-ChildItem C:\smoke\story\*\audios\s*.mp3).Count
           if ($count -ne 6) { Write-Error "expected 6 scene clips, found $count"; exit 1 }
+      # The Lunii archive the app writes is an input too: reading one back is how a
+      # Lunii pack is opened, and story_reader is imported inside the function that
+      # needs it, which a frozen build can drop.
+      - name: Smoke test the story read-back
+        run: |
+          $exe = "$env:LOCALAPPDATA\daisy2telmi\app\daisy-convertor.exe"
+          cmd /c "`"$exe`" gon-ruby-mp3.zip C:\smoke\lunii --format lunii --announce off"
+          if ($LASTEXITCODE) { Write-Error "the exe could not write a Lunii archive"; exit 1 }
+          $archive = (Get-ChildItem C:\smoke\lunii\*-lunii.zip).FullName
+          cmd /c "`"$exe`" `"$archive`" C:\smoke\back --announce off"
+          if ($LASTEXITCODE) { Write-Error "the exe could not read the Lunii archive back in"; exit 1 }
+          $count = (Get-ChildItem C:\smoke\back\*\audios\s*.mp3).Count
+          if ($count -ne 6) { Write-Error "expected 6 scene clips, found $count"; exit 1 }
       # Opening a pack in the window starts a cover lookup on its own thread, and
       # that is where the Windows reports died. The lookup is a suggestion, so the
       # test asks for no cover found - only that the exe survives it and still
@@ -150,6 +163,16 @@ jobs:
           dist/daisy-convertor gon-ruby-mp3.zip /tmp/captions --cut sentence --captions --announce off
           count=$(ls /tmp/captions/*/images/s*.png | wc -l)
           [ "$count" -gt 0 ] || { echo "the binary drew no sentence picture"; exit 1; }
+      # The Lunii archive the binary writes is an input too: reading one back is how
+      # a Lunii pack is opened, and story_reader is imported inside the function that
+      # needs it, which a frozen build can drop.
+      - name: Smoke test the story read-back
+        run: |
+          dist/daisy-convertor gon-ruby-mp3.zip /tmp/lunii --format lunii --announce off
+          archive=$(ls /tmp/lunii/*-lunii.zip)
+          dist/daisy-convertor "$archive" /tmp/back --announce off
+          count=$(ls /tmp/back/*/audios/s*.mp3 | wc -l)
+          [ "$count" -eq 6 ] || { echo "expected 6 scene clips, found $count"; exit 1; }
       - name: Package the .deb
         run: |
           arch=$(dpkg --print-architecture)
@@ -214,6 +237,14 @@ jobs:
                      usr/share/icons/hicolor/16x16/apps/daisy-convertor.png; do
             test -f "squashfs-root/$one" || { echo "the AppImage carries no $one"; exit 1; }
           done
+          # The Lunii archive the AppImage writes is an input too: reading one back is
+          # how a Lunii pack is opened, and story_reader is imported inside the
+          # function that needs it, which a frozen build can drop.
+          ./squashfs-root/AppRun "$GITHUB_WORKSPACE/gon-ruby-mp3.zip" /tmp/appimage-story --format lunii --announce off
+          archive=$(ls /tmp/appimage-story/*-lunii.zip)
+          ./squashfs-root/AppRun "$archive" /tmp/appimage-back --announce off
+          count=$(ls /tmp/appimage-back/*/audios/s*.mp3 | wc -l)
+          [ "$count" -eq 6 ] || { echo "expected 6 scene clips, found $count"; exit 1; }
           # The AppImage is what the user runs, so it is asked to convert a book
           # from inside itself: the ffmpeg it carries, and the cover lookup, which
           # is the only part of a run that needs the network and had never been

@@ -109,6 +109,18 @@ export function findPack(entries) {
   return null;
 }
 
+/**
+ * The pack's own folder, or null when the archive has none of its own.
+ *
+ * A file at the archive's top level means its pack is spread over that root: a flat
+ * .zip, or an .epub carrying its `mimetype` and `META-INF` beside the book's folder -
+ * and that folder belongs to the format, not to the user who named the archive.
+ */
+function packDir(entries, root) {
+  if (!root) return null;
+  return entries.some((entry) => !isIgnored(entry.name) && !dirName(entry.name)) ? null : root.split("/").pop();
+}
+
 function npt(value) {
   if (!value) return null;
   let text = value.trim();
@@ -506,7 +518,7 @@ export function extractBook(entries, level = "chapter") {
   if (!frontMatter.length && !pack.isNcc) frontMatter = ncxFrontMatter(tocRoot, pack.toc.name, byName);
 
   return {
-    title: metadata.get("dc:title") || pack.root.split("/").pop() || "Untitled",
+    title: metadata.get("dc:title") || packDir(entries, pack.root) || "Untitled",
     author: credited(metadata.get("dc:creator")) || null,
     language: metadata.get("dc:language") || null,
     publisher: metadata.get("dc:publisher") || null,
@@ -517,7 +529,7 @@ export function extractBook(entries, level = "chapter") {
     totalTime: parseClock(metadata.get("ncc:totaltime")),
     // The folder the pack lives in: the name a title outside the Latin alphabet falls
     // back to, and the one a story already carries.
-    storyDir: pack.root.split("/").pop() || null,
+    storyDir: packDir(entries, pack.root),
     chapters: chapters
       .filter((c) => c.segments.length || c.body)
       .map((c, index) => ({

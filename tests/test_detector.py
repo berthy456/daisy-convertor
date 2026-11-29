@@ -133,6 +133,20 @@ def test_an_archive_holding_its_files_at_the_root_has_no_folder_of_its_own(tmp_p
         assert pack.folder is None
 
 
+def test_an_epub_spreading_its_files_over_the_archive_has_no_folder_of_its_own(tmp_path: Path) -> None:
+    """A real .epub carries `mimetype` and `META-INF` at its root, with the book's own
+    folder beside them; that folder is the format's, not a name the user gave."""
+    archive = tmp_path / "book.epub"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("mimetype", "application/epub+zip")
+        zf.writestr("META-INF/container.xml", "<container/>")
+        zf.writestr("OEBPS/book.ncx", NCX)
+        zf.writestr("OEBPS/book.opf", OPF)
+    with open_pack(archive) as pack:
+        assert pack.root.name == "OEBPS"
+        assert pack.folder is None
+
+
 def test_open_pack_reads_an_epub(tmp_path: Path) -> None:
     """An .epub is a .zip whose outline is an NCX, so the same reader takes it."""
     source = tmp_path / "book"

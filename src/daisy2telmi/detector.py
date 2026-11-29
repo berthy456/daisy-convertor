@@ -21,8 +21,8 @@ class DaisyPackError(RuntimeError):
 class DaisyPack:
     """A located pack. `root` is the folder holding every file the book links to.
 
-    `folder` is that folder's name as the user sees it, or None when an archive holds
-    its files at the root: there the only readable name is the archive's own.
+    `folder` is that folder's name as the user sees it, or None when the archive has no
+    folder of its own: there the only readable name is the archive's own.
     """
 
     root: Path
@@ -162,9 +162,13 @@ def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
 
 
 def _folder_name(root: Path, base: Path) -> str | None:
-    """The name of `root` inside `base`, or None when `root` is `base` itself."""
+    """The name of the folder the unpacked pack lives in, or None when the archive has
+    no folder of its own: a flat archive, or an .epub carrying its `mimetype` and
+    `META-INF` beside the folder the book lives in."""
     inner = root.relative_to(base)
-    return None if str(inner) == "." else inner.name
+    if str(inner) == "." or any(entry.is_file() for entry in base.iterdir()):
+        return None
+    return inner.name
 
 
 def _story_pack(root: Path, layout: str, folder: str | None = None) -> StoryPack:

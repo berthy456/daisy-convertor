@@ -266,6 +266,10 @@ test("an EPUB chapter is the text between two anchors the outline names", () => 
   assert.equal(book.chapters[0].text, "Chapter One The wolf went out.");
 });
 
+test("an EPUB spread over its archive has no folder of its own", () => {
+  assert.equal(extractBook(epub()).storyDir, null);
+});
+
 test("an EPUB sub-heading folds into its chapter", () => {
   const book = extractBook(epub());
   assert.equal(

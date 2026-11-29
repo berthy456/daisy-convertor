@@ -247,9 +247,11 @@ def story_dir_name(title: str, story_id: str, age: int = 0, category: str = "", 
 
     A title outside the Latin alphabet - `ごんぎつね`, an Arabic one - normalizes to
     nothing, and the name the player shows would be a blank with a uuid after it. The
-    pack's own file name is the next thing the user can read.
+    folder the pack lives in is the next thing the user can read.
     """
-    name = normalize_file_name(title).strip() or normalize_file_name(fallback).strip() or "story"
+    title_name = normalize_file_name(title).strip(" -.")
+    fallback_name = normalize_file_name(fallback).strip(" -.")
+    name = title_name or fallback_name or "story"
     return (
         f"{normalize_file_name(category)[:32]}_"
         f"{('0' if age < 10 else '') + str(age)}_"

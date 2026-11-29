@@ -530,13 +530,15 @@ def convert(
             # A story folder already named after its story keeps that name, so re-converting
             # one lands where the player already lists it.
             story_id = story_uuid(book)
+            # The pack's own folder, not the archive named after it: the zip this tool
+            # writes carries a format tag that is not part of the book's name.
             name = (
                 playlist.safe_name(book.title)
                 if fmt in NO_CARDS
                 else (
                     pack.root.name
                     if pack.root.name.endswith(story_id)
-                    else story_dir_name(book.title, story_id, fallback=input_path.stem)
+                    else story_dir_name(book.title, story_id, fallback=pack.root.name)
                 )
             )
             target = output_dir if output_dir.name == name else output_dir / name

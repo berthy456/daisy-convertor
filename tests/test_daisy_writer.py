@@ -298,3 +298,16 @@ def test_the_pack_reexports_without_touching_its_audio(tmp_path: Path) -> None:
     assert main([str(first / "ごんぎつね"), str(second), "--format", "daisy2", "--announce", "off"]) == 0
     for clip in (first / "ごんぎつね").glob("*.mp3"):
         assert (second / "ごんぎつね" / clip.name).read_bytes() == clip.read_bytes()
+
+
+@requires_pack
+@requires_ffmpeg
+def test_the_zipped_pack_is_not_named_after_the_tag_that_zipped_it(tmp_path: Path) -> None:
+    """The zip's own name is the only readable thing a Japanese-titled pack leaves,
+    and its `-daisy2` tag is not part of the book's name."""
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    assert main([str(PACK), str(first), "--format", "daisy2", "--announce", "off"]) == 0
+    assert main([str(first / "ごんぎつね-daisy2.zip"), str(second), "--announce", "off"]) == 0
+    story = next(second.iterdir())
+    assert story.name.startswith("_00_story_")

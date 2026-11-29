@@ -208,6 +208,10 @@ def test_dir_name_keeps_a_readable_word_when_the_title_normalizes_to_nothing() -
     assert story_dir_name("ごんぎつね", "8f2c-44") == "_00_story_8f2c-44"
 
 
+def test_dir_name_does_not_start_with_the_punctuation_a_title_leaves() -> None:
+    assert story_dir_name("ごんぎつね", "8f2c-44", 0, "", "ごんぎつね-daisy2") == "_00_daisy2_8f2c-44"
+
+
 def test_placeholder_png_is_a_valid_640x480_rgb_image() -> None:
     data = placeholder_png()
     assert data.startswith(b"\x89PNG\r\n\x1a\n")

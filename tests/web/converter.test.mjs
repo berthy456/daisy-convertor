@@ -13,6 +13,7 @@ const PACK = join(ROOT, "gon-ruby-mp3.zip");
 const { readZip, writeZip } = await import("../../web/zip.js");
 const { extractBook } = await import("../../web/daisy.js");
 const { buildStoryFiles, buildStoryZip, pausePoints, partTitle } = await import("../../web/convert.js");
+const { buildDaisyZip } = await import("../../web/daisy2.js");
 const { buildNodes, normalizeFileName, slugify, storyDirName, storyUuid } = await import("../../web/telmi.js");
 const { mp3Frames, trimFrames } = await import("../../web/mp3.js");
 const { findStoryCover } = await import("../../web/story.js");
@@ -420,12 +421,18 @@ test("re-converting a story lands in the folder its player knows", async () => {
 
 test("the story folder is named after the pack, not after its archive", async () => {
   const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
-  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent, () => {}, {
-    pack: "gon-ruby-mp3.zip",
-  });
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
 
   assert.ok(story.dirName.includes("gon-ruby-mp3"), story.dirName);
   assert.ok(!story.dirName.includes(".zip"), `${story.dirName}: the archive suffix was kept`);
+});
+
+test("the DAISY pack this page writes is not named after the tag that zipped it", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const daisy = await buildDaisyZip(await pack("gon-ruby-mp3.zip"), () => {}, { cut: "chapter" });
+  const story = await buildStoryZip(await readZip(daisy.zip), silent);
+
+  assert.ok(story.dirName.startsWith("_00_story_"), story.dirName);
 });
 
 test("a story cut at sentences uses the timings it ships", async () => {

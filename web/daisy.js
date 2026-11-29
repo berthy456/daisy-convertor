@@ -515,6 +515,9 @@ export function extractBook(entries, level = "chapter") {
     // The print book this was read from: its ISBN is what a cover lookup asks with.
     source: metadata.get("dc:source") || null,
     totalTime: parseClock(metadata.get("ncc:totaltime")),
+    // The folder the pack lives in: the name a title outside the Latin alphabet falls
+    // back to, and the one a story already carries.
+    storyDir: pack.root.split("/").pop() || null,
     chapters: chapters
       .filter((c) => c.segments.length || c.body)
       .map((c, index) => ({

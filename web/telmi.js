@@ -26,8 +26,10 @@ export function slugify(value) {
 export function storyDirName(title, storyId, age = 0, category = "", fallback = "") {
   const ageText = (age < 10 ? "0" : "") + age;
   // A title outside the Latin alphabet normalizes to nothing, which would leave a
-  // blank where the player shows the name; the pack's own file name is next.
-  const name = normalizeFileName(title).trim() || normalizeFileName(fallback).trim() || "story";
+  // blank where the player shows the name; the pack's own folder is next. What a
+  // title leaves of punctuation is not part of a name either.
+  const cut = (value) => value.replace(/^[-. ]+|[-. ]+$/g, "");
+  const name = cut(normalizeFileName(title)) || cut(normalizeFileName(fallback)) || "story";
   return [
     normalizeFileName(category).slice(0, 32),
     ageText,

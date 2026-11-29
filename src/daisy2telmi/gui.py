@@ -295,7 +295,7 @@ BAR_CLOSE_HOVER = "#8f3b34"
 # that starts the work: bigger than the one that says a cover is being looked up,
 # because it is the one that says the book is being converted.
 PICK_MARK = 18
-PICK_MARKS = ("book",)
+PICK_MARKS = ("book", "player")
 WORK_WHEEL = 34
 
 # The window opens at a size of its own: Tk asks each widget how big it wants to be,
@@ -314,10 +314,9 @@ REFIT_SETTLE = 600
 # as one column instead of a pile of rows of their own.
 FIELD_WIDTH = 34
 
-# The two boxes on the lines that have to fit a small screen hold short names, not
-# paths, so they are as wide as their longest answer and no wider.
+# The box on the line that has to fit a small screen holds short names, not paths, so
+# it is as wide as its longest answer and no wider.
 LANGUAGE_WIDTH = 22
-FORMAT_WIDTH = 22
 
 # How many characters the line under the buttons shows: each picked path gets half of
 # it, so the line never asks the window for more room than it was given. It is the one
@@ -991,7 +990,7 @@ class App:
         # settings, so they are set with the others. The line under them has the whole
         # width of the window to be read in - a path is the one thing here that is never
         # short. Nothing is typed: a pack is dropped on the window or picked from a list.
-        head = ttk.Frame(self.root, padding=(12, 12, 12, 0))
+        head = ttk.Frame(self.root, padding=(12, 4, 12, 0))
         head.grid(row=0, column=0, sticky="ew")
         # The title card keeps its own width and the empty column between it and the
         # buttons is what grows; a window narrower than the two together gives the
@@ -1002,19 +1001,30 @@ class App:
         picks = ttk.Frame(head)
         picks.grid(row=0, column=2, sticky="e")
         self._picks = picks
-        self._pick_button(picks, "browse_zip", self._pick_pack_file, "book").pack(side="left", padx=(6, 0))
-        self._label(picks, "opt_story_language").pack(side="left", padx=(12, 6))
+        # Two lines, one under the other: the book to open, then the machine the story is
+        # made for. Each column of the second line stands under the same column of the
+        # first, so the two marks share one left edge and the two boxes another.
+        self.pack_button = self._pick_button(picks, "browse_zip", self._pick_pack_file, "book")
+        self.pack_button.grid(row=0, column=0)
+        self._label(picks, "opt_story_language").grid(row=0, column=1, sticky="e", padx=(12, 6))
         self.story_language_box = ttk.Combobox(
             picks, values=self._story_language_labels(), state="readonly", width=LANGUAGE_WIDTH
         )
-        self.story_language_box.pack(side="left")
+        self.story_language_box.grid(row=0, column=2, sticky="w")
         self.story_language_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_story_language())
         self._show_story_language()
         # The log has a window of its own, so its button stands at the top of the screen
         # rather than on the line that writes the story - that line is already as wide as
         # the window, and a small screen has nothing left to give it.
         self.log_button = self._button(picks, "log", self._show_log)
-        self.log_button.pack(side="left", padx=(12, 0))
+        self.log_button.grid(row=0, column=3, padx=(12, 0))
+        self.format_mark = ttk.Label(picks, image=self._pick_marks.get("player"))
+        self.format_mark.grid(row=1, column=0, sticky="w", pady=(6, 0), padx=(4, 0))
+        self._label(picks, "format_label").grid(row=1, column=1, sticky="e", pady=(6, 0), padx=(12, 6))
+        self.format_box = ttk.Combobox(picks, values=self.format_names(), state="readonly")
+        self.format_box.grid(row=1, column=2, sticky="w", pady=(6, 0))
+        self.format_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_format())
+        self._show_formats()
         self._paths_line = ttk.Label(head, text="", style="Brand.TLabel")
         self._paths_line.grid(row=1, column=0, sticky="w", pady=(6, 0))
         # How the last round ended, read at the same glance as the two folders: the
@@ -1293,29 +1303,22 @@ class App:
         controls.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 0))
         # This line is the widest thing in the window, and a small screen is narrower
         # than it asks to be. Grid gives ground only to the columns it weights, so the
-        # format box is the one field here that can be squeezed: the buttons and the
-        # wheel keep their size. The empty column before the wheel is weighted too, so
-        # the wheel still stands at the line's right end on a wide screen and that gap is
-        # the first thing to go on a narrow one.
-        controls.columnconfigure(1, weight=1)
-        controls.columnconfigure(5, weight=1)
-        self._label(controls, "format_label").grid(row=0, column=0, sticky="w")
-        self.format_box = ttk.Combobox(controls, values=self.format_names(), state="readonly", width=FORMAT_WIDTH)
-        self.format_box.grid(row=0, column=1, sticky="ew", padx=(6, 0))
-        self.format_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_format())
-        self._show_formats()
+        # empty column before the wheel is the one that gives way: the buttons and the
+        # wheel keep the size they ask for, and the gap between them is the first thing
+        # to go on a narrow one.
+        controls.columnconfigure(3, weight=1)
         self.test_button = self._button(controls, "test_story", self._test_story)
-        self.test_button.grid(row=0, column=2, padx=(12, 0))
+        self.test_button.grid(row=0, column=0)
         self.options_button = self._button(controls, "options", self._open_options)
-        self.options_button.grid(row=0, column=3, padx=(12, 0))
+        self.options_button.grid(row=0, column=1, padx=(12, 0))
         self.save_button = self._button(controls, "save", self._start, style="Work.TButton")
-        self.save_button.grid(row=0, column=4, padx=(12, 0))
+        self.save_button.grid(row=0, column=2, padx=(12, 0))
         # The wheel is read as the button's own state, so it stands as tall as it is.
         self.progress = Wheel(controls, max(WORK_WHEEL, self.save_button.winfo_reqheight()))
-        self.progress.grid(row=0, column=6, padx=(12, 0))
+        self.progress.grid(row=0, column=4, padx=(12, 0))
         # Whether an old story may be replaced is the one field on this line whose words
         # are long enough to make the whole line wider than a small screen, so it reads
-        # on a line of its own under the format box instead of being crushed to nothing.
+        # on a line of its own under the buttons instead of being crushed to nothing.
         self.force_box = ttk.Checkbutton(
             controls, text=self.t("overwrite"), variable=self.force_var
         )
@@ -2386,9 +2389,13 @@ class App:
         return [self.t(f"fmt_{player.replace('-', '_')}") for player in FORMATS]
 
     def _show_formats(self) -> None:
-        """Refill the box in this language, and put it back on the chosen player."""
+        """Refill the box in this language, and put it back on the chosen player.
+
+        The box is as wide as the longest name it holds and no wider: it stands on the
+        top line, where the room it takes is room the buttons do not get.
+        """
         names = self.format_names()
-        self.format_box.configure(values=names)
+        self.format_box.configure(values=names, width=max(len(name) for name in names))
         chosen = FORMATS.index(self.format_var.get()) if self.format_var.get() in FORMATS else 0
         self.format_box.set(names[chosen])
 

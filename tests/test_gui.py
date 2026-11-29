@@ -348,6 +348,38 @@ def test_the_pick_button_carries_the_book_s_mark(app: gui.App) -> None:
     assert app._labels["browse_zip"].cget("image") == (str(mark),)
 
 
+def test_the_two_marks_at_the_top_are_drawn_in_colour(app: gui.App) -> None:
+    """The book and the machine are the two things the window opens with, and each mark is
+    read on its own: they are drawn in their own colours, not in the window's ink."""
+    app.root.update()
+    for name in gui.PICK_MARKS:
+        mark = app._pick_marks[name]
+        seen = {
+            "#%02x%02x%02x" % mark.get(x, y)
+            for x in range(mark.width())
+            for y in range(mark.height())
+        }
+        drawn = seen - {"#000000"}
+        assert drawn, f"the {name} mark draws nothing"
+        assert gui.INK not in drawn, f"the {name} mark is drawn in the window's own ink"
+
+
+def test_the_machine_is_picked_under_the_book(app: gui.App) -> None:
+    """Which machine the story is made for is asked for on the line under the button that
+    opens the book, its mark under the book's mark, and the box is no wider than the
+    longest name it holds."""
+    app.root.geometry("1300x700")
+    app.root.update()
+    button = app._labels["browse_zip"]
+    assert app.t("browse_zip") == "Open a pack"
+    assert app.format_box.master is button.master, "both stand on the window's top line"
+    assert app.format_box.winfo_rooty() > button.winfo_rooty(), "the machine is the line under the book"
+    assert app.format_mark.cget("image") == (str(app._pick_marks["player"]),)
+    assert abs(app.format_mark.winfo_rootx() - button.winfo_rootx()) <= 8, "the two marks share an edge"
+    longest = max(len(name) for name in app.format_box["values"])
+    assert int(app.format_box.cget("width")) == longest, "the box is as wide as its own names"
+
+
 def test_the_output_folder_is_set_with_the_other_options(app: gui.App, tmp_path: Path, monkeypatch) -> None:
     stories = tmp_path / "stories"
     stories.mkdir()
@@ -799,13 +831,12 @@ def test_the_folder_button_hands_back_the_folder_being_shown(app: gui.App, tmp_p
 
 
 def test_the_last_line_asks_in_the_order_the_work_is_done(app: gui.App) -> None:
-    """Which machine the story is for, a look at it before it is written, the settings,
-    then the button that writes it, with the wheel at the line's right end. Whether an old
-    story may be replaced reads on the line under, where it takes no room from the rest."""
+    """A look at the story before it is written, the settings, then the button that writes
+    it, with the wheel at the line's right end. Whether an old story may be replaced reads
+    on the line under, where it takes no room from the rest."""
     line = app.save_button.master
     columns = [
-        int(w.grid_info()["column"])
-        for w in (app.format_box, app.test_button, app.options_button, app.save_button)
+        int(w.grid_info()["column"]) for w in (app.test_button, app.options_button, app.save_button)
     ]
     assert columns == sorted(columns), "the line reads in the order the work is asked for"
     assert int(app.progress.grid_info()["column"]) > columns[-1], "the wheel stands at the line's right end"
@@ -2581,9 +2612,13 @@ def test_the_wheel_stands_as_tall_as_the_button_it_answers(app: gui.App) -> None
     assert app.progress.winfo_width() >= app.progress.winfo_reqwidth(), "the wheel is not squeezed away"
 
 
-def test_a_narrow_window_shrinks_the_format_box_not_the_buttons(app: gui.App, monkeypatch) -> None:
+def test_a_narrow_window_shrinks_the_gap_not_the_buttons(app: gui.App, monkeypatch) -> None:
     """The line that writes the story is the widest thing in the window. On a screen
-    narrower than it asks for, the format box is the field that gives ground."""
+    narrower than it asks for, the empty room before the wheel is what gives ground: the
+    buttons and the wheel are what the user aims at, so they keep their size."""
+    app.root.geometry("1300x700")
+    app.root.update()
+    wide = app.progress.winfo_rootx() - (app.save_button.winfo_rootx() + app.save_button.winfo_width())
     monkeypatch.setattr(app.root, "winfo_screenwidth", lambda: 900)
     app._fit_window()
     app.root.update()
@@ -2591,7 +2626,8 @@ def test_a_narrow_window_shrinks_the_format_box_not_the_buttons(app: gui.App, mo
     for name in ("test_button", "options_button", "save_button", "progress"):
         widget = getattr(app, name)
         assert widget.winfo_width() >= widget.winfo_reqwidth(), f"{name} keeps its size"
-    assert app.format_box.winfo_width() < app.format_box.winfo_reqwidth(), "the box gives ground"
+    narrow = app.progress.winfo_rootx() - (app.save_button.winfo_rootx() + app.save_button.winfo_width())
+    assert narrow < wide, "the room before the wheel is what gives ground"
 
 
 def test_a_small_screen_gives_the_buttons_their_own_line(app: gui.App, monkeypatch) -> None:

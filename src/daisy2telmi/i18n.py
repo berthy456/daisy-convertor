@@ -83,7 +83,7 @@ UI: dict[str, dict[str, str]] = {
     "en": {
         "app_title": "daisy-convertor",
         "app_headline": "Daisy packs to story teller machines converter",
-        "browse_zip": "Add a book",
+        "browse_zip": "Open a pack",
         "browse_folder": "Book folder",
         "output_label": "Output folder",
         "browse_stories": "Telmi-Sync folder",
@@ -245,7 +245,7 @@ UI: dict[str, dict[str, str]] = {
     "fr": {
         "app_title": "daisy-convertor",
         "app_headline": "Convertisseur de packs daisy pour conteuses",
-        "browse_zip": "Ajouter un livre",
+        "browse_zip": "Ouvrir un pack",
         "browse_folder": "Dossier du livre",
         "output_label": "Dossier de sortie",
         "browse_stories": "Dossier Telmi-Sync",
@@ -407,7 +407,7 @@ UI: dict[str, dict[str, str]] = {
     "zh": {
         "app_title": "daisy-convertor",
         "app_headline": "将 Daisy 包转换为故事机故事",
-        "browse_zip": "添加一本书",
+        "browse_zip": "打开一个包",
         "browse_folder": "书籍文件夹",
         "output_label": "输出文件夹",
         "browse_stories": "Telmi-Sync 文件夹",
@@ -569,7 +569,7 @@ UI: dict[str, dict[str, str]] = {
     "ar": {
         "app_title": "daisy-convertor",
         "app_headline": "محوّل حزم Daisy إلى أجهزة سرد القصص",
-        "browse_zip": "إضافة كتاب",
+        "browse_zip": "فتح حزمة",
         "browse_folder": "مجلد الكتاب",
         "output_label": "مجلد الإخراج",
         "browse_stories": "مجلد Telmi-Sync",
@@ -731,7 +731,7 @@ UI: dict[str, dict[str, str]] = {
     "tr": {
         "app_title": "daisy-convertor",
         "app_headline": "Daisy paketlerini hikâye anlatıcısına dönüştürme",
-        "browse_zip": "Kitap ekle",
+        "browse_zip": "Paket aç",
         "browse_folder": "Kitap klasörü",
         "output_label": 'Çıktı klasörü',
         "browse_stories": "Telmi-Sync klasörü",
@@ -893,7 +893,7 @@ UI: dict[str, dict[str, str]] = {
     "de": {
         "app_title": "daisy-convertor",
         "app_headline": "DAISY-Pakete für Erzählgeräte konvertieren",
-        "browse_zip": "Buch hinzufügen",
+        "browse_zip": "Paket öffnen",
         "browse_folder": "Buchordner",
         "output_label": "Ausgabeordner",
         "browse_stories": "Telmi-Sync-Ordner",
@@ -1055,7 +1055,7 @@ UI: dict[str, dict[str, str]] = {
     "it": {
         "app_title": "daisy-convertor",
         "app_headline": "Convertitore di pacchetti Daisy per raccontastorie",
-        "browse_zip": "Aggiungi un libro",
+        "browse_zip": "Apri un pacchetto",
         "browse_folder": "Cartella del libro",
         "output_label": "Cartella di output",
         "browse_stories": "Cartella Telmi-Sync",
@@ -1217,7 +1217,7 @@ UI: dict[str, dict[str, str]] = {
     "es": {
         "app_title": "daisy-convertor",
         "app_headline": "Convertidor de paquetes Daisy para cuentacuentos",
-        "browse_zip": "Añadir un libro",
+        "browse_zip": "Abrir un paquete",
         "browse_folder": "Carpeta del libro",
         "output_label": "Carpeta de salida",
         "browse_stories": "Carpeta Telmi-Sync",
@@ -1379,7 +1379,7 @@ UI: dict[str, dict[str, str]] = {
     "pt": {
         "app_title": "daisy-convertor",
         "app_headline": "Conversor de pacotes Daisy para contadores de histórias",
-        "browse_zip": "Adicionar um livro",
+        "browse_zip": "Abrir um pacote",
         "browse_folder": "Pasta do livro",
         "output_label": 'Pasta de saída',
         "browse_stories": "Pasta Telmi-Sync",
@@ -1541,7 +1541,7 @@ UI: dict[str, dict[str, str]] = {
     "nl": {
         "app_title": "daisy-convertor",
         "app_headline": "Daisy-pakketten omzetten voor verhalenvertellers",
-        "browse_zip": "Boek toevoegen",
+        "browse_zip": "Pakket openen",
         "browse_folder": "Boekmap",
         "output_label": "Uitvoermap",
         "browse_stories": "Telmi-Sync-map",

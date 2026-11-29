@@ -83,6 +83,9 @@ export async function writeZip(entries) {
 
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name);
+    // A name outside the Latin alphabet is written as UTF-8 bytes, which every reader
+    // otherwise decodes as its own code page: the flag is what says it is UTF-8.
+    const flags = nameBytes.some((byte) => byte > 0x7f) ? 0x800 : 0;
     const stored = await deflate(entry.data);
     const useDeflate = stored.length < entry.data.length;
     const payload = useDeflate ? stored : entry.data;
@@ -92,6 +95,7 @@ export async function writeZip(entries) {
     const lv = readView(local);
     lv.setUint32(0, 0x04034b50, true);
     lv.setUint16(4, 20, true);
+    lv.setUint16(6, flags, true);
     lv.setUint16(8, method, true);
     lv.setUint32(14, crc32(entry.data), true);
     lv.setUint32(18, payload.length, true);
@@ -106,6 +110,7 @@ export async function writeZip(entries) {
     cv.setUint32(0, 0x02014b50, true);
     cv.setUint16(4, 20, true);
     cv.setUint16(6, 20, true);
+    cv.setUint16(8, flags, true);
     cv.setUint16(10, method, true);
     cv.setUint32(16, crc32(entry.data), true);
     cv.setUint32(20, payload.length, true);

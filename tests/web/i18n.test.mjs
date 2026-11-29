@@ -61,8 +61,8 @@ test("every language translates every key", () => {
 // "source" is French too, and Spanish writes `error:` the same way, so those two
 // keys may match English; `card_number` is digits around a slash in every language,
 // and `card_number_one` is the digits alone;
-// Telmi, Lunii, the Flam and the Merlin are the players' names, which no language
-// translates, and so are the two search engines; "beta" and "Zoom" are the words
+// Telmi, Lunii, the Flam, the Merlin and DAISY 2.02 are the players' names, which no
+// language translates, and so are the two search engines; "beta" and "Zoom" are the words
 // the Latin-script languages all borrow as is; so does the machine's "OK", which the
 // five Latin-script dictionaries write as it is, while Arabic, Chinese and Turkish
 // write their own; Dutch writes the button's "Stop" and the slider's "Contrast" as
@@ -79,6 +79,7 @@ test("no language is left in English by accident", () => {
     "fmt_lunii_pk",
     "fmt_flam",
     "fmt_merlin",
+    "fmt_daisy2",
     "cover_search_ddg",
     "cover_search_google",
     "crop_zoom",

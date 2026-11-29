@@ -138,7 +138,8 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const dirName = storyDirName(book.title, uuid, 0, "", options.pack);
   const byline = book.author || book.narrator || "";
   const byName = new Map(entries.map((entry) => [normalizePath(entry.name), entry]));
-  const bytesOf = (segment) => ({ ...segment, data: byName.get(segment.src).data });
+  const bytesOfSrc = (src) => byName.get(src).data;
+  const bytesOf = (segment) => ({ ...segment, data: bytesOfSrc(segment.src) });
   const files = [];
   const total = book.chapters.length + 3;
   const partCount = book.chapters.length;
@@ -227,7 +228,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
 
     // No story teller reads these. They are the pack's own words, kept beside the
     // audio they were read over, so the conversion does not throw the text away.
-    const lines = timings(chapter, mp3Duration(audio), bytesOf);
+    const lines = timings(chapter, mp3Duration(audio), bytesOfSrc);
     if (lines.length) {
       files.push({ name: `${dirName}/text/s${k}.lrc`, data: utf8(lrc(lines, book.title, byline)) });
       files.push({ name: `${dirName}/text/s${k}.srt`, data: utf8(srt(lines)) });

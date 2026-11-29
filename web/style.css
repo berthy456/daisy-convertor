@@ -33,7 +33,7 @@ body {
   font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-/* Wide enough that the six players and the two cover searches each keep their own
+/* Wide enough that the seven players and the two cover searches each keep their own
    line, and the crop frame can stand beside its knobs. */
 main {
   max-width: 66rem;
@@ -252,8 +252,8 @@ input[type="file"] {
   border-top: 1px solid var(--line);
 }
 
-/* The question gets its own line, so the five players read as one row of choices
-   rather than as five answers to a sentence. */
+/* The question gets its own line, so the seven players read as one row of choices
+   rather than as seven answers to a sentence. */
 .format-row > .muted {
   flex: 0 0 100%;
 }

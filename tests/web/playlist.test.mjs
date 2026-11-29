@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const { readZip } = await import("../../web/zip.js");
+const { mp3Duration } = await import("../../web/mp3.js");
 const { chapterName, clock, bookText, buildPlaylistFiles, details, lrc, m3u, pls, safeName, srt, timings, xspf } =
   await import("../../web/playlist.js");
 
@@ -97,6 +98,20 @@ test("a heading repeated over every clip of its level becomes one line", () => {
   assert.deepEqual(
     lines.map((line) => [line.start, line.end, line.text]),
     [[0, 6, "Chap 1"]],
+  );
+});
+
+test("a clip the pack never trimmed is timed by its own file", async () => {
+  const bytes = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const one = mp3Duration(bytes);
+  const chapter = { spans: [{ text: "Un agneau", src: "a.mp3" }, { text: "buvait", src: "a.mp3" }] };
+  const lines = timings(chapter, one * 2, () => bytes);
+  assert.deepEqual(
+    lines.map((line) => [line.start, line.end, line.text]),
+    [
+      [0, one, "Un agneau"],
+      [one, one * 2, "buvait"],
+    ],
   );
 });
 

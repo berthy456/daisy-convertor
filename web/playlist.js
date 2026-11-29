@@ -160,7 +160,7 @@ const srtClock = (seconds) => {
  * times, so the sum lands a little short of the file that was written: scaling by
  * the measured length keeps the last line inside the chapter instead of after it.
  */
-export function timings(chapter, length, bytesOf) {
+export function timings(chapter, length, bytesOfSrc) {
   const spans = chapter.spans.filter((span) => span.text);
   if (!spans.length) return [];
   const probed = new Map();
@@ -172,7 +172,7 @@ export function timings(chapter, length, bytesOf) {
       offset += Math.max(span.end - span.begin, 0);
     } else {
       // A clip the pack never trimmed plays whole, so only its own length is known.
-      if (!probed.has(span.src)) probed.set(span.src, mp3Duration(bytesOf({ src: span.src })) ?? 0);
+      if (!probed.has(span.src)) probed.set(span.src, mp3Duration(bytesOfSrc(span.src)) ?? 0);
       offset += probed.get(span.src);
     }
   }
@@ -231,7 +231,8 @@ export async function buildPlaylistFiles(entries, onProgress = () => {}, options
 
   const folder = safeName(book.title);
   const byName = new Map(entries.map((entry) => [normalizePath(entry.name), entry]));
-  const bytesOf = (segment) => ({ ...segment, data: byName.get(segment.src).data });
+  const bytesOfSrc = (src) => byName.get(src).data;
+  const bytesOf = (segment) => ({ ...segment, data: bytesOfSrc(segment.src) });
   const byline = book.author || book.narrator || "";
   const say = options.t ?? ((key) => key);
   const spoken = options.cardAudio ?? (async () => null);
@@ -253,7 +254,7 @@ export async function buildPlaylistFiles(entries, onProgress = () => {}, options
 
     // Players look for these beside the audio: VLC and mpv pick up the `.srt`,
     // most lyric screens pick up the `.lrc`. A pack that synced nothing gets neither.
-    const lines = timings(chapter, length, bytesOf);
+    const lines = timings(chapter, length, bytesOfSrc);
     if (lines.length) {
       files.push({ name: `${folder}/${name}.lrc`, data: text(lrc(lines, book.title, byline)) });
       files.push({ name: `${folder}/${name}.srt`, data: text(srt(lines)) });

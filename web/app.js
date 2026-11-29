@@ -1,4 +1,5 @@
 import { CUT_LEVELS, cutChoices, extractBook, languageSample, normalizePath } from "./daisy.js";
+import { buildDaisyZip } from "./daisy2.js";
 import {
   CARD_NUMBER_PLACE,
   CARD_PLACES,
@@ -88,6 +89,8 @@ const captionsNote = document.getElementById("captions-note");
 const negativeNote = document.getElementById("negative-note");
 const testPlayer = document.getElementById("test-player");
 const testFrame = document.getElementById("test-frame");
+// The version the page prints beside its name, written into the DAISY pack it makes.
+const VERSION = document.querySelector(".version").textContent.trim();
 
 const silentMp3 = new Uint8Array(await (await fetch("./silence.mp3")).arrayBuffer());
 const STORED_LANGUAGE = "daisy2telmi.language";
@@ -129,6 +132,9 @@ let cut = "chapter";
 let autoplay = false;
 let pauseAfter = "chapter";
 let format = "telmi";
+// The two outputs a player is handed as audio alone: no cover to frame, no card to
+// letter, no story graph to test. The desktop app names the same pair.
+const NO_CARDS = ["mp3", "daisy2"];
 // Where the frame sits over the cover and how far it is enlarged. `focus` stays
 // null until the user drags the frame somewhere of their own; until then the frame
 // sits on the middle of the cover.
@@ -390,8 +396,8 @@ function chooseCardPlace(key) {
 
 /** The extract length belongs to the one card audio that plays the part's own opening. */
 function showCardSeconds() {
-  // The playlist has no card to play an opening on: its interlude is always spoken.
-  cardSecondsInput.disabled = cards.audio !== "snippet" || format === "mp3";
+  // A pack written as audio alone has no card to play an opening on.
+  cardSecondsInput.disabled = cards.audio !== "snippet" || NO_CARDS.includes(format);
   // A silent card has nothing to hear, and a card of no pack has nothing to build.
   cardTestButton.disabled = cards.audio === "off" || !source;
 }
@@ -505,14 +511,14 @@ function showFormat() {
   // other way round; the choice stays put while another player is chosen.
   negativeRow.hidden = format !== "lunii";
   negativeNote.hidden = negativeRow.hidden;
-  // A plain player is handed no pictures at all, so there is no cover to frame and
-  // no story for the drawn machine to play.
-  coverSection.hidden = format === "mp3";
-  // The playlist's interlude is only ever spoken, so the fields that letter a card
-  // have nothing to letter.
-  cardsTextRow.hidden = format === "mp3";
-  cardsPlaceRow.hidden = format === "mp3";
-  testButton.hidden = format === "mp3";
+  // A player handed audio alone gets no pictures at all, so there is no cover to
+  // frame and no story for the drawn machine to play.
+  coverSection.hidden = NO_CARDS.includes(format);
+  // A pack of audio alone carries no card, so the fields that letter one have
+  // nothing to letter.
+  cardsTextRow.hidden = NO_CARDS.includes(format);
+  cardsPlaceRow.hidden = NO_CARDS.includes(format);
+  testButton.hidden = NO_CARDS.includes(format);
   showCardSeconds();
   showCaptions();
 }
@@ -594,7 +600,7 @@ function previewTitle() {
 }
 
 function drawCrop() {
-  if (format === "mp3") return;
+  if (NO_CARDS.includes(format)) return;
   const [scene] = screen(format);
   const width = CROP_WIDTH;
   const height = Math.round((width * scene[1]) / scene[0]);
@@ -998,7 +1004,7 @@ async function buildPack() {
     if (voice === null) log(t("log_card_silent", { n: number }));
     return voice;
   };
-  // An mp3 pack has no cards and no story graph, so it is written on its own.
+  // A pack of audio alone has no cards and no story graph, so it is written on its own.
   const story =
     format === "mp3"
       ? await buildPlaylistZip(entries, progress, {
@@ -1007,32 +1013,34 @@ async function buildPack() {
           t: (key) => t(key),
           cardAudio: spoken,
         })
-      : await buildStoryZip(entries, silentMp3, progress, {
-          pack: source.name,
-          cover,
-          zoom,
-          focus,
-          cut,
-          drop: [...dropped],
-          player: format,
-          // The plain Lunii screen has no colour: its cards go to its own sixteen
-          // greys. A commercial `.pk` keeps each picture's own sixteen colours.
-          style: format === "lunii" ? "bw" : "colour",
-          negative,
-          contrast,
-          captions: captionsOn(),
-          cardTitle: cards.title,
-          cardNumberAt: cards.numberAt,
-          cardTitleAt: cards.titleAt,
-          t: (key) => t(key),
-          cardLabel,
-          cardAudio: spoken,
-          cardAudioSource: cards.audio,
-          cardSeconds: cards.seconds,
-          autoplay,
-          pauseAfter,
-          chapterWords: chapterWords(cardLanguage()),
-        });
+      : format === "daisy2"
+        ? await buildDaisyZip(entries, progress, { cut, drop: [...dropped], version: VERSION })
+        : await buildStoryZip(entries, silentMp3, progress, {
+            pack: source.name,
+            cover,
+            zoom,
+            focus,
+            cut,
+            drop: [...dropped],
+            player: format,
+            // The plain Lunii screen has no colour: its cards go to its own sixteen
+            // greys. A commercial `.pk` keeps each picture's own sixteen colours.
+            style: format === "lunii" ? "bw" : "colour",
+            negative,
+            contrast,
+            captions: captionsOn(),
+            cardTitle: cards.title,
+            cardNumberAt: cards.numberAt,
+            cardTitleAt: cards.titleAt,
+            t: (key) => t(key),
+            cardLabel,
+            cardAudio: spoken,
+            cardAudioSource: cards.audio,
+            cardSeconds: cards.seconds,
+            autoplay,
+            pauseAfter,
+            chapterWords: chapterWords(cardLanguage()),
+          });
 
   // One archive, for the player chosen: a Lunii takes the STUdio form of the same
   // story, or the layout its card keeps itself; the Flam launcher imports the Telmi

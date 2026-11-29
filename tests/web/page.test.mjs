@@ -51,19 +51,20 @@ test("the fields a pack with no pictures has nothing to answer for are put away"
     ["cards-text-row", "cardsTextRow"],
     ["test", "testButton"],
   ];
+  assert.ok(js.includes('const NO_CARDS = ["mp3", "daisy2"];'), "the two packs of audio alone are not named");
   for (const [id, name] of rows) {
     assert.ok(html.includes(`id="${id}"`), `the page has no #${id} to put away`);
     assert.ok(
-      js.includes(`${name}.hidden = format === "mp3"`),
-      `#${id} is not hidden for the playlist, which carries no pictures`,
+      js.includes(`${name}.hidden = NO_CARDS.includes(format)`),
+      `#${id} is not hidden for the packs that carry no pictures`,
     );
   }
 });
 
 test("the extract length is out of reach for the pack that plays no extract", () => {
   assert.ok(
-    js.includes('cardSecondsInput.disabled = cards.audio !== "snippet" || format === "mp3"'),
-    "the playlist's interlude is always spoken, so its seconds box must be greyed too",
+    js.includes('cardSecondsInput.disabled = cards.audio !== "snippet" || NO_CARDS.includes(format)'),
+    "a pack of audio alone has no card to play an opening on, so its seconds box must be greyed too",
   );
 });
 

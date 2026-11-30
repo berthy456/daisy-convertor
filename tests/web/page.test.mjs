@@ -104,6 +104,10 @@ test("the card audio has a button to hear one card beside it", () => {
   const seconds = at('id="card-seconds"');
   assert.ok(audio < button && button < seconds, "the card test is not beside the card audio box");
   assert.ok(
+    !html.slice(button, seconds).includes("</div>"),
+    "how long a card plays its opening is asked on the same line as the card audio",
+  );
+  assert.ok(
     js.includes('cardTestButton.disabled = cards.audio === "off" || !source'),
     "a silent card, and a pack that was never opened, have no card to hear",
   );

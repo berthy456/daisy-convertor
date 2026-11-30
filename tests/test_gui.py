@@ -2182,8 +2182,12 @@ def test_the_announcement_setting_reaches_the_converter(app: gui.App) -> None:
 def test_the_card_test_stands_beside_the_card_audio_box(app: gui.App) -> None:
     box = app.announce_box.grid_info()
     button = app.announce_try_button.grid_info()
+    seconds = app.seconds_box.grid_info()
     assert button["row"] == box["row"]
     assert int(button["column"]) == int(box["column"]) + 1
+    assert seconds["row"] == box["row"], "how long a card plays its opening is asked on the same line"
+    assert int(seconds["column"]) == int(button["column"]) + 1
+    assert int(app._labels["opt_card_seconds"].grid_info()["row"]) == 0, "named above its box, like the other fields"
 
 
 def test_the_card_test_goes_away_for_a_silent_card(app: gui.App, tmp_path, monkeypatch) -> None:

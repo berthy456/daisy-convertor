@@ -1125,7 +1125,6 @@ class App:
         # this window is mostly there to take.
         audio = self._card(grid, "page_audio")
         self.audio_card = audio
-        audio.head.columnconfigure(1, weight=1)
         self._label(audio.head, "opt_announce").grid(row=0, column=0, sticky="w")
         self.announce_keys = list(ANNOUNCE_MODES)
         self.announce_box = ttk.Combobox(audio.head, values=self.announce_names(), state="readonly", width=FIELD_WIDTH)
@@ -1133,6 +1132,14 @@ class App:
         self.announce_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_announce())
         self.announce_try_button = self._button(audio.head, "announce_try", self._try_announce)
         self.announce_try_button.grid(row=1, column=1, sticky="w", padx=(8, 0))
+        # How long a card plays when it has nothing of its own to say, asked on the same
+        # line as the choice that decides whether a card has anything of its own.
+        self._label(audio.head, "opt_card_seconds").grid(row=0, column=2, sticky="w", padx=(10, 0))
+        self.seconds_box = ttk.Entry(audio.head, width=6)
+        self.seconds_box.insert(0, f"{self.options['card_seconds']:g}")
+        self.seconds_box.grid(row=1, column=2, sticky="w", padx=(10, 0))
+        for event in ("<Return>", "<FocusOut>"):
+            self.seconds_box.bind(event, lambda _e: self._type_seconds())
 
         # Every field on one grid: the label above its box, every box the same width,
         # every button in the same column, so the whole card reads down one edge.
@@ -1155,14 +1162,6 @@ class App:
         self.voice_warning = ttk.Label(fields, text="", style="Warn.TLabel")
         self.voice_warning.grid(row=1, column=2, sticky="w", padx=(10, 0))
         self._show_engines()
-
-        # How long a card plays when it has nothing of its own to say.
-        self._label(fields, "opt_card_seconds").grid(row=2, column=0, sticky="w", pady=(6, 0))
-        self.seconds_box = ttk.Entry(fields, width=6)
-        self.seconds_box.insert(0, f"{self.options['card_seconds']:g}")
-        self.seconds_box.grid(row=3, column=0, sticky="w")
-        for event in ("<Return>", "<FocusOut>"):
-            self.seconds_box.bind(event, lambda _e: self._type_seconds())
 
         self._show_announce()
 

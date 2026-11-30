@@ -1209,6 +1209,29 @@ def test_the_options_page_saves_what_it_shows(app: gui.App, tmp_path, monkeypatc
     assert app._labels["save"].cget("text") == "Enregistrer le zip"
 
 
+def test_a_language_picked_over_the_machine_s_own_is_kept(app: gui.App, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "system_language", lambda: "de")
+    page = gui.Options(app)
+    page.language_box.set("fr - Français")
+    page._close()
+    assert app.options["language_chosen"] is True
+    assert settings.load()["language"] == "fr"
+
+
+def test_the_machine_s_own_language_stays_free_to_change(app: gui.App, tmp_path, monkeypatch) -> None:
+    """Leaving the language the machine reported is not a choice, so a machine that
+    changes its language moves the window with it."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "system_language", lambda: "fr")
+    page = gui.Options(app)
+    page.language_box.set("fr - Français")
+    page._close()
+    assert app.options["language_chosen"] is False
+    monkeypatch.setattr(settings, "system_language", lambda: "de")
+    assert settings.load()["language"] == "de"
+
+
 def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
     """A box parented to the window instead of its frame is drawn outside the window."""
     options = gui.Options(app)

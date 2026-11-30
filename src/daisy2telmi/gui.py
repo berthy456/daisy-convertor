@@ -3791,9 +3791,13 @@ class Options(Settings):
         input_dir = self.input_box.get().strip() or None
         output_dir = self.output_box.get().strip() or None
         moved_input = input_dir != self.app.options.get("input_dir")
+        language = self._chosen(self.language_box, self.language_keys)
         self._save(
             {
-                "language": self._chosen(self.language_box, self.language_keys),
+                "language": language,
+                # Leaving the machine's own language in the box is not a choice: the next
+                # launch is free to follow the machine again.
+                "language_chosen": language != settings.system_language(),
                 "python": self.python_box.get().strip() or None,
                 "input_dir": input_dir,
                 "output_dir": output_dir,

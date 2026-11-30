@@ -29,6 +29,9 @@ DEFAULTS: dict = {
     # The folder the last file list was left in, so the next one opens there.
     "last_dir": None,
     "language": "en",
+    # Whether anyone ever picked the window's language. A language the app guessed for
+    # itself is not a choice, so an unchosen one is guessed again at every launch.
+    "language_chosen": False,
     # The language of the cards and the voice. Nothing saved means the book's own,
     # read off the pack; what is saved is what the user pinned over it.
     "speech_language": None,
@@ -117,6 +120,43 @@ def _windows_language() -> str:
     return "en"
 
 
+def _locale_files() -> tuple[Path, ...]:
+    """The Linux files a desktop language is written in, most personal first.
+
+    `~/.config/user-dirs.locale` is what the GNOME and KDE sessions write for the user;
+    `/etc/default/locale` is what Debian's installer wrote for the machine.
+    """
+    return (Path.home() / ".config" / "user-dirs.locale", Path("/etc/default/locale"))
+
+
+def _locale_codes(text: str) -> list[str]:
+    """The language codes a locale file names, as `LANG=fr_FR.UTF-8` or as a bare `fr_FR`."""
+    codes = []
+    for line in text.splitlines():
+        line = line.strip().lower()
+        if not line or line.startswith("#"):
+            continue
+        value = line.split("=", 1)[-1].strip() if "=" in line else line
+        if re.fullmatch(r"[a-z][a-z](_[a-z][a-z])?([.@][^\s]+)?", value):
+            codes.append(value[:2])
+    return codes
+
+
+def _linux_language() -> str:
+    """The language the machine's own files name, for a launcher that starts the app
+    without passing its locale on - which is how an AppImage opened from the desktop
+    reaches us on Debian. Elsewhere neither file exists."""
+    for path in _locale_files():
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for code in _locale_codes(text):
+            if code in LANGUAGES:
+                return code
+    return ""
+
+
 def system_language() -> str:
     """The language the machine itself is set to, when the app has words for it.
 
@@ -135,7 +175,7 @@ def system_language() -> str:
         found = re.search(r'"([a-z][a-z])', _apple_languages().lower())
         if found and found.group(1) in LANGUAGES:
             return found.group(1)
-    return "en"
+    return _linux_language() or "en"
 
 
 def config_dir() -> Path:
@@ -189,6 +229,10 @@ def load() -> dict:
         options.update({key: value for key, value in stored.items() if key in DEFAULTS})
         if not options.get("frameless_chosen"):
             options["frameless"] = DEFAULTS["frameless"]
+    if not options.get("language_chosen"):
+        # A language this file only guessed - written on another machine, or on this one
+        # before its own language was read - is not a choice, so the machine is asked again.
+        options["language"] = system_language()
     return options
 
 

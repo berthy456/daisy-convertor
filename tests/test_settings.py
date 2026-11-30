@@ -38,8 +38,49 @@ def test_a_language_the_app_has_no_words_for_leaves_english(tmp_path, monkeypatc
 def test_a_saved_language_beats_the_machine(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     _machine_language(monkeypatch, "de_DE.UTF-8")
-    settings.save(dict(settings.DEFAULTS, language="tr"))
+    settings.save(dict(settings.DEFAULTS, language="tr", language_chosen=True))
     assert settings.load()["language"] == "tr"
+
+
+def test_a_language_the_window_only_guessed_is_guessed_again(tmp_path, monkeypatch) -> None:
+    """An AppImage that could not read the machine wrote English; the next launch reads it."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    settings.save(dict(settings.DEFAULTS, language="en"))
+    _machine_language(monkeypatch, "fr_FR.UTF-8")
+    assert settings.load()["language"] == "fr"
+
+
+def test_the_locale_files_answer_when_the_environment_is_silent(tmp_path, monkeypatch) -> None:
+    """A desktop launcher that starts the app with no LANG leaves Debian's own file behind."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    locale = tmp_path / "locale"
+    locale.write_text("#  File written by the Console Setup\nLANG=fr_FR.UTF-8\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "_locale_files", lambda: (locale,))
+    assert settings.system_language() == "fr"
+
+
+def test_the_session_locale_beats_the_machine_default(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    session = tmp_path / "user-dirs.locale"
+    session.write_text("de_DE\n", encoding="utf-8")
+    machine = tmp_path / "locale"
+    machine.write_text("LANG=nl_BE.UTF-8\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "_locale_files", lambda: (session, machine))
+    assert settings.system_language() == "de"
+
+
+def test_a_locale_file_naming_no_language_the_app_reads_leaves_english(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    locale = tmp_path / "locale"
+    locale.write_text("LANG=cy_GB.UTF-8\nLC_TIME=el_GR.UTF-8\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "_locale_files", lambda: (locale,))
+    assert settings.system_language() == "en"
 
 
 def test_nothing_pinned_for_the_cards_leaves_the_book_s_own_language(tmp_path, monkeypatch) -> None:
@@ -62,7 +103,9 @@ def test_the_card_audio_says_the_chapter_title_by_default(tmp_path, monkeypatch)
 
 def test_round_trip(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    options = dict(settings.DEFAULTS, language="tr", announce="chapter", autoplay=True, voice="Cem")
+    options = dict(
+        settings.DEFAULTS, language="tr", language_chosen=True, announce="chapter", autoplay=True, voice="Cem"
+    )
     path = settings.save(options)
     assert settings.load() == options
     assert json.loads(path.read_text(encoding="utf-8"))["language"] == "tr"
@@ -76,7 +119,7 @@ def test_the_folder_the_last_file_list_ended_in_is_kept(tmp_path, monkeypatch) -
 
 def test_unknown_keys_are_ignored(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    settings.save(dict(settings.DEFAULTS, language="de", cover="nope"))
+    settings.save(dict(settings.DEFAULTS, language="de", language_chosen=True, cover="nope"))
     assert settings.load()["language"] == "de"
     assert "cover" not in settings.load()
 

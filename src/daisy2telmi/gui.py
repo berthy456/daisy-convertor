@@ -916,6 +916,9 @@ class App:
         self._restore_geometry = ""
         self._placed = False
         self._head_wrapped = False
+        # The window is being sized from the moment its first widget is built, so nothing
+        # built along the way may decide the window's own shape yet.
+        self._settling = True
         self._drag: tuple[int, int] | None = None
         self.pack_var = tk.StringVar()
         self.out_var = tk.StringVar(value=self.options.get("output_dir") or "")
@@ -1057,10 +1060,32 @@ class App:
 
     def _build(self) -> None:
         self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(1, weight=1)
+        self.root.rowconfigure(0, weight=1)
         self.root.bind("<ButtonPress-1>", self._press_drag, add="+")
         self.root.bind("<B1-Motion>", self._move_drag, add="+")
         self.root.bind("<ButtonRelease-1>", self._release_drag, add="+")
+
+        # Everything the window carries - its top line, the three sections and the last
+        # line - stands on one canvas with a bar at its edge. Opened together they are
+        # taller than a laptop screen, and Tk cuts whatever hangs past the bottom of the
+        # window. On one canvas the whole of it moves together, so a window shorter than
+        # what it carries still reaches its last line.
+        body = ttk.Frame(self.root)
+        body.grid(row=0, column=0, sticky="nsew")
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        self._cards_canvas = tk.Canvas(body, highlightthickness=0, borderwidth=0, background=PAPER)
+        self._cards_bar = ttk.Scrollbar(body, orient="vertical", command=self._cards_canvas.yview)
+        self._cards_canvas.configure(yscrollcommand=self._cards_bar.set, yscrollincrement=1)
+        self._cards_canvas.grid(row=0, column=0, sticky="nsew")
+        grid = ttk.Frame(self._cards_canvas, padding=(12, 4))
+        self._cards = grid
+        self._cards_window = self._cards_canvas.create_window((0, 0), window=grid, anchor="nw")
+        grid.bind("<Configure>", self._cards_fitted)
+        self._cards_canvas.bind("<Configure>", self._canvas_fitted)
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self._cards_canvas.bind(event, self._wheel_cards)
+        grid.columnconfigure(0, weight=1)
 
         # The window's own title block stands at the top left - the mark, the name with
         # its version, and what the window is for on the line under it. At the top right
@@ -1069,7 +1094,7 @@ class App:
         # settings, so they are set with the others. The line under them has the whole
         # width of the window to be read in - a path is the one thing here that is never
         # short. Nothing is typed: a pack is dropped on the window or picked from a list.
-        head = ttk.Frame(self.root, padding=(12, 4, 12, 0))
+        head = ttk.Frame(grid)
         head.grid(row=0, column=0, sticky="ew")
         self._head = head
         # The title card keeps its own width and the empty column between it and the
@@ -1110,32 +1135,9 @@ class App:
         # loud, what the screen shows, and which parts of the book the story is made of.
         # The log is in none of them - it opens from its own button, in a window of its
         # own, as wide as a log line needs to be.
-        # The three sections stand on a canvas of their own, with a bar at its edge.
-        # Opened together they are taller than a laptop screen, and Tk cuts whatever
-        # hangs past the bottom of the window - which is where the buttons are. On a
-        # canvas they scroll instead, so the buttons stay where the hand expects them.
-        body = ttk.Frame(self.root)
-        body.grid(row=1, column=0, sticky="nsew")
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(0, weight=1)
-        self._cards_canvas = tk.Canvas(body, highlightthickness=0, borderwidth=0, background=PAPER)
-        self._cards_bar = ttk.Scrollbar(body, orient="vertical", command=self._cards_canvas.yview)
-        self._cards_canvas.configure(yscrollcommand=self._cards_bar.set, yscrollincrement=1)
-        self._cards_canvas.grid(row=0, column=0, sticky="nsew")
-        grid = ttk.Frame(self._cards_canvas, padding=(12, 8))
-        self._cards = grid
-        self._cards_window = self._cards_canvas.create_window((0, 0), window=grid, anchor="nw")
-        grid.bind("<Configure>", self._cards_fitted)
-        self._cards_canvas.bind(
-            "<Configure>", lambda event: self._cards_canvas.itemconfigure(self._cards_window, width=event.width)
-        )
-        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self._cards_canvas.bind(event, self._wheel_cards)
-        grid.columnconfigure(0, weight=1)
-
         # What a card says out loud stays in sight with the card shut: it is the answer
         # this window is mostly there to take.
-        audio = self._card(grid, "page_audio")
+        audio = self._card(grid, "page_audio", row=1)
         self.audio_card = audio
         self._label(audio.head, "opt_announce").grid(row=0, column=0, sticky="w")
         self.announce_keys = list(ANNOUNCE_MODES)
@@ -1192,7 +1194,7 @@ class App:
         # The cover, its frame and the words drawn on it. The picture and the two things
         # a drag cannot do stay in sight with the card shut; the cover itself and the
         # card's lettering fold under it, as the two halves of the same answer.
-        display = self._card(grid, "page_display", row=1)
+        display = self._card(grid, "page_display", row=2)
         self.display_card = display
         display.body.columnconfigure(0, weight=1)
 
@@ -1390,7 +1392,7 @@ class App:
         # stays in sight with the card shut: it decides how many parts there are, and the
         # preview's card is numbered for them.
         parts = self._card(
-            grid, "chapters", row=2, on_open=self._open_chapters, on_close=self._close_chapters
+            grid, "chapters", row=3, on_open=self._open_chapters, on_close=self._close_chapters
         )
         self.chapters_card = parts
         self._label(parts.head, "cut_level").grid(row=0, column=0, sticky="w")
@@ -1430,8 +1432,8 @@ class App:
         # for, a look at it before it is written, the settings, whether an old story may
         # be replaced, then the button that writes it. The wheel that says the work is
         # running stands at the line's right end, as tall as the button it answers.
-        controls = ttk.Frame(self.root)
-        controls.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 0))
+        controls = ttk.Frame(grid)
+        controls.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         self._controls = controls
         # This line is the widest thing in the window, and a small screen is narrower
         # than it asks to be. Grid gives ground only to the columns it weights, so the
@@ -1654,10 +1656,15 @@ class App:
         """
         self.root.update_idletasks()
         self._fit_window()
-        self._settling = True
         self.root.bind("<Configure>", self._refit, add="+")
-        self.root.bind("<Configure>", self._refit_head, add="+")
-        self.root.after(REFIT_SETTLE, lambda: setattr(self, "_settling", False))
+        self.root.bind("<Configure>", self._refit_bar, add="+")
+        self.root.after(REFIT_SETTLE, self._settled)
+
+    def _settled(self) -> None:
+        """The window has the size it asked for: from here the user's own size stands, and
+        the canvas answers for every change they make to it."""
+        self._settling = False
+        self._fit_canvas()
 
     def _refit(self, _event: tk.Event) -> None:
         """Ask again for the room the widgets want, while the window is still settling."""
@@ -1691,19 +1698,51 @@ class App:
         if int(self.bar.cget("width")) != width:
             self.bar.configure(width=width)
 
-    def _refit_head(self, _event: tk.Event) -> None:
-        """Move what stands in the top line when the window's own width changes.
+    def _canvas_fitted(self, _event: tk.Event) -> None:
+        self._fit_canvas()
 
-        The window keeps the size the user gave it; only the line inside it is laid out
+    def _fit_canvas(self, width: int | None = None) -> None:
+        """Lay the body out in the width the canvas has, and the top line in the same.
+
+        The window keeps the size the user gave it; only what stands inside it is laid out
         again, so a window dragged narrow never spills the card's words out of the card.
+
+        While the window is still settling it is being resized to fit, and the widths it is
+        on its way through are not the one it will keep: a top line laid out for one of
+        them is a top line taken back a moment later. _fit_window then hands the width it
+        is asking the window to be, bar strip already taken off it.
         """
-        width = self.root.winfo_width()
-        if width > 1:
+        if width is None:
+            if self._settling:
+                return
+            width = self._cards_canvas.winfo_width()
+        self._cards_canvas.itemconfigure(self._cards_window, width=width)
+        if width > HEAD_PADDING:
             self._fit_head(width - HEAD_PADDING)
 
     def _cards_fitted(self, _event: tk.Event) -> None:
-        """What the canvas can reach is whatever the sections ask for, however they changed."""
+        """What the canvas can reach is whatever its content asks for, however it changed."""
         self._cards_canvas.configure(scrollregion=self._cards_canvas.bbox("all"))
+        self._show_bar_for(self.root.winfo_height())
+
+    def _refit_bar(self, _event: tk.Event) -> None:
+        """A window the user made shorter than what it carries has to reach the rest of it.
+
+        The size the user gave the window stands; only the bar is decided again, so a
+        window opened tall and then dragged short is not left with content no part of it
+        can be got at.
+        """
+        self._show_bar_for(self.root.winfo_height())
+
+    def _show_bar_for(self, height: int) -> None:
+        """Whether the content is taller than the window holding it, right now.
+
+        While the window is still settling it is being resized to fit, so a bar asked for
+        between two of those sizes is a bar that would be taken back a moment later.
+        """
+        if self._settling or not self.root.winfo_ismapped():
+            return
+        self._show_cards_bar(self._cards.winfo_reqheight() > height)
 
     def _show_cards_bar(self, needed: bool) -> None:
         """The bar stands only when there is something to reach: a bar that never moves is
@@ -1722,23 +1761,50 @@ class App:
             notches = -1 if event.num == 4 else 1
         self._cards_canvas.yview_scroll(int(notches) * WHEEL_NOTCH, "units")
 
+    def _asked_width(self) -> int:
+        """What the body asks to be wide.
+
+        A canvas answers with its own size, which is nothing at all until it is drawn on,
+        so the width is read off what stands on it: the widest of them, and the top line
+        kept whole on one line.
+        """
+        # The bar's own strip is asked for too: it appears the moment the window is
+        # shorter than what it carries, and the top line must not be pushed onto a second
+        # line just because it did.
+        return (
+            max(self._cards.winfo_reqwidth(), BAR_WIDTH + self._picks.winfo_reqwidth() + HEAD_PADDING)
+            + self._cards_bar.winfo_reqwidth()
+        )
+
     def _fit_window(self) -> None:
         self.root.update_idletasks()
         screen = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         room = (screen[0] - 2 * WINDOW_MARGIN, screen[1] - 2 * WINDOW_MARGIN)
-        width = min(max(self.root.winfo_reqwidth(), min(MIN_WIDTH, room[0])), room[0])
-        # The top line is laid out for the width the window ends up with: that width is
-        # what decides whether the buttons stand beside the card or under it.
-        self._fit_head(width - HEAD_PADDING)
-        width = min(max(self.root.winfo_reqwidth(), min(MIN_WIDTH, room[0])), room[0])
-        # The sections ask for as much height as they need and the window asks for the
-        # same, but never past the screen: a window taller than the screen loses its
-        # buttons, and on Windows 10 it cannot be dragged far enough up to get them back.
-        # What does not fit is scrolled instead of cut away.
-        fixed = self._head.winfo_reqheight() + self._controls.winfo_reqheight()
+        # The width the window ends up with decides whether the top line stands on one line
+        # or two, and the shape the line takes changes what the body asks to be wide. Asked
+        # once the two answers disagree: the window is made one width and its top line laid
+        # out for another. Each pass lays the line out for the width just chosen and asks
+        # again, until the width asked for is the width given.
+        width = 0
+        for _ in range(4):
+            asked = min(max(self._asked_width(), min(MIN_WIDTH, room[0])), room[0])
+            if asked == width:
+                break
+            width = asked
+            self._fit_head(width - HEAD_PADDING)
+            self.root.update_idletasks()
+        # The window asks for the height its whole content asks for, but never past the
+        # screen: on Windows 10 a window taller than the screen cannot be dragged far
+        # enough up to show what hangs above it. What does not fit is scrolled instead of
+        # cut away.
         need = self._cards.winfo_reqheight()
-        height = min(max(fixed + need, min(MIN_HEIGHT, room[1])), room[1])
-        self._show_cards_bar(need > height - fixed)
+        height = min(max(need, min(MIN_HEIGHT, room[1])), room[1])
+        bar = need > height
+        self._show_cards_bar(bar)
+        # The body and the top line are laid out in what the window has left once the bar
+        # took its strip. While the window is settling nothing else does it: the sizes it is
+        # on its way through are not the one it will keep.
+        self._fit_canvas(width - (self._cards_bar.winfo_reqwidth() if bar else 0))
         if (width, height) == (self.root.winfo_width(), self.root.winfo_height()):
             return
         self.root.minsize(min(MIN_WIDTH, width), min(MIN_HEIGHT, height))

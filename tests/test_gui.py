@@ -105,6 +105,13 @@ def _frameless(app: gui.App, monkeypatch) -> None:
     app.set_frameless(True)
 
 
+def _layout_settled(app: gui.App) -> None:
+    """The window has the size it asked for. From here a size the user gives it stands, and
+    the body is laid out again for it."""
+    app._settled()
+    app.root.update()
+
+
 def _controls(app: gui.App) -> list[str]:
     """The controls the bar draws here, left to right. Nothing where the window has its
     own system bar."""
@@ -236,6 +243,7 @@ def test_the_title_block_stays_the_same_card_when_the_window_widens(app: gui.App
     """The block is a card of its own, not a band stretched over the window: its controls
     stay where the card ends and the pick buttons are what moves."""
     _frameless(app, monkeypatch)
+    _layout_settled(app)
     try:
         app.root.geometry("1200x600")
         app.root.update()
@@ -924,7 +932,7 @@ def test_the_last_line_asks_in_the_order_the_work_is_done(app: gui.App) -> None:
     assert int(app.force_box.grid_info()["row"]) > int(app.save_button.grid_info()["row"]), (
         "the overwrite reads under the line it belongs to"
     )
-    assert line.winfo_rooty() >= app._cards_canvas.winfo_rooty() + app._cards_canvas.winfo_height(), (
+    assert line.winfo_rooty() >= app.chapters_card.winfo_rooty() + app.chapters_card.winfo_height(), (
         "the line stands under the cards it follows"
     )
 
@@ -2898,11 +2906,31 @@ def test_the_bar_is_wide_enough_to_grab(app: gui.App) -> None:
     assert app._cards_bar.winfo_reqwidth() >= 1.5 * 13, "the bar is the thin one clam draws by default"
 
 
-def test_the_sections_stand_on_the_scrollable_body(app: gui.App) -> None:
-    """The three sections are one thing the wheel moves, and the buttons are not part of
-    it: they stay at the bottom of the window however the sections are laid out."""
-    assert app.audio_card.master.master is app._cards_canvas
-    assert app.save_button.master.master is app.root
+def test_the_whole_window_stands_on_the_scrollable_body(app: gui.App) -> None:
+    """The top line, the three sections and the last line are one thing the wheel moves:
+    a window shorter than what it carries reaches its last line by scrolling, instead of
+    leaving some of the window out of the scroll and out of reach."""
+    for widget in (app._head, app.audio_card, app.display_card, app.chapters_card, app.save_button):
+        body = widget
+        while body is not app.root and body is not app._cards_canvas:
+            body = body.master
+        assert body is app._cards_canvas, f"{widget!r} does not stand on the scrollable body"
+
+
+def test_a_window_dragged_shorter_than_its_content_gets_the_bar_back(app: gui.App) -> None:
+    """A window opened tall with its sections shut has nothing to reach, so it has no bar.
+    Opened up and then dragged short, the same window has to reach the rest of what it
+    carries: the size the user gave it stands, and the bar answers for the rest."""
+    app.root.update()
+    assert app._cards_bar.winfo_manager() != "grid"
+
+    _open_every_card(app)
+    _layout_settled(app)
+    app.root.geometry(f"{app.root.winfo_width()}x{gui.MIN_HEIGHT}+0+0")
+    app.root.update()
+
+    assert app._cards_bar.winfo_manager() == "grid", "the short window never got a way down"
+    assert app._cards_canvas.yview()[1] < 1.0, "its last line is still below the bottom edge"
 
 
 def _open_every_card(app: gui.App) -> None:

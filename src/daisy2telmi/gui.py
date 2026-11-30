@@ -1138,11 +1138,17 @@ class App:
         fields = ttk.Frame(audio.body)
         fields.grid(row=0, column=0, sticky="nw")
 
-        # The voice the cards get is picked here, next to the machine they are read on.
+        # The engine and the voice it reads with are one answer, so they are asked on one
+        # line. The voice box itself is filled by the audio page below, which is what
+        # knows the voices this engine has.
         self._label(fields, "speech_label").grid(row=0, column=0, sticky="w")
         self.speech_box = ttk.Combobox(fields, values=self.engine_names(), state="readonly", width=FIELD_WIDTH)
         self.speech_box.grid(row=1, column=0, sticky="w")
         self.speech_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_engine())
+        self._label(fields, "opt_voice").grid(row=0, column=1, sticky="w", padx=(10, 0))
+        self.voice_box = ttk.Combobox(fields, values=[self.t("voice_default")], state="readonly", width=FIELD_WIDTH)
+        self.voice_box.set(self.t("voice_default"))
+        self.voice_box.grid(row=1, column=1, sticky="w", padx=(10, 0))
         self._show_engines()
 
         # How long a card plays when it has nothing of its own to say.
@@ -4172,8 +4178,10 @@ class Speech(Settings):
         cards.columnconfigure(1, weight=1)
         reading.columnconfigure(1, weight=1)
 
+        # The cards' voice is filled from here but lives on the Audio card, beside the
+        # engine it belongs to, so it stays put when this page is built again.
+        self.voice_box = app.voice_box
         self.voice_keys: list[str | None] = [None]
-        self.voice_box = self._combo(cards, self.voice_keys, app.options["voice"])
         self.speed_box = self._combo(cards, self.speed_keys, app.options["speed"], SPEED_KEYS)
         self.expression_keys = list(tts.EXPRESSIONS)
         self.expression_box = self._combo(cards, self.expression_keys, app.options["expression"], EXPRESSION_KEYS)
@@ -4192,14 +4200,13 @@ class Speech(Settings):
         self.try_button.pack(side="left", padx=(6, 0))
 
         # The language the book is read in is asked once, at the top of the window, so
-        # both cards start from it; the rows are numbered as the reading card's so the
-        # two answer the same questions in the same places.
-        self._row(cards, "opt_voice", 1, self.voice_box)
-        self._row(cards, "opt_speed", 2, self.speed_box)
-        self._row(cards, "opt_expression", 3, self.expression_box)
-        self._row(cards, "opt_device", 4, self.device_box)
-        self._row(cards, "opt_clip", 5, clip_row)
-        self._row(cards, "speech_try_label", 6, try_row)
+        # both cards start from it. The cards' voice is asked on the Audio card above,
+        # beside the engine it belongs to, so this column starts at the speed.
+        self._row(cards, "opt_speed", 1, self.speed_box)
+        self._row(cards, "opt_expression", 2, self.expression_box)
+        self._row(cards, "opt_device", 3, self.device_box)
+        self._row(cards, "opt_clip", 4, clip_row)
+        self._row(cards, "speech_try_label", 5, try_row)
         # A voice is fetched once and serves both cards, so it is asked where the voice
         # list itself is chosen.
         download_row = ttk.Frame(cards)
@@ -4209,7 +4216,7 @@ class Speech(Settings):
             download_row, text=app.t("speech_download"), command=self._download_voice
         )
         self.download_button.pack(side="left", padx=(6, 0))
-        self._row(cards, "speech_download_label", 7, download_row)
+        self._row(cards, "speech_download_label", 6, download_row)
 
         ttk.Label(reading, text=app.t("speech_read_hint"), style="Brand.TLabel", wraplength=420).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 8)

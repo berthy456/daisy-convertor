@@ -1240,7 +1240,7 @@ def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
         (options, "language_box input_box output_box python_box".split()),
         (
             _speech_page(app),
-            "voice_box speed_box expression_box "
+            "speed_box expression_box "
             "device_box clip_box read_voice_box read_speed_box read_expression_box "
             "read_device_box read_clip_box".split(),
         ),
@@ -1255,6 +1255,22 @@ def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
             box = getattr(page, name)
             assert box.master in inside, f"{page.__class__.__name__}.{name}"
         page.grid.destroy()
+
+
+def test_the_voice_is_asked_beside_the_engine_it_belongs_to(app: gui.App) -> None:
+    """The engine and the voice it reads with are one answer, so they are asked on one
+    line of the Audio card rather than one here and one under Advanced."""
+    app.audio_card.open_body()
+    app.root.update()
+    inside, pending = set(), [app.audio_card]
+    while pending:
+        widget = pending.pop()
+        inside.add(widget)
+        pending.extend(widget.winfo_children())
+    assert app.voice_box.master in inside, "the voice is asked on the Audio card"
+    assert app.voice_box.grid_info()["row"] == app.speech_box.grid_info()["row"]
+    assert app._labels["opt_voice"].grid_info()["row"] == app._labels["speech_label"].grid_info()["row"]
+    assert app.t("speech_label") != app.t("opt_voice"), "the engine is not named after its voice"
 
 
 def test_the_main_window_asks_for_the_engine_it_configures(app: gui.App) -> None:

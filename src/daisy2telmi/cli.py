@@ -85,7 +85,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         description="Convert a DAISY or EPUB audio book pack into a Telmi story folder.",
     )
     parser.add_argument(
-        "input", type=Path, help="path to a DAISY pack (.zip, .epub or already extracted folder)"
+        "input", nargs="?", type=Path, help="path to a DAISY pack (.zip, .epub or already extracted folder)"
     )
     parser.add_argument(
         "output",
@@ -334,9 +334,19 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="with --format merlin, add the story to this playlist.bin read off the card "
         "instead of writing one holding only the story",
     )
+    parser.add_argument(
+        "--jobs",
+        metavar="FILE",
+        type=Path,
+        help="instead of a pack, run the jobs the window's Jobs list wrote to FILE, one after "
+        "the other, each with the settings it was kept with; the other options of this "
+        "command are not used",
+    )
     parser.add_argument("--version", action="version", version=f"daisy-convertor {__version__}")
     args = parser.parse_args(argv)
-    if args.output is None and not (args.list or args.preview):
+    if args.input is None and args.jobs is None:
+        parser.error("name a pack to convert, or a --jobs file to run")
+    if args.jobs is None and args.output is None and not (args.list or args.preview):
         parser.error("an output folder is required unless --list or --preview is given")
     return args
 
@@ -786,6 +796,46 @@ def convert(
     return 0
 
 
+def run_jobs(path: Path) -> int:
+    """Run the jobs a file holds, in the order they stand, each with the settings it was kept with.
+
+    A job that fails is said so and the batch goes on: a batch run overnight should not
+    stop at the first pack whose folder is gone.
+    """
+    from . import jobs
+
+    try:
+        kept = jobs.load(path)
+    except jobs.JobError as exc:
+        log.error("%s", exc)
+        return 2
+    failed = []
+    for job in kept:
+        log.info("$ %s", " ".join(job.words()))
+        if convert(
+            job.pack,
+            job.out,
+            force=job.force,
+            announce=job.announce,
+            cover=job.cover,
+            drop=",".join(str(number) for number in job.drop) or None,
+            cut=job.cut,
+            fmt=job.fmt,
+            crop=job.crop,
+            find_cover=job.find_cover,
+            zoom=job.zoom,
+            focus=job.focus,
+            negative=job.negative,
+            captions=job.captions,
+        ):
+            failed.append(job.pack.name)
+    if failed:
+        log.error("%d job(s) of %d failed: %s", len(failed), len(kept), ", ".join(failed))
+        return 1
+    log.info("%d job(s) written", len(kept))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
@@ -802,6 +852,8 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s: %(message)s",
         stream=sys.stderr,
     )
+    if args.jobs is not None:
+        return run_jobs(args.jobs)
     if args.list or args.preview:
         return inspect(args.input, args.preview, args.drop, cut_level(args))
     return convert(

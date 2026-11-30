@@ -29,7 +29,7 @@ from pathlib import Path
 from tkinter import font as tkfont, messagebox, ttk
 from urllib.parse import quote_plus
 
-from . import __version__, audio, chapters, covers, emulator, images, settings, story_reader, tts
+from . import __version__, audio, chapters, covers, emulator, images, jobs, settings, story_reader, tts
 from .cli import (
     CAPTION_FORMATS,
     CARD_FORMATS,
@@ -967,6 +967,13 @@ class App:
         self._test_key: tuple | None = None
         # The player a card test started, so the next test can silence it.
         self._card_player: subprocess.Popen | None = None
+        # The runs the window was asked to keep for later, the window that lists them,
+        # and the batch now running - which is what a Save press must not interrupt.
+        self.jobs: list[jobs.Job] = []
+        self.jobs_window: JobList | None = None
+        self._batch: list[jobs.Job] | None = None
+        # The engine answer one batch asks for once, instead of once per job.
+        self._batch_speech: tuple[str, bool] | None = None
         self._on_done = None
         self._labels: dict[str, tk.Widget] = {}
         # Every foldable section of the window, in the order they stand: the window
@@ -1409,21 +1416,29 @@ class App:
         # empty column before the wheel is the one that gives way: the buttons and the
         # wheel keep the size they ask for, and the gap between them is the first thing
         # to go on a narrow one.
-        controls.columnconfigure(3, weight=1)
-        # The three are one row of choices, so they are one width: a uniform group of
-        # columns gives each of them the width of the widest request. The button that
-        # writes the story is told apart by its colour, not by standing bigger.
+        controls.columnconfigure(5, weight=1)
+        # The three that start work are one row of choices, so they are one width: a
+        # uniform group of columns gives each of them the width of the widest request.
+        # The button that writes the story is told apart by its colour, not by standing
+        # bigger. The two job buttons are a pair matched to each other rather than to
+        # the three, so keeping a run costs the line two buttons, not five.
         for column in (0, 1, 2):
             controls.columnconfigure(column, uniform="work")
+        for column in (3, 4):
+            controls.columnconfigure(column, uniform="jobs")
         self.test_button = self._button(controls, "test_story", self._test_story)
         self.test_button.grid(row=0, column=0, sticky="ew", padx=(0, 12))
         self.options_button = self._button(controls, "options", self._open_options)
         self.options_button.grid(row=0, column=1, sticky="ew", padx=(0, 12))
         self.save_button = self._button(controls, "save", self._start, style="Work.TButton")
         self.save_button.grid(row=0, column=2, sticky="ew", padx=(0, 12))
+        self.jobs_add_button = self._button(controls, "jobs_add", self._add_job)
+        self.jobs_add_button.grid(row=0, column=3, sticky="ew", padx=(0, 12))
+        self.jobs_list_button = self._button(controls, "jobs_list", self._open_jobs)
+        self.jobs_list_button.grid(row=0, column=4, sticky="ew", padx=(0, 12))
         # The wheel is read as the button's own state, so it stands as tall as it is.
         self.progress = Wheel(controls, max(WORK_WHEEL, self.save_button.winfo_reqheight()))
-        self.progress.grid(row=0, column=4, padx=(12, 0))
+        self.progress.grid(row=0, column=6, padx=(12, 0))
         # Whether an old story may be replaced is the one field on this line whose words
         # are long enough to make the whole line wider than a small screen, so it reads
         # on a line of its own under the buttons instead of being crushed to nothing.
@@ -1438,7 +1453,7 @@ class App:
         self._report_line = ttk.Label(
             controls, text="", justify="right", anchor="se", wraplength=REPORT_WIDTH
         )
-        self._report_line.grid(row=1, column=3, columnspan=2, sticky="e", pady=(6, 0))
+        self._report_line.grid(row=1, column=3, columnspan=4, sticky="e", pady=(6, 0))
 
         # Every control the format decides between now exists.
         self._show_cover()
@@ -1515,6 +1530,8 @@ class App:
         self._show_card_text()
         self._show_crop()
         self._show_report()
+        if self.jobs_window is not None:
+            self.jobs_window.relabel()
         self._rebuild_speech()
         if not DND_FILES:
             self._append(self.t("drop_unavailable"))
@@ -1894,6 +1911,8 @@ class App:
         Nothing of the user's is touched: the output folder stays as it is until the
         Save button is pressed.
         """
+        if self._batch is not None:
+            return
         if self._cover_pending(self._test_story):
             return
         picked = self._sources()
@@ -3015,6 +3034,8 @@ class App:
         ).start()
 
     def _start(self) -> None:
+        if self._batch is not None:
+            return
         if self._cover_pending(self._start):
             return
         picked = self._sources()
@@ -3039,6 +3060,145 @@ class App:
 
         self._test_key = None
         self._convert(source, out_dir, cover, self.force_var.get())
+
+    def _add_job(self) -> None:
+        """Keep the whole run this window is set up for, to be run later with the others."""
+        if self._cover_pending(self._add_job):
+            return
+        picked = self._sources()
+        if picked is None:
+            return
+        source, cover = picked
+        # A cover the window looked up stands in a folder that belongs to the pack it was
+        # looked up for. A job kept for a batch asks the converter for that search again,
+        # rather than pointing at a picture that is gone by the time the batch runs.
+        found = cover is not None and self._cover_dir is not None and cover.is_relative_to(self._cover_dir)
+        self.jobs.append(
+            jobs.Job(
+                pack=source,
+                out=self._out_dir(),
+                cut=self.cut,
+                fmt=self.format_var.get(),
+                crop=self.crop_var.get() or "center",
+                zoom=self._crop_zoom_value,
+                focus=self._crop_focus,
+                cover=None if found else cover,
+                find_cover=found,
+                negative=self.negative_var.get(),
+                captions=self.captions_wanted(),
+                force=self.force_var.get(),
+                drop=tuple(sorted(self.dropped)),
+                announce=self.announce(),
+            )
+        )
+        self._append(self.t("jobs_added").format(pack=source.name), counted=False)
+        if self.jobs_window is not None:
+            self.jobs_window.refresh()
+
+    def _open_jobs(self) -> None:
+        """The list keeps its own window: closing it hides it, and what it held stays."""
+        if self.jobs_window is None:
+            self.jobs_window = JobList(self)
+        else:
+            self.jobs_window.window.deiconify()
+            self.jobs_window.refresh()
+
+    def _save_jobs(self) -> None:
+        if not self.jobs:
+            self._append(self.t("jobs_empty"))
+            return
+        folder = self._browse("jobs_save", "", "folder")
+        if not folder:
+            return
+        path = Path(folder) / jobs.FILE
+        try:
+            jobs.save(self.jobs, path)
+        except OSError as exc:
+            self._append(f"ERROR: {exc}")
+            return
+        self._append(self.t("jobs_saved").format(n=len(self.jobs), path=path), counted=False)
+
+    def _import_jobs(self) -> None:
+        chosen = self._browse("jobs_import", "", "file")
+        if not chosen:
+            return
+        path = Path(chosen)
+        try:
+            read = jobs.load(path)
+        except jobs.JobError as exc:
+            self._append(f"ERROR: {self.t('jobs_bad').format(error=exc)}")
+            return
+        self.jobs.extend(read)
+        self._append(self.t("jobs_imported").format(n=len(read), path=path), counted=False)
+        if self.jobs_window is not None:
+            self.jobs_window.refresh()
+
+    def _start_batch(self, batch: list[jobs.Job]) -> None:
+        """Run the ticked jobs one after the other, in the order they stand on the list."""
+        if self._batch is not None:
+            return
+        if not batch:
+            self._append(self.t("jobs_none"))
+            return
+        # Which engine reads the cards, and whether it has to be installed first, is
+        # answered once for the batch: a batch would otherwise ask at every job.
+        self._batch = list(batch)
+        self._batch_speech = self._speech()
+        self._next_job(first=True)
+
+    def _next_job(self, first: bool = False) -> None:
+        while self._batch:
+            job = self._batch.pop(0)
+            if self._convert_job(job, first):
+                return
+            first = False
+        self._batch = None
+        self._batch_speech = None
+
+    def _convert_job(self, job: jobs.Job, first: bool) -> bool:
+        """Run one kept job as it was kept. Only the first clears the log, so the Journal
+        holds the whole batch while each job's report counts only its own errors.
+
+        Returns whether the run started: a job whose folder cannot be made is said so and
+        the batch goes on with the next one.
+        """
+        if first:
+            self._clear_log()
+        else:
+            self._errors = []
+        try:
+            job.out.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self._append(f"ERROR: {exc}")
+            return False
+        self.save_button.state(["disabled"])
+        self.progress.start(12)
+        engine, install = self._batch_speech or (self.options["tts"], False)
+        announce = replace(job.announce, engine=engine)
+        drop = ",".join(str(number) for number in job.drop) or None
+        self._append("$ " + " ".join(job.words(announce)), counted=False)
+        self._on_done = lambda _code: self._next_job()
+        threading.Thread(
+            target=self._run,
+            args=(
+                job.pack,
+                job.out,
+                job.force,
+                announce,
+                install,
+                job.cover,
+                drop,
+                job.cut,
+                job.fmt,
+                job.crop,
+                job.zoom,
+                job.focus,
+                job.negative,
+                job.captions,
+            ),
+            daemon=True,
+        ).start()
+        return True
 
     def _speech(self) -> tuple[str, bool]:
         """The engine this story's cards get, and whether one has to be installed first.
@@ -3515,6 +3675,138 @@ class ChapterList:
         self.app.dropped = {
             info.number for info, box in zip(self.info, self.keep) if not box.get()
         }
+
+
+class JobList:
+    """The runs the window kept, in a window of their own.
+
+    Each line is one job as it was kept: the pack, the folder it writes to, the player
+    it is made for, and the level it was cut at. The first column is a tick box drawn as
+    text - a row of a Treeview is not a widget to put one in - and the ticks are what the
+    buttons under the table act on: which jobs to delete, and which to run.
+
+    The jobs themselves live on the app, so one added while this window is shut is on the
+    table when it opens again, and so is a list read back from a file.
+    """
+
+    JOB_COLUMNS = ("run", "pack", "out", "format", "cut")
+    TICK_COLUMN = "#1"
+    SHOWN_ROWS = 12
+
+    def __init__(self, app: App) -> None:
+        self.app = app
+        self.ticked: list[bool] = []
+        self.window = tk.Toplevel(app.root)
+        self.window.title(app.t("jobs_list"))
+        self.window.protocol("WM_DELETE_WINDOW", self.window.withdraw)
+        set_icon(self.window)
+        self.window.columnconfigure(0, weight=1)
+        self.window.rowconfigure(0, weight=1)
+
+        listing = ttk.Frame(self.window)
+        listing.grid(row=0, column=0, sticky="nsew")
+        listing.columnconfigure(0, weight=1)
+        listing.rowconfigure(0, weight=1)
+        self.rows = ttk.Treeview(
+            listing, columns=self.JOB_COLUMNS, show="headings", height=self.SHOWN_ROWS, selectmode="browse"
+        )
+        self._headings()
+        self.rows.column("run", width=34, stretch=False, anchor="center")
+        self.rows.column("pack", width=240)
+        self.rows.column("out", width=240)
+        self.rows.column("format", width=130, stretch=False)
+        self.rows.column("cut", width=110, stretch=False)
+        self.rows.grid(row=0, column=0, sticky="nsew")
+        scroller = ttk.Scrollbar(listing, orient="vertical", command=self.rows.yview)
+        scroller.grid(row=0, column=1, sticky="ns")
+        self.rows.configure(yscrollcommand=scroller.set)
+        self.rows.bind("<ButtonRelease-1>", self._click)
+        self.rows.bind("<space>", lambda _event: self._toggle_selected())
+
+        actions = ttk.Frame(self.window)
+        actions.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        for column in range(5):
+            actions.columnconfigure(column, uniform="jobs")
+        self.all_button = app._button(actions, "jobs_all", self._all)
+        self.all_button.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+        self.delete_button = app._button(actions, "jobs_delete", self._delete)
+        self.delete_button.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.start_button = app._button(actions, "jobs_start", self._start, style="Work.TButton")
+        self.start_button.grid(row=0, column=2, sticky="ew", padx=(0, 8))
+        self.save_button = app._button(actions, "jobs_save", app._save_jobs)
+        self.save_button.grid(row=0, column=3, sticky="ew", padx=(0, 8))
+        self.import_button = app._button(actions, "jobs_import", app._import_jobs)
+        self.import_button.grid(row=0, column=4, sticky="ew")
+        self.refresh()
+
+    def relabel(self) -> None:
+        self.window.title(self.app.t("jobs_list"))
+        self._headings()
+        self.refresh()
+
+    def _headings(self) -> None:
+        app = self.app
+        self.rows.heading("run", text="")
+        self.rows.heading("pack", text=app.t("jobs_pack"))
+        self.rows.heading("out", text=app.t("jobs_out"))
+        self.rows.heading("format", text=app.t("jobs_format"))
+        self.rows.heading("cut", text=app.t("jobs_cut"))
+
+    def refresh(self) -> None:
+        """(Re)draw the table from the jobs the app holds. A tick that no longer names a
+        job is gone with it; a job that arrived since keeps the tick its place had."""
+        kept = self.ticked
+        self.ticked = [kept[index] if index < len(kept) else True for index in range(len(self.app.jobs))]
+        self.rows.delete(*self.rows.get_children())
+        for index, job in enumerate(self.app.jobs):
+            self.rows.insert("", "end", iid=str(index), values=self._row(job, index))
+
+    def _row(self, job: jobs.Job, index: int) -> tuple[str, ...]:
+        """A job as one line. A format or a cut level this version does not know is
+        written as the file names it, rather than losing the line."""
+        fmt = self.app.t(f"fmt_{job.fmt.replace('-', '_')}") if job.fmt in FORMATS else job.fmt
+        cut = self.app.t(f"cut_{job.cut}") if job.cut in CUT_LEVELS else job.cut
+        return self._mark(self.ticked[index]), job.pack.name, str(job.out), fmt, cut
+
+    @staticmethod
+    def _mark(ticked: bool) -> str:
+        return "☒" if ticked else "☐"
+
+    def _toggle(self, index: int) -> None:
+        self.ticked[index] = not self.ticked[index]
+        self.rows.set(str(index), "run", self._mark(self.ticked[index]))
+
+    def _click(self, event) -> str:
+        """A click on the tick changes that job; anywhere else it just selects the line."""
+        row = self.rows.identify_row(event.y)
+        if row and self.rows.identify_column(event.x) == self.TICK_COLUMN:
+            self._toggle(int(row))
+        return ""
+
+    def _toggle_selected(self) -> None:
+        chosen = self.rows.selection()
+        if chosen:
+            self._toggle(int(chosen[0]))
+
+    def _all(self) -> None:
+        """The quick way to take the whole list. Unticking is done one line at a time."""
+        self.ticked = [True] * len(self.app.jobs)
+        self.refresh()
+
+    def _ticked(self) -> list[jobs.Job]:
+        return [job for index, job in enumerate(self.app.jobs) if self.ticked[index]]
+
+    def _delete(self) -> None:
+        """The ticked lines go, the rest keep their order."""
+        left = [job for index, job in enumerate(self.app.jobs) if not self.ticked[index]]
+        if len(left) == len(self.app.jobs):
+            self.app._append(self.app.t("jobs_none"))
+            return
+        self.app.jobs = left
+        self.refresh()
+
+    def _start(self) -> None:
+        self.app._start_batch(self._ticked())
 
 
 class Settings:

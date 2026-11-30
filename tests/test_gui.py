@@ -19,7 +19,7 @@ tk = pytest.importorskip("tkinter")
 
 from tkinter import font as tkfont, ttk
 
-from daisy2telmi import covers, gui, i18n, images, settings
+from daisy2telmi import covers, gui, i18n, images, jobs, settings
 from daisy2telmi.detector import DaisyPackError
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -3689,3 +3689,174 @@ def test_the_emulator_opens_the_lunii_archive_not_the_colour_folder(
         assert window.lit("up") and window.lit("down"), "the card left its wheel on"
     finally:
         window._close()
+
+
+def _keep_two_jobs(app: gui.App, tmp_path) -> None:
+    """The same pack kept twice, for two different folders."""
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    for name in ("first", "second"):
+        app.out_var.set(str(tmp_path / name))
+        app._add_job()
+
+
+def test_the_two_job_buttons_stand_on_the_button_line(app: gui.App) -> None:
+    line = app.save_button.master
+    assert app.jobs_add_button.master is line, "they stand beside the button that starts a run"
+    assert app.jobs_list_button.master is line
+    assert app.jobs_add_button.cget("text") == app.t("jobs_add")
+    assert app.jobs_list_button.cget("text") == app.t("jobs_list")
+
+
+def test_a_kept_job_holds_everything_the_window_was_set_to(app: gui.App, tmp_path) -> None:
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("lunii")
+    app.cut = "sentence"
+    app.force_var.set(True)
+    app._add_job()
+
+    kept = app.jobs[0]
+    assert kept.pack == tmp_path / "pack.zip"
+    assert kept.out == tmp_path / "out"
+    assert (kept.fmt, kept.cut, kept.force) == ("lunii", "sentence", True)
+    assert kept.announce.mode == app.options["announce"]
+    assert "Added to the jobs list: pack.zip" in app.log_view.get("1.0", "end")
+
+
+def test_the_jobs_window_holds_one_line_per_kept_job(app: gui.App, tmp_path) -> None:
+    _keep_two_jobs(app, tmp_path)
+    assert app.jobs_window is None, "the list has no window until it is asked for"
+    app._open_jobs()
+    app.root.update()
+    page = app.jobs_window
+    assert page.window.winfo_viewable(), "its button opens it"
+    rows = page.rows.get_children()
+    assert len(rows) == 2
+    assert page.rows.item(rows[0], "values") == ("☒", "pack.zip", str(tmp_path / "first"), "Telmi", "Chapters")
+    app._open_jobs()
+    assert len(page.rows.get_children()) == 2, "opening it twice does not draw the list twice"
+
+
+def test_the_ticked_lines_are_the_ones_the_buttons_act_on(app: gui.App, tmp_path) -> None:
+    _keep_two_jobs(app, tmp_path)
+    app._open_jobs()
+    page = app.jobs_window
+    page._toggle(1)
+    assert page.rows.item(page.rows.get_children()[1], "values")[0] == "☐"
+    assert [job.out.name for job in page._ticked()] == ["first"]
+
+    page._delete()
+    assert [job.out.name for job in app.jobs] == ["second"], "only the ticked line went"
+    assert len(page.rows.get_children()) == 1
+    page._all()
+    assert page.ticked == [True]
+
+
+def test_a_job_added_while_the_window_is_shut_is_on_it_when_it_opens(app: gui.App, tmp_path) -> None:
+    _keep_two_jobs(app, tmp_path)
+    app._open_jobs()
+    app.root.update()
+    assert app.jobs_window.window.winfo_viewable()
+    app.jobs_window.window.withdraw()
+    app.out_var.set(str(tmp_path / "third"))
+    app._add_job()
+    assert not app.jobs_window.window.winfo_viewable()
+    app._open_jobs()
+    assert len(app.jobs_window.rows.get_children()) == 3
+
+
+def test_starting_the_list_runs_the_ticked_jobs_one_after_the_other(app: gui.App, tmp_path, monkeypatch) -> None:
+    ran: list[Path] = []
+
+    def fake_convert(*args, **_kwargs):
+        ran.append(Path(args[1]))
+        return 0
+
+    handler = gui.attach_log_handler(app)
+    monkeypatch.setattr(gui, "convert", fake_convert)
+    _keep_two_jobs(app, tmp_path)
+    try:
+        app._start_batch(app.jobs)
+        for _ in range(200):
+            app._drain()
+            if app._batch is None and len(ran) == 2:
+                break
+            time.sleep(0.05)
+    finally:
+        logging.getLogger("daisy2telmi").removeHandler(handler)
+
+    assert ran == [tmp_path / "first", tmp_path / "second"]
+    assert app._batch is None and app._batch_speech is None, "the batch is over"
+    assert app.save_button.instate(["!disabled"]), "the bar stopped turning"
+    shown = app.log_view.get("1.0", "end")
+    assert shown.count("REPORT:") == 2, "each job closed with its own report"
+    assert shown.count("$ daisy-convertor") == 2
+
+
+def test_a_job_whose_folder_cannot_be_made_does_not_stop_the_batch(app: gui.App, tmp_path, monkeypatch) -> None:
+    ran: list[Path] = []
+
+    def fake_convert(*args, **_kwargs):
+        ran.append(Path(args[1]))
+        return 0
+
+    handler = gui.attach_log_handler(app)
+    monkeypatch.setattr(gui, "convert", fake_convert)
+    _keep_two_jobs(app, tmp_path)
+    (tmp_path / "first").write_text("not a folder", encoding="utf-8")
+    try:
+        app._start_batch(app.jobs)
+        for _ in range(200):
+            app._drain()
+            if app._batch is None and ran:
+                break
+            time.sleep(0.05)
+    finally:
+        logging.getLogger("daisy2telmi").removeHandler(handler)
+
+    assert ran == [tmp_path / "second"], "the job that could run still ran"
+    assert "ERROR:" in app.log_view.get("1.0", "end")
+
+
+def test_the_jobs_list_is_written_to_a_file_and_read_back(app: gui.App, tmp_path, monkeypatch) -> None:
+    _keep_two_jobs(app, tmp_path)
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path))
+    app._save_jobs()
+    assert (tmp_path / jobs.FILE).is_file()
+    assert f"Wrote 2 job(s) to {tmp_path / jobs.FILE}" in app.log_view.get("1.0", "end")
+
+    app.jobs = []
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / jobs.FILE))
+    app._import_jobs()
+    assert [job.out.name for job in app.jobs] == ["first", "second"]
+
+
+def test_an_empty_jobs_list_is_said_so_before_a_folder_is_asked_for(app: gui.App, monkeypatch) -> None:
+    def asked(*_args):
+        raise AssertionError("nothing to save, so no folder should be asked for")
+
+    monkeypatch.setattr(app, "_browse", asked)
+    app._save_jobs()
+    assert app.t("jobs_empty") in app.log_view.get("1.0", "end")
+
+
+def test_a_file_that_is_not_a_job_list_is_written_in_red(app: gui.App, tmp_path, monkeypatch) -> None:
+    broken = tmp_path / jobs.FILE
+    broken.write_text("nope", encoding="utf-8")
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(broken))
+    app._import_jobs()
+    assert "ERROR:" in app.log_view.get("1.0", "end")
+    assert not app.jobs
+
+
+def test_the_jobs_window_follows_the_language(app: gui.App, tmp_path) -> None:
+    _keep_two_jobs(app, tmp_path)
+    app._open_jobs()
+    app.language_var.set("fr - Français")
+    app._relabel()
+    page = app.jobs_window
+    assert page.window.title() == app.t("jobs_list")
+    assert page.all_button.cget("text") == app.t("jobs_all")
+    assert page.rows.heading("pack", "text") == app.t("jobs_pack")

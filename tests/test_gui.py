@@ -2890,6 +2890,14 @@ def test_the_bar_stands_only_when_the_sections_do_not_fit(app: gui.App) -> None:
     assert app._cards_bar.winfo_manager() != "grid"
 
 
+def test_the_bar_is_wide_enough_to_grab(app: gui.App) -> None:
+    """clam draws a scrollbar exactly as thick as its arrows, and its own arrows are
+    12 px: a 13 px bar on the edge of the window is easy to miss and hard to catch."""
+    app._show_cards_bar(True)
+    app.root.update()
+    assert app._cards_bar.winfo_reqwidth() >= 1.5 * 13, "the bar is the thin one clam draws by default"
+
+
 def test_the_sections_stand_on_the_scrollable_body(app: gui.App) -> None:
     """The three sections are one thing the wheel moves, and the buttons are not part of
     it: they stay at the bottom of the window however the sections are laid out."""

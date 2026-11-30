@@ -119,6 +119,11 @@ SLOT = "#2a2f3a"
 SLOT_INK = "#f2f4f8"
 
 
+# clam draws a scrollbar exactly as thick as its arrows, and its own arrows are 12 px:
+# a 13 px bar is easy to miss on the edge of the window and hard to catch with the mouse.
+SCROLLBAR_ARROW = 20
+
+
 def theme(root: tk.Misc) -> None:
     """Recolour Tk's widgets once, so the window looks the same on Mac and Linux.
 
@@ -171,7 +176,14 @@ def theme(root: tk.Misc) -> None:
     style.configure("Treeview", background=SUNK, fieldbackground=SUNK, bordercolor=LINE, rowheight=22)
     style.map("Treeview", background=[("selected", NAVY)], foreground=[("selected", "#ffffff")])
     style.configure("Treeview.Heading", background=FIELD, foreground=MUTED, relief="flat")
-    style.configure("TScrollbar", background=FIELD, troughcolor=PAPER, bordercolor=LINE, arrowsize=12, relief="flat")
+    style.configure(
+        "TScrollbar",
+        background=FIELD,
+        troughcolor=PAPER,
+        bordercolor=LINE,
+        arrowsize=SCROLLBAR_ARROW,
+        relief="flat",
+    )
     style.configure("TProgressbar", background=NAVY, troughcolor=FIELD, bordercolor=LINE)
     # The button that starts the work is the one to find by eye, so it is the only one
     # in its row carrying the work's own blue. Its words are the same size as the words

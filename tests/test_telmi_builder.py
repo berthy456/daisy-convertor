@@ -434,12 +434,22 @@ def test_the_book_text_can_be_read_by_another_voice_than_the_cards() -> None:
         voice="card", clip="card.wav", device="cpu", speed="slow", expression="natural",
         read_voice="reader", read_clip="reader.wav", read_device="cuda", read_speed="fast", read_expression="expressive",
     )
-    assert split.reading() == ("reader", "reader.wav", "cuda", "fast", "expressive")
+    assert split.reading() == ("auto", "reader", "reader.wav", "cuda", "fast", "expressive")
 
 
 def test_the_book_text_falls_back_to_the_card_settings() -> None:
     card = Announce(voice="card", clip="card.wav", device="cpu", speed="slow", expression="natural")
-    assert card.reading() == ("card", "card.wav", "cpu", "slow", "natural")
+    assert card.reading() == ("auto", "card", "card.wav", "cpu", "slow", "natural")
+
+
+def test_a_voice_is_only_shared_between_the_two_readings_of_the_same_engine() -> None:
+    """A Piper model name is not a Coqui model: reading the book with another engine
+    leaves the cards' voice with the cards."""
+    split = Announce(engine="piper", voice="en_US-lessac-medium", read_engine="coqui", read_speed="fast")
+    assert split.reading() == ("coqui", None, None, "auto", "fast", "natural")
+
+    same = Announce(engine="piper", voice="en_US-lessac-medium", read_engine="piper")
+    assert same.reading() == ("piper", "en_US-lessac-medium", None, "auto", "normal", "natural")
 
 
 def test_the_reading_voice_is_the_one_the_book_is_spoken_with(tmp_path, monkeypatch) -> None:

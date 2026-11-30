@@ -85,7 +85,8 @@ Chapter card speech:
 | `--tts-python` | | the interpreter that has `piper-tts`, `coqui-tts` or `chatterbox-tts` |
 | `--tts-device` | `auto` `cpu` `mps` `cuda` | `auto` takes the fastest device for Coqui and Chatterbox, and the CPU for Piper; a forced device the machine lacks stops the run |
 | `--tts-command` | | a template with `{text}` `{out}` `{lang}` `{locale}` `{voice}` |
-| `--read-voice` | | the voice the book's own text is spoken with, on a pack that carries no audio. Empty takes `--tts-voice` |
+| `--read-tts` | the `--tts` names | the engine the book's own text is spoken with. Empty takes `--tts`, and so takes `--tts-voice`: a voice belongs to an engine |
+| `--read-voice` | | the voice the book's own text is spoken with, on a pack that carries no audio. Empty takes `--tts-voice` when `--read-tts` names the cards' engine |
 | `--read-clip` | | the reference clip the book's text is read with. Empty takes `--tts-clip` |
 | `--read-device` | `auto` `cpu` `mps` `cuda` | what a neural engine runs on when it reads the book's text. Empty takes `--tts-device` |
 | `--read-speed` | `slow` `normal` `fast` | how fast the book's text is read. Empty takes `--tts-speed` |

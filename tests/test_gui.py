@@ -1241,7 +1241,7 @@ def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
         (
             _speech_page(app),
             "speed_box expression_box "
-            "device_box clip_box read_voice_box read_speed_box read_expression_box "
+            "device_box clip_box read_engine_box read_voice_box read_speed_box read_expression_box "
             "read_device_box read_clip_box".split(),
         ),
     ]
@@ -1694,8 +1694,9 @@ def test_a_failing_install_is_reported(app: gui.App, monkeypatch, caplog) -> Non
 
 
 def test_the_speech_page_names_the_engine_it_configures_and_offers_no_other(app: gui.App) -> None:
-    """The engine is chosen once, on the Audio card; the cards beside it configure that
-    one and hold no second selector."""
+    """The engine the cards speak with is chosen once, on the Audio card; the cards beside
+    it configure that one and hold no selector of their own. The reading column names the
+    engine the book's own text gets, which is the only engine asked here."""
     app.options["tts"] = gui.tts.CHATTERBOX
     page = _speech_page(app)
     _probed(page)
@@ -1704,8 +1705,8 @@ def test_the_speech_page_names_the_engine_it_configures_and_offers_no_other(app:
         box
         for box in (
             page.voice_box, page.speed_box, page.expression_box, page.device_box, page.clip_box,
-            page.download_box, page.read_voice_box, page.read_speed_box, page.read_expression_box,
-            page.read_device_box, page.read_clip_box,
+            page.download_box, page.read_engine_box, page.read_voice_box, page.read_speed_box,
+            page.read_expression_box, page.read_device_box, page.read_clip_box,
         )
     }
     for box in _walk(page.grid):
@@ -1859,13 +1860,16 @@ def test_the_reading_page_copies_the_cards_settings_row_for_row(app: gui.App) ->
     app.options["tts"] = "piper"
     page = _speech_page(app)
     same = app.t("speech_same_as_cards")
-    boxes = (page.read_voice_box, page.read_speed_box, page.read_expression_box, page.read_device_box)
-    assert [box.get() for box in boxes] == [same] * 4
+    boxes = (
+        page.read_engine_box, page.read_voice_box, page.read_speed_box,
+        page.read_expression_box, page.read_device_box,
+    )
+    assert [box.get() for box in boxes] == [same] * 5
     assert page.read_clip_box.get() == ""
 
     page._close()
-    keys = ("read_voice", "read_speed", "read_expression", "read_device", "read_clip")
-    assert [app.options[key] for key in keys] == [None] * 5
+    keys = ("read_tts", "read_voice", "read_speed", "read_expression", "read_device", "read_clip")
+    assert [app.options[key] for key in keys] == [None] * 6
 
 
 def test_the_reading_page_saves_its_own_settings(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -1886,6 +1890,46 @@ def test_the_reading_page_saves_its_own_settings(app: gui.App, tmp_path, monkeyp
     assert '"read_speed": "fast"' in saved
     assert '"read_device": "cpu"' in saved
     assert '"read_clip": "/tmp/reader.wav"' in saved
+
+
+def test_the_book_is_read_with_an_engine_of_its_own(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A page of prose can be spoken by another engine than the one that says the card's
+    few words. The reading column asks for its own, starting at the cards' answer, and
+    greys its own rows: the cards keep theirs."""
+    monkeypatch.setattr(gui.tts.settings, "speech_voices", lambda: tmp_path)
+    (tmp_path / "en_US-lessac-medium.onnx").write_bytes(b"")
+    app.options["tts"] = "piper"
+    page = _speech_page(app)
+    assert page.read_engine_box.get() == app.t("speech_same_as_cards")
+    assert str(page.read_clip_box.cget("state")) == "disabled"
+    assert page.read_voice_keys == [None, "en_US-lessac-medium"]
+
+    page.read_engine_box.set(app.engine_name(gui.tts.CHATTERBOX))
+    page.read_engine_box.event_generate("<<ComboboxSelected>>")
+    _probed(page)
+    assert app.options["read_tts"] == gui.tts.CHATTERBOX
+    assert str(page.read_clip_box.cget("state")) == "normal", "the engine the book is read with has a clip"
+    assert str(page.clip_box.cget("state")) == "disabled", "the cards keep their engine's rows"
+    assert page.read_voice_keys == [None, gui.tts.CHATTERBOX_MODEL], "a Piper model is not a Chatterbox model"
+    assert page.voice_keys == [None, "en_US-lessac-medium"]
+
+    page._close()
+    assert app.options["read_tts"] == gui.tts.CHATTERBOX
+    assert app.options["read_voice"] is None
+
+
+def test_the_window_hands_its_reading_column_to_the_story(app: gui.App) -> None:
+    """The reading column is not decoration: every box in it is what the book gets
+    spoken with, the same five the command line passes."""
+    app.options["read_tts"] = "chatterbox"
+    app.options["read_voice"] = gui.tts.CHATTERBOX_MODEL
+    app.options["read_clip"] = "/tmp/reader.wav"
+    app.options["read_device"] = "cpu"
+    app.options["read_speed"] = "fast"
+    app.options["read_expression"] = "expressive"
+    assert app.announce().reading() == (
+        "chatterbox", gui.tts.CHATTERBOX_MODEL, "/tmp/reader.wav", "cpu", "fast", "expressive"
+    )
 
 
 def test_the_voice_lists_hold_the_voices_installed_for_another_language(app: gui.App, tmp_path, monkeypatch) -> None:

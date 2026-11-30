@@ -1065,14 +1065,18 @@ def test_the_pause_flag_overrides_the_saved_choice(monkeypatch, tmp_path) -> Non
 
 def test_the_reading_flags_override_the_saved_choices(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
-    settings.save({**settings.DEFAULTS, "read_voice": "saved-reader", "read_speed": "slow", "read_device": "cpu"})
+    settings.save(
+        {**settings.DEFAULTS, "read_tts": "coqui", "read_voice": "saved-reader", "read_speed": "slow", "read_device": "cpu"}
+    )
 
     saved = cli.announce_options(cli._parse_args(["pack.zip", "out"]))
     forced = cli.announce_options(
-        cli._parse_args(["pack.zip", "out", "--read-voice", "flag", "--read-speed", "fast", "--read-device", "cuda"])
+        cli._parse_args(
+            ["pack.zip", "out", "--read-tts", "piper", "--read-voice", "flag", "--read-speed", "fast", "--read-device", "cuda"]
+        )
     )
-    assert (saved.read_voice, saved.read_speed, saved.read_device) == ("saved-reader", "slow", "cpu")
-    assert (forced.read_voice, forced.read_speed, forced.read_device) == ("flag", "fast", "cuda")
+    assert (saved.read_engine, saved.read_voice, saved.read_speed, saved.read_device) == ("coqui", "saved-reader", "slow", "cpu")
+    assert (forced.read_engine, forced.read_voice, forced.read_speed, forced.read_device) == ("piper", "flag", "fast", "cuda")
 
 
 def test_the_expression_flag_overrides_the_saved_choice(monkeypatch, tmp_path) -> None:

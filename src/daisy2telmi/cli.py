@@ -276,6 +276,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "the tuning its README suggests for expressive speech",
     )
     speech.add_argument(
+        "--read-tts",
+        choices=tts.ENGINES,
+        help="speech engine for the book's own text, where a pack carries none: a page of prose can be "
+        "read by another engine than the one that says the card's few words",
+    )
+    speech.add_argument(
         "--read-voice",
         help="voice for the book's own text, where a pack carries none: a whole chapter is not read "
         "the way a card's few words are, so it often wants a different voice",
@@ -375,6 +381,7 @@ def announce_options(args: argparse.Namespace) -> Announce:
         device=args.tts_device or saved["device"],
         speed=args.tts_speed or saved["speed"],
         expression=args.tts_expression or saved["expression"],
+        read_engine=args.read_tts or saved["read_tts"],
         read_voice=args.read_voice or saved["read_voice"],
         read_clip=args.read_clip or saved["read_clip"],
         read_device=args.read_device or saved["read_device"],
@@ -599,6 +606,7 @@ def _announce_flags(got: Announce) -> list[str]:
         ("--tts-speed", got.speed, plain.speed),
         ("--tts-expression", got.expression, plain.expression),
         ("--tts-device", got.device, plain.device),
+        ("--read-tts", got.read_engine, None),
         ("--read-voice", got.read_voice, None),
         ("--read-clip", got.read_clip, None),
         ("--read-device", got.read_device, None),

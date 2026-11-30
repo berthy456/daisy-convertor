@@ -66,6 +66,7 @@ READ_SPEED_KEYS = {**SPEED_KEYS, None: "speech_same_as_cards"}
 READ_EXPRESSION_KEYS = {**EXPRESSION_KEYS, None: "speech_same_as_cards"}
 READ_DEVICE_KEYS = {None: "speech_same_as_cards"}
 READ_VOICE_KEYS = {None: "speech_same_as_cards"}
+READ_ENGINE_KEYS = {None: "speech_same_as_cards"}
 
 
 def engine_keys() -> list[str]:
@@ -2044,7 +2045,12 @@ class App:
             device=self.options["device"],
             speed=self.options["speed"],
             expression=self.options["expression"],
+            read_engine=self.options["read_tts"],
+            read_voice=self.options["read_voice"],
+            read_clip=self.options["read_clip"],
+            read_device=self.options["read_device"],
             read_speed=self.options["read_speed"],
+            read_expression=self.options["read_expression"],
         )
 
     def _follow_pack(self, *_: object) -> None:
@@ -4123,13 +4129,13 @@ class Speech(Settings):
     card and a chapter are read differently: one says a few words, the other is a page
     of prose, and each gets its own voice, reference clip, device, speed and
     expressiveness. Every reading box starts at "Same as the cards", so a book is read
-    with the cards' settings until one is changed. The engine is one choice for both
-    columns, and it is made on the Audio card itself: these configure the engine that
-    card names.
+    with the cards' settings until one is changed. The cards' engine is named on the
+    Audio card itself, which is what the reading column follows until its own engine is
+    chosen here.
 
-    The voices these columns read with are downloaded from here - a Piper voice, a
-    Coqui model, Chatterbox's model; the engine they belong to is installed where it is
-    chosen, and the Python it runs on is written in the options.
+    The voices are downloaded from here for the engine the cards speak with - a Piper
+    voice, a Coqui model, Chatterbox's model; an engine is installed where it is chosen,
+    and the Python it runs on is written in the options.
     A box the chosen engine has nothing to do with is greyed out rather than taken
     away, so the two columns keep their shape when the engine changes.
     """
@@ -4159,6 +4165,9 @@ class Speech(Settings):
         self._probe = 0
         self._answered = 0
         self._spoken = ""
+        # Whether an engine has answered what voices it has: until it does, a voice box
+        # holding nothing is not a missing voice.
+        self._asked = False
 
         # One frame titled Advanced, with its own fold button. The two readings of the
         # same book still answer the same questions side by side, so they are read
@@ -4211,8 +4220,8 @@ class Speech(Settings):
         self._row(cards, "opt_device", 3, self.device_box)
         self._row(cards, "opt_clip", 4, clip_row)
         self._row(cards, "speech_try_label", 5, try_row)
-        # A voice is fetched once and serves both cards, so it is asked where the voice
-        # list itself is chosen.
+        # Fetched for the engine the cards speak with, so it sits in the cards' column:
+        # a voice belongs to an engine, and this one is the engine named above.
         download_row = ttk.Frame(cards)
         self.download_box = ttk.Combobox(download_row, values=[], state="readonly", width=26)
         self.download_box.pack(side="left")
@@ -4225,6 +4234,8 @@ class Speech(Settings):
         ttk.Label(reading, text=app.t("speech_read_hint"), style="Brand.TLabel", wraplength=420).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 8)
         )
+        self.read_engine_keys: list[str | None] = [None, *engine_keys()]
+        self.read_engine_box = self._combo(reading, self.read_engine_keys, app.options["read_tts"], READ_ENGINE_KEYS)
         self.read_voice_keys: list[str | None] = [None]
         self.read_voice_box = self._combo(reading, self.read_voice_keys, app.options["read_voice"], READ_VOICE_KEYS)
         self.read_speed_keys: list[str | None] = [None, *self.speed_keys]
@@ -4249,19 +4260,23 @@ class Speech(Settings):
         self.read_try_button = ttk.Button(read_try_row, text=app.t("speech_try"), command=self._try_reading)
         self.read_try_button.pack(side="left", padx=(6, 0))
 
-        self._row(reading, "opt_voice", 1, self.read_voice_box)
-        self._row(reading, "opt_speed", 2, self.read_speed_box)
-        self._row(reading, "opt_expression", 3, self.read_expression_box)
-        self._row(reading, "opt_device", 4, self.read_device_box)
-        self._row(reading, "opt_clip", 5, read_clip_row)
-        self._row(reading, "speech_try_label", 6, read_try_row)
+        # The engine the book is read with is asked at the top of its column: a page of
+        # prose can be spoken by another engine than the one that says the card's few words.
+        self._row(reading, "speech_label", 1, self.read_engine_box)
+        self._row(reading, "opt_voice", 2, self.read_voice_box)
+        self._row(reading, "opt_speed", 3, self.read_speed_box)
+        self._row(reading, "opt_expression", 4, self.read_expression_box)
+        self._row(reading, "opt_device", 5, self.read_device_box)
+        self._row(reading, "opt_clip", 6, read_clip_row)
+        self._row(reading, "speech_try_label", 7, read_try_row)
 
         for box in (
             self.voice_box, self.speed_box, self.expression_box, self.device_box, self.clip_box,
-            self.read_voice_box, self.read_speed_box, self.read_expression_box, self.read_device_box,
-            self.read_clip_box,
+            self.read_engine_box, self.read_voice_box, self.read_speed_box, self.read_expression_box,
+            self.read_device_box, self.read_clip_box,
         ):
             self._watch(box)
+        self.read_engine_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_read_engine())
         self._show_engine()
 
     def _watch(self, box: tk.Widget) -> None:
@@ -4273,6 +4288,10 @@ class Speech(Settings):
     def engine(self) -> str:
         """The engine the Audio card chose: this page configures it, it does not pick it."""
         return self.app.options["tts"]
+
+    def read_engine(self) -> str:
+        """The engine the book's own text is read with: the cards' until another is chosen."""
+        return self.app.options["read_tts"] or self.engine()
 
     def language(self) -> Language:
         return LANGUAGES.get(self.app.story_code(), LANGUAGES["en"])
@@ -4295,11 +4314,8 @@ class Speech(Settings):
         self._spoken = code
         self._fill_downloads()
         self._show_sample()
-        engine = self.engine()
-        if engine in (tts.PIPER, tts.COQUI):
-            self._fill_voices(tts.voices(engine, self.language(), any_language=True))
-        else:
-            self._ask_engine()
+        self._fill_voices(self._known_voices(self.engine()), self._known_voices(self.read_engine()))
+        self._ask_engine()
 
     def _show_sample(self) -> None:
         """Write the card's words over the try boxes, in the language the book is read in.
@@ -4315,7 +4331,7 @@ class Speech(Settings):
         self._sample = sample
 
     def _show_engine(self) -> None:
-        """Grey out the rows this engine cannot answer for, then ask it what it has.
+        """Grey out the rows the two engines cannot answer for, then ask them what they have.
 
         The asking is the slow half of the page: a voice list can mean PowerShell,
         and whether an engine is installed means starting a Python per candidate
@@ -4325,71 +4341,107 @@ class Speech(Settings):
         self._spoken = self.language().code
         self._fill_downloads()
         self._show_live()
-        engine = self.engine()
+        self._fill_voices(self._known_voices(self.engine()), self._known_voices(self.read_engine()))
+        self._ask_engine()
+
+    def _known_voices(self, engine: str) -> list[str] | None:
+        """The voices this engine reads with, when they can be had without asking it.
+
+        Piper keeps its models in a folder and Coqui has a table the app already holds. The
+        rest answer slowly - PowerShell, a Python per candidate interpreter - so None says
+        that box keeps the list it was last given until the thread answers.
+        """
         if engine in (tts.PIPER, tts.COQUI):
-            # Both keep their voices where the app can read them without asking: a
-            # folder of models on disk, or a table the app already holds.
-            self._fill_voices(tts.voices(engine, self.language(), any_language=True))
-        elif engine in (None, "auto", "off"):
-            self._fill_voices([])
+            return tts.voices(engine, self.language(), any_language=True)
+        if engine in (None, "auto", "off"):
+            return []
+        return None
+
+    def _choose_read_engine(self) -> None:
+        """The engine the book is read with is chosen on this page, so its voice list is
+        refilled from here: a Piper model name is not a Coqui model."""
+        self._commit()
+        self._show_live()
+        self._fill_voices(None, self._known_voices(self.read_engine()))
         self._ask_engine()
 
     def _ask_engine(self) -> None:
         self._probe += 1
         threading.Thread(
             target=self._engine_answers,
-            args=(self._probe, self.engine(), self.language()),
+            args=(self._probe, self.engine(), self.read_engine(), self.language()),
             daemon=True,
         ).start()
 
-    def _engine_answers(self, token: int, engine: str, language: Language) -> None:
+    def _engine_answers(self, token: int, engine: str, read_engine: str, language: Language) -> None:
         # None means the window already answered that half on its own thread.
-        listed = engine not in (None, "auto", "off", tts.PIPER, tts.COQUI)
-        names = tts.voices(engine, language, any_language=True) if listed else None
-        self.events.put(("engine", (token, names)))
+        def listed(name: str) -> list[str] | None:
+            slow = name not in (None, "auto", "off", tts.PIPER, tts.COQUI)
+            return tts.voices(name, language, any_language=True) if slow else None
+
+        names = listed(engine)
+        self.events.put(("engine", (token, names, names if read_engine == engine else listed(read_engine))))
 
     def _show_live(self) -> None:
-        engine = self.engine()
-        live = self.LIVE.get(engine, ())
-        self.app.voice_warning.configure(text="")
+        live = self.LIVE.get(self.engine(), ())
+        read_live = self.LIVE.get(self.read_engine(), ())
         combos = (
-            ("voice", self.voice_box), ("speed", self.speed_box), ("device", self.device_box),
-            ("expression", self.expression_box),
-            ("voice", self.read_voice_box), ("speed", self.read_speed_box),
-            ("device", self.read_device_box), ("expression", self.read_expression_box),
+            ("voice", self.voice_box, live), ("speed", self.speed_box, live),
+            ("device", self.device_box, live), ("expression", self.expression_box, live),
+            ("voice", self.read_voice_box, read_live), ("speed", self.read_speed_box, read_live),
+            ("device", self.read_device_box, read_live), ("expression", self.read_expression_box, read_live),
         )
-        for key, box in combos:
-            box.configure(state="readonly" if key in live else "disabled")
+        for key, box, rows in combos:
+            box.configure(state="readonly" if key in rows else "disabled")
         self.clip_box.configure(state="normal" if "clip" in live else "disabled")
-        self.read_clip_box.configure(state="normal" if "clip" in live else "disabled")
+        self.read_clip_box.configure(state="normal" if "clip" in read_live else "disabled")
         self.download_box.configure(state="readonly" if "download" in live else "disabled")
         self.download_button.state(["!disabled"] if "download" in live and self.download_keys else ["disabled"])
+        self._show_voice_warning(self._own_voices(self.engine(), self.voice_keys[1:]))
 
-    def _own_voices(self, names: list[str]) -> list[str]:
+    def _own_voices(self, engine: str, names: list[str]) -> list[str]:
         """The voices of the language the book is read in.
 
         Only Piper keeps every language's voices in one folder, so only its answer has to
         be cut down; each other engine answers with the language it was asked about.
         """
-        return tts.piper_voices(self.language()) if self.engine() == tts.PIPER else names
+        return tts.piper_voices(self.language()) if engine == tts.PIPER else names
 
-    def _fill_voices(self, names: list[str]) -> None:
-        """Both voice boxes, filled with the voices the engine answered with.
+    def _fill_voices(self, names: list[str] | None, read_names: list[str] | None) -> None:
+        """Both voice boxes, each filled with the voices of the engine it reads with.
 
-        The box is left holding a voice of the language this book is read in. A voice saved
-        for another book's language is dropped rather than kept: the last book opened would
-        decide the language this one is spoken in.
+        None means that engine has not answered yet, and its box keeps the list it was
+        given. A box is left holding a voice of the language this book is read in: a voice
+        saved for another book's language is dropped, or the last book opened would decide
+        the language this one is spoken in.
         """
-        keys: list[str | None] = [None, *names]
-        own = self._own_voices(names)
-        self.voice_keys = keys
-        self.voice_box.configure(values=[self._label_text(k) for k in keys])
-        saved = self.app.options["voice"]
-        self.voice_box.set(self._label_text(saved if saved in own else (own[0] if own else None)))
-        self.read_voice_keys = keys
-        self.read_voice_box.configure(values=[self._label_text(k, READ_VOICE_KEYS) for k in keys])
-        read = self.app.options["read_voice"]
-        self.read_voice_box.set(self._label_text(read if read in own else None, READ_VOICE_KEYS))
+        if names is not None:
+            own = self._own_voices(self.engine(), names)
+            self.voice_keys = [None, *names]
+            self.voice_box.configure(values=[self._label_text(k) for k in self.voice_keys])
+            saved = self.app.options["voice"]
+            self.voice_box.set(self._label_text(saved if saved in own else (own[0] if own else None)))
+            self._asked = True
+            self._show_voice_warning(own)
+        if read_names is not None:
+            own = self._own_voices(self.read_engine(), read_names)
+            self.read_voice_keys = [None, *read_names]
+            self.read_voice_box.configure(values=[self._label_text(k, READ_VOICE_KEYS) for k in self.read_voice_keys])
+            read = self.app.options["read_voice"]
+            self.read_voice_box.set(self._label_text(read if read in own else None, READ_VOICE_KEYS))
+
+    def _show_voice_warning(self, own: list[str]) -> None:
+        """The red line beside the voice box: this engine has nothing to read this book with.
+
+        Only for an engine whose voice box is live - `auto` answers with whatever the
+        machine has - and only once it has answered what it has.
+        """
+        if not self._asked or own or "voice" not in self.LIVE.get(self.engine(), ()):
+            self.app.voice_warning.configure(text="")
+            return
+        self.app.voice_warning.configure(
+            text=self.app.t("voice_missing").format(language=self.language().name)
+        )
         self._show_voice_warning(own)
 
     def _show_voice_warning(self, own: list[str]) -> None:
@@ -4434,8 +4486,15 @@ class Speech(Settings):
             "device": self._chosen(self.device_box, self.device_keys),
         }
         if reading:
+            # A voice belongs to an engine, so the cards' voice is only taken over when
+            # the book is read with the cards' engine as well: a Piper model name is not
+            # a Coqui model.
+            engine = self.read_engine()
+            same = engine == settings["engine"]
             settings.update(
-                voice=self._chosen(self.read_voice_box, self.read_voice_keys, READ_VOICE_KEYS) or settings["voice"],
+                engine=engine,
+                voice=self._chosen(self.read_voice_box, self.read_voice_keys, READ_VOICE_KEYS)
+                or (settings["voice"] if same else None),
                 speed=self._chosen(self.read_speed_box, self.read_speed_keys, READ_SPEED_KEYS) or settings["speed"],
                 expression=self._chosen(self.read_expression_box, self.read_expression_keys, READ_EXPRESSION_KEYS)
                 or settings["expression"],
@@ -4489,12 +4548,11 @@ class Speech(Settings):
 
     def finished(self, kind: str, result: object) -> None:
         if kind == "engine":
-            token, names = result
+            token, names, read = result
             self._answered = token
             if token != self._probe:
                 return  # an answer about an engine the user has already moved on from
-            if names is not None:
-                self._fill_voices(names)
+            self._fill_voices(names, read)
         elif kind == "voice":
             self.download_button.state(["!disabled"])
             self.download_button.configure(text=self.app.t("speech_download"))
@@ -4515,6 +4573,7 @@ class Speech(Settings):
                 "expression": self._chosen(self.expression_box, self.expression_keys, EXPRESSION_KEYS),
                 "clip": self.clip_box.get().strip() or None,
                 "device": self._chosen(self.device_box, self.device_keys),
+                "read_tts": self._chosen(self.read_engine_box, self.read_engine_keys, READ_ENGINE_KEYS),
                 "read_voice": self._chosen(self.read_voice_box, self.read_voice_keys, READ_VOICE_KEYS),
                 "read_clip": self.read_clip_box.get().strip() or None,
                 "read_device": self._chosen(self.read_device_box, self.read_device_keys, READ_DEVICE_KEYS),
@@ -4524,6 +4583,7 @@ class Speech(Settings):
                 ),
             }
         )
+
     def _close(self) -> None:
         self._commit()
         chapters.stop_preview(self._playing)

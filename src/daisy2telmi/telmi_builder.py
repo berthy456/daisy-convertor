@@ -120,18 +120,26 @@ class Announce:
     speed: str = "normal"
     expression: str = "natural"
     # The book's own text, when it has to be spoken rather than read off the pack,
-    # can be given a voice of its own: the short phrase a card says and a page of
-    # prose are not read the same way. Each one falls back to the card's setting.
+    # can be given an engine and a voice of its own: the short phrase a card says and a
+    # page of prose are not read the same way. Each one falls back to the card's setting.
+    read_engine: str | None = None
     read_voice: str | None = None
     read_clip: str | None = None
     read_device: str | None = None
     read_speed: str | None = None
     read_expression: str | None = None
 
-    def reading(self) -> tuple[str | None, str | None, str, str, str]:
-        """The voice, clip, device, speed and expressiveness the book's text gets."""
+    def reading(self) -> tuple[str, str | None, str | None, str, str, str]:
+        """The engine, voice, clip, device, speed and expressiveness the book's text gets.
+
+        A voice belongs to an engine, so the cards' voice is only taken over when the book
+        is read with the cards' engine as well: a Piper model name is not a Coqui model.
+        """
+        engine = self.read_engine or self.engine
+        same = engine == self.engine
         return (
-            self.read_voice or self.voice,
+            engine,
+            self.read_voice or (self.voice if same else None),
             self.read_clip or self.clip,
             self.read_device or self.device,
             self.read_speed or self.speed,
@@ -418,19 +426,19 @@ def build_card_audio(
 
 
 def narrate(text: str, announce: Announce | None, dest: Path) -> None:
-    """Speak a part of a pack that carries no audio, on the engine the cards use.
+    """Speak a part of a pack that carries no audio, on the engine the book is read with.
 
     Unlike a card, a part that cannot be spoken leaves the story without a scene,
     so the failure is raised rather than logged.
     """
     voice = announce or Announce()
-    read_voice, read_clip, read_device, read_speed, read_expression = voice.reading()
+    read_engine, read_voice, read_clip, read_device, read_speed, read_expression = voice.reading()
     try:
         tts.narrate(
             text,
             voice.language,
             dest,
-            engine=voice.engine,
+            engine=read_engine,
             voice=read_voice,
             command=voice.command,
             python=voice.python,

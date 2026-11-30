@@ -67,6 +67,7 @@ DEFAULTS: dict = {
     "device": "auto",
     # The book's text is read with the cards' settings. Each one of these left empty
     # keeps the cards' own answer for it.
+    "read_tts": None,
     "read_voice": None,
     "read_clip": None,
     "read_device": None,

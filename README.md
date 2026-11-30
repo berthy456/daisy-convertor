@@ -25,11 +25,11 @@ The Mac archive is not signed by Apple, so the first run needs right-click → *
 
 The steps below name the app's buttons; the web page has the same ones under the same words.
 
-The settings stand in three cards — **Audio**, **Display** and **Chapters** — each shut when the window opens, marked with a **+**. Press the line that names a card to open it, press it again to fold it away. **Audio** holds two cards of its own, **Chapters cards** and **Ebook reading**, side by side under one fold button; **Display** holds two, **Cover** and **Display text**. Opening a card makes the window as tall as the open cards need, past the edge of the screen if that is what they need, and a window taller than the screen is moved by dragging any empty part of it.
+The settings stand in three cards — **Audio**, **Display** and **Chapters** — each shut when the window opens, marked with a **+**. Press the line that names a card to open it, press it again to fold it away. **Audio** holds a frame of its own, **Advanced**, which opens on two columns side by side — **Chapters cards** beside **Ebook reading**; **Display** holds two cards, **Cover** and **Display text**. Opening a card makes the window as tall as the open cards need, never past the edge of the screen; opened past what the window can show, the cards scroll — the mouse wheel anywhere on them, or the bar that appears at their right edge — and the buttons at the bottom never move out of reach. The window is still moved by dragging any empty part of it.
 
 ### 1. Open the book
 
-Press **Open a pack** and pick the book from the file list, or drop it on the window: a `.zip`, an `.epub` or an unzipped folder. **Options** holds the folder the file lists open in. The web page has **Open a pack** and **Choose a folder**, and takes a book dropped onto the page.
+Press **Open a pack** and pick the book from the file list, or drop it on the window: a `.zip`, an `.epub` or an unzipped folder — a DAISY audiobook pack, or a Telmi, Lunii or Flam story this converter wrote, which opens again and is cut differently. **Options** holds the folder the file lists open in. The web page has **Open a pack** and **Choose a folder**, and takes a book dropped onto the page.
 
 **Story language**, beside the **Open a pack** button, reads the book's language from the pack (**Auto**) or forces one, which decides the words the cards say and show.
 
@@ -37,9 +37,9 @@ The story is written next to the book, so you find it where the book already is.
 
 ### 2. Say which machine the story is for
 
-**Output format**, on the line under the cards: Telmi, Lunii (B/W), Commercial PK, Flam, Merlin (beta), or MP3 playlist. Choose this before the cover: it decides the shape of every screen the pictures have to fit, and the pictures are drawn to match. The MP3 playlist draws no pictures at all: it is a folder of chapters for an ordinary player.
+**Output format**, on the line under the cards: Telmi, Lunii (B/W), Commercial PK, Flam, Merlin (beta), MP3 playlist, DAISY 2.02 or DAISY 3. Choose this before the cover: it decides the shape of every screen the pictures have to fit, and the pictures are drawn to match. The MP3 playlist and the two DAISY packs draw no pictures at all: they are the book itself, for a player that is not a story-teller.
 
-Only the plain Lunii's screen has no colour, so only next to it does a **Negative cards** tick appear, in the **Cover** card: it turns the picture inside out, as an old film's negative reads.
+Only the plain Lunii's screen has no colour, so only next to it does a **B&W inversion (negative)** tick appear, under the **Author** and **Title** fields beside the preview: it turns the picture inside out, as an old film's negative reads.
 
 ### 3. Give it a cover
 
@@ -73,7 +73,7 @@ The app can read the cards in a real voice. On the first conversion it offers to
 
 ### 8. Save the zip
 
-**Save the zip** stands at the right end of the line under the cards, which asks in the order the work is done: **Output format**, **Test the story**, **Options**, the **Overwrite an existing story folder** tick, then **Save the zip**. The wheel beside it turns only while the app is working. The log below the buttons shows what is happening and what was found; each run starts on an empty log and ends with a report that repeats its errors in red. When it finishes, the zip is next to the book.
+**Save the zip** stands at the right end of the line under the cards, which asks in the order the work is done: **Output format**, **Test the story**, **Options**, the **Overwrite an existing story folder** tick, then **Save the zip**. The wheel beside it turns only while the app is working. How the last run ended is written in two lines at the bottom right of the window, in red when something stopped it; an overwrite says only that a file of the same name is already there and to tick the box to replace it. **Journal** opens everything the run wrote, in a window of its own: its first line is the command line that would run the same conversion, for a terminal; each run starts on an empty one and ends with a report that repeats its errors in red. When it finishes, the zip is next to the book.
 
 ### 9. Play it first
 
@@ -89,6 +89,8 @@ The app can read the cards in a real voice. On the first conversion it offers to
 | Flam | the same Telmi import; the Flam's own screen sizes are already used |
 | Merlin | the unzipped folder onto the micro-SD card; `IMPORT.txt` inside says which files to copy and which never to delete |
 | MP3 playlist | the unzipped folder onto any player's disk; it opens the folder and reads its playlist |
+| DAISY 2.02 | the unzipped folder onto a DAISY player; it reads the pack's outline |
+| DAISY 3 | the unzipped folder onto a DAISY 3 player; it reads the pack's package document and its outline |
 
 **The chapters show their text.** Where the DAISY pack synced its text to the audio, each chapter's MP3 gets a `.lrc` and a `.srt` beside it: VLC and mpv read the subtitles, a lyric screen reads the lyrics.
 
@@ -104,7 +106,7 @@ The app can read the cards in a real voice. On the first conversion it offers to
 
 **Nothing happens when a chapter is clicked.** The chapters window plays through the machine's own audio player; if the machine has none, the line still shows the chapter's length.
 
-**"a file of the same name already exists".** A story with that name was made before, and the log says so in red. Tick **Overwrite an existing story folder** to replace it.
+**"a file of the same name already exists".** A story with that name was made before, and the window says so in red at its bottom right. Tick **Overwrite an existing story folder** to replace it.
 
 ## For developers
 

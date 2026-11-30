@@ -1,4 +1,4 @@
-"""The DAISY 2.02 pack: its outline, the audio its paragraphs are read over, reading it back."""
+"""The DAISY 2.02 and DAISY 3 packs: their outline, the audio their paragraphs are read over, reading them back."""
 
 from __future__ import annotations
 
@@ -106,6 +106,19 @@ def test_a_mark_without_words_or_length_leaves_the_chapter_unsynced() -> None:
     assert daisy_writer._synced(chapter) == []
 
 
+def test_a_pause_between_two_marks_leaves_the_second_where_the_pack_put_it() -> None:
+    chapter = Chapter(
+        "Un loup",
+        (
+            AudioSegment(Path("a.mp3"), 0.0, 5.0),
+            AudioSegment(Path("pause.mp3"), 0.0, 3.0),
+            AudioSegment(Path("b.mp3"), 0.0, 4.0),
+        ),
+        spans=(Span("Un loup dormait.", Path("a.mp3"), 0.0, 5.0), Span("Il rêvait.", Path("b.mp3"), 0.0, 4.0)),
+    )
+    assert daisy_writer._synced(chapter) == [("Un loup dormait.", 0.0, 5.0), ("Il rêvait.", 8.0, 12.0)]
+
+
 def test_the_ncc_carries_the_book_and_its_outline() -> None:
     root = ElementTree.fromstring(daisy_writer.ncc(make_book(), None, [make_part()], files=3))
     assert root.tag == f"{XHTML}html"
@@ -189,6 +202,95 @@ def test_a_chapter_that_cannot_be_timed_is_written_as_one_piece_of_audio() -> No
     assert par.find("audio").get("clip-end") == "npt=5.000s"
 
 
+def test_the_package_document_lists_every_file_the_pack_is_made_of() -> None:
+    root = ElementTree.fromstring(daisy_writer.opf(make_book(), None, [make_part()], "loup.xml", "loup.ncx"))
+    assert root.tag == f"{{{daisy_writer.OPF}}}package"
+    assert root.get("unique-identifier") == daisy_writer.UID
+    items = {i.get("href"): i.get("media-type") for i in root.iter(f"{{{daisy_writer.OPF}}}item")}
+    assert items == {
+        "loup.ncx": "application/x-dtbncx+xml",
+        "loup.xml": "application/x-dtbook+xml",
+        "loup001.smil": "application/smil+xml",
+        "loup001.mp3": "audio/mpeg",
+    }
+    spine = [r.get("idref") for r in root.iter(f"{{{daisy_writer.OPF}}}itemref")]
+    assert spine == ["text"]
+
+
+def dc_fields(book: Book) -> dict[str, str]:
+    """The package document's Dublin Core block, keyed by field name."""
+    root = ElementTree.fromstring(daisy_writer.opf(book, None, [make_part()], "loup.xml", "loup.ncx"))
+    block = root.find(f"{{{daisy_writer.OPF}}}metadata/{{{daisy_writer.OPF}}}dc-metadata")
+    return {element.tag.split("}", 1)[1]: element.text for element in block}
+
+
+def test_the_package_names_the_book_s_own_identifier_or_this_tool_s_mark() -> None:
+    assert dc_fields(make_book())["Identifier"] == "1234567890"
+    assert dc_fields(make_book(identifier=""))["Identifier"] == "daisy-convertor-leloup"
+
+
+def test_the_package_says_which_book_it_is_and_who_reads_it() -> None:
+    root = ElementTree.fromstring(daisy_writer.opf(make_book(narrator="Voix ATDO"), None, [make_part()], "loup.xml", "loup.ncx"))
+    dc = dc_fields(make_book(narrator="Voix ATDO"))
+    assert dc["Title"] == "Le loup et l'agneau"
+    assert dc["Creator"] == "Jean de La Fontaine"
+    assert dc["Publisher"] == "ATDO"
+    assert dc["Language"] == "fr"
+    assert dc["Format"] == daisy_writer.FORMAT3
+    metas = {m.get("name"): m.get("content") for m in root.iter(f"{{{daisy_writer.OPF}}}meta")}
+    assert metas["dtb:narrator"] == "Voix ATDO"
+
+
+def test_the_outline_gives_one_navpoint_per_chapter_pointing_at_its_smil() -> None:
+    second = make_part(stem="loup002", smil=Path("loup002.smil"), audio=Path("loup002.mp3"))
+    root = ElementTree.fromstring(daisy_writer.ncx(make_book(), None, [make_part(), second]))
+    points = root.findall(f".//{{{daisy_writer.NCX}}}navPoint")
+    assert [p.get("class") for p in points] == ["h1", "h1"]
+    assert [p.get("playOrder") for p in points] == ["1", "2"]
+    assert [p.find(f"{{{daisy_writer.NCX}}}navLabel/{{{daisy_writer.NCX}}}text").text for p in points] == ["Un loup", "Un loup"]
+    assert [p.find(f"{{{daisy_writer.NCX}}}content").get("src") for p in points] == ["loup001.smil#loup001", "loup002.smil#loup002"]
+    assert root.get(XML_LANG) == "fr"
+
+
+def test_the_front_matter_is_said_in_the_outline_s_header_not_as_a_chapter() -> None:
+    front = make_part(stem="loup0000", audio=Path("loup0000.mp3"), smil=Path("loup0000.smil"))
+    root = ElementTree.fromstring(daisy_writer.ncx(make_book(), front, [make_part()]))
+    clip = root.find(f"{{{daisy_writer.NCX}}}docTitle/{{{daisy_writer.NCX}}}audio")
+    assert clip.get("src") == "loup0000.mp3"
+    assert clip.get("clipBegin") == "00:00:00.000"
+    assert clip.get("clipEnd") == "00:00:05.000"
+    assert len(root.findall(f".//{{{daisy_writer.NCX}}}navPoint")) == 1
+    assert root.find(f"{{{daisy_writer.NCX}}}docAuthor/{{{daisy_writer.NCX}}}text").text == "Jean de La Fontaine"
+
+
+def test_the_dtbook_holds_the_book_s_words_each_anchored_for_its_audio() -> None:
+    root = ElementTree.fromstring(daisy_writer.dtbook(make_book(), [make_part()]))
+    assert root.get("version") == daisy_writer.DTBOOK_VERSION
+    assert root.get(XML_LANG) == "fr"
+    paragraphs = root.findall(f".//{{{daisy_writer.DTBOOK}}}p")
+    assert [p.text for p in paragraphs] == ["Un loup dormait.", "Il rêvait."]
+    assert [p.get("id") for p in paragraphs] == ["loup001p1", "loup001p2"]
+    assert [p.get("smilref") for p in paragraphs] == ["loup001.smil#loup001p1", "loup001.smil#loup001p2"]
+    assert root.find(f".//{{{daisy_writer.DTBOOK}}}doctitle").text == "Le loup et l'agneau"
+    assert root.find(f".//{{{daisy_writer.DTBOOK}}}docauthor").text == "Jean de La Fontaine"
+
+
+def test_the_daisy_3_smil_anchors_its_words_in_the_dtbook() -> None:
+    pairs = ElementTree.fromstring(daisy_writer.smil3(make_part(), "loup.xml")).findall(f".//{{{daisy_writer.SMIL}}}par")
+    assert [p.find(f"{{{daisy_writer.SMIL}}}text").get("src") for p in pairs] == ["loup.xml#loup001p1", "loup.xml#loup001p2"]
+    clips = [p.find(f"{{{daisy_writer.SMIL}}}audio") for p in pairs]
+    assert [c.get("src") for c in clips] == ["loup001.mp3", "loup001.mp3"]
+    assert [c.get("clipBegin") for c in clips] == ["00:00:00.000", "00:00:02.000"]
+    assert [c.get("clipEnd") for c in clips] == ["00:00:02.000", "00:00:05.000"]
+
+
+def test_a_chapter_that_cannot_be_timed_still_gets_one_clip_in_the_daisy_3_smil() -> None:
+    par = ElementTree.fromstring(daisy_writer.smil3(make_part(marks=(), paragraphs=()), "loup.xml")).find(f".//{{{daisy_writer.SMIL}}}par")
+    assert par.find(f"{{{daisy_writer.SMIL}}}text") is None
+    assert par.find(f"{{{daisy_writer.SMIL}}}audio").get("clipBegin") == "00:00:00.000"
+    assert par.find(f"{{{daisy_writer.SMIL}}}audio").get("clipEnd") == "00:00:05.000"
+
+
 @requires_ffmpeg
 def test_the_pack_is_the_parts_the_book_has_one_mp3_and_one_smil_each(tmp_path: Path) -> None:
     clip = tmp_path / "clip.mp3"
@@ -232,6 +334,29 @@ def test_a_chapter_whose_marks_stop_short_of_its_audio_is_written_without_sync(
     root = ElementTree.fromstring((tmp_path / "pack" / "leloup001.smil").read_text(encoding="utf-8"))
     assert root.find("body/seq/par/text") is None
     assert root.find("body/seq/par/audio").get("clip-end") == "npt=20.000s"
+
+
+def test_a_chapter_with_a_pause_inside_it_is_still_written_with_sync(tmp_path: Path, monkeypatch) -> None:
+    def record(_chapter, _announce, dest: Path) -> float:
+        dest.write_bytes(b"\xff\xfb")
+        return 12.36
+
+    monkeypatch.setattr(daisy_writer, "_record", record)
+    chapter = Chapter(
+        "Un loup",
+        (
+            AudioSegment(Path("a.mp3"), 0.0, 5.0),
+            AudioSegment(Path("pause.mp3"), 0.0, 3.0),
+            AudioSegment(Path("b.mp3"), 0.0, 4.0),
+        ),
+        body="Un loup dormait.\nIl rêvait.",
+        spans=(Span("Un loup dormait.", Path("a.mp3"), 0.0, 5.0), Span("Il rêvait.", Path("b.mp3"), 0.0, 4.0)),
+    )
+    daisy_writer.export(make_book(chapters=(chapter,)), tmp_path / "pack")
+    root = ElementTree.fromstring((tmp_path / "pack" / "leloup001.smil").read_text(encoding="utf-8"))
+    clips = [par.find("audio") for par in root.findall("body/seq/par")]
+    assert [clip.get("clip-begin") for clip in clips] == ["npt=0.000s", "npt=8.000s"]
+    assert root.findall("body/seq/par/text") != []
 
 
 def test_a_long_chapter_may_run_past_the_slack_of_a_short_one(tmp_path: Path, monkeypatch) -> None:
@@ -328,3 +453,59 @@ def test_an_archive_without_a_folder_of_its_own_is_named_after_itself(tmp_path: 
     assert main([str(flat), str(out_dir), "--announce", "off"]) == 0
     story = next(out_dir.iterdir())
     assert story.name.startswith("_00_gon-flat_")
+
+
+@requires_pack
+def test_the_cli_writes_a_daisy_3_pack_and_zips_it_under_the_books_name(tmp_path: Path) -> None:
+    assert main([str(PACK), str(tmp_path), "--format", "daisy3", "--announce", "off"]) == 0
+    folder = tmp_path / "ごんぎつね"
+    assert sorted(p.name for p in folder.iterdir() if p.suffix in (".opf", ".ncx", ".xml")) == [
+        "book.ncx",
+        "book.opf",
+        "book.xml",
+    ]
+    assert sorted(p.stem for p in folder.glob("*.mp3")) == [
+        "book0000",
+        "book001",
+        "book002",
+        "book003",
+        "book004",
+        "book005",
+        "book006",
+    ]
+    with zipfile.ZipFile(tmp_path / "ごんぎつね-daisy3.zip") as archive:
+        names = archive.namelist()
+    assert "ごんぎつね/book.opf" in names
+    assert "ごんぎつね/book.xml" in names
+    assert sum(1 for name in names if name.endswith(".mp3")) == 7
+
+
+@requires_pack
+def test_the_daisy_3_pack_reads_back_as_the_book_it_came_from(tmp_path: Path) -> None:
+    assert main([str(PACK), str(tmp_path), "--format", "daisy3", "--announce", "off"]) == 0
+    with open_pack(PACK) as pack:
+        original = extract(pack, "chapter")
+    with open_pack(tmp_path / "ごんぎつね") as pack:
+        written = extract(pack, "chapter")
+    assert written.title == original.title
+    assert written.author == original.author
+    assert written.language == original.language
+    assert written.publisher == original.publisher
+    assert written.narrator == original.narrator
+    # A 3.x package must name an identifier, so a pack that carries none gets this tool's mark.
+    assert written.identifier == (original.identifier or f"daisy-convertor-{daisy_writer._prefix(original.title)}")
+    assert [c.title for c in written.chapters] == [c.title for c in original.chapters]
+    assert [c.body for c in written.chapters] == [c.body for c in original.chapters]
+    assert [[s.text for s in c.spans] for c in written.chapters] == [[s.text for s in c.spans] for c in original.chapters]
+    assert [len(c.spans) for c in written.chapters] == [len(c.spans) for c in original.chapters]
+
+
+@requires_pack
+def test_the_daisy_3_pack_reads_back_at_a_cut_below_its_chapters(tmp_path: Path) -> None:
+    assert main([str(PACK), str(tmp_path), "--format", "daisy3", "--announce", "off"]) == 0
+    with open_pack(PACK) as pack:
+        original = extract(pack, "sentence")
+    with open_pack(tmp_path / "ごんぎつね") as pack:
+        written = extract(pack, "sentence")
+    assert len(written.chapters) == len(original.chapters)
+    assert [c.body for c in written.chapters] == [c.body for c in original.chapters]

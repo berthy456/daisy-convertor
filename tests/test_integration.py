@@ -16,7 +16,7 @@ from daisy2telmi import audio, cli, images, merlin, settings, story_reader
 from daisy2telmi.cli import CARD_FORMATS, main
 from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import extract
-from daisy2telmi.telmi_builder import story_dir_name
+from daisy2telmi.telmi_builder import Announce, story_dir_name
 from lunii_validator import validate_studio_zip
 from nodes_validator import validate_story_dir, validate_story_zip
 
@@ -296,6 +296,94 @@ def test_a_crop_outside_the_three_bands_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stop:
         main([str(PACK), str(tmp_path / "out"), "--cover-crop", "middle"])
     assert stop.value.code == 2
+
+
+def test_the_dragged_frame_wants_both_of_its_fractions(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as stop:
+        main([str(PACK), str(tmp_path / "out"), "--cover-focus", "0.2"])
+    assert stop.value.code == 2
+
+
+def test_a_command_line_repeats_only_what_the_run_changed(tmp_path: Path) -> None:
+    """A run that changed nothing is the two paths: the converter's own defaults are
+    not written out as flags that say nothing."""
+    assert cli.command_line(tmp_path / "book.zip", tmp_path / "out") == [
+        "daisy-convertor",
+        str(tmp_path / "book.zip"),
+        str(tmp_path / "out"),
+    ]
+
+
+def test_a_command_line_carries_everything_the_run_changed(tmp_path: Path) -> None:
+    words = cli.command_line(
+        tmp_path / "book.zip",
+        tmp_path / "out",
+        force=True,
+        cover=tmp_path / "cover.jpg",
+        drop="2,4-6",
+        cut="sentence",
+        fmt="lunii",
+        crop="top",
+        zoom=1.25,
+        focus=(0.3, 0.7),
+        negative=True,
+        captions=True,
+    )
+    assert words[3:] == [
+        "--force",
+        "--cover",
+        str(tmp_path / "cover.jpg"),
+        "--cover-crop",
+        "top",
+        "--cover-zoom",
+        "1.25",
+        "--cover-focus",
+        "0.3",
+        "0.7",
+        "--cut",
+        "sentence",
+        "--captions",
+        "--drop",
+        "2,4-6",
+        "--card-negative",
+        "--format",
+        "lunii",
+    ]
+
+
+def test_a_path_with_a_space_survives_the_command_line(tmp_path: Path) -> None:
+    words = cli.command_line(tmp_path / "the book.zip", tmp_path / "the out")
+    assert words[1:] == [f'"{tmp_path / "the book.zip"}"', f'"{tmp_path / "the out"}"']
+
+
+def test_the_card_settings_join_the_command_as_their_own_flags(tmp_path: Path) -> None:
+    words = cli.command_line(
+        tmp_path / "book.zip",
+        tmp_path / "out",
+        announce=Announce(
+            mode="title",
+            show_word=False,
+            autoplay=True,
+            pause_after="never",
+            contrast=1.4,
+            engine="piper",
+            voice="fr_FR-blaise_medium",
+        ),
+    )
+    assert words[3:] == [
+        "--announce",
+        "title",
+        "--autoplay",
+        "--pause-after",
+        "never",
+        "--no-card-word",
+        "--card-contrast",
+        "1.4",
+        "--tts",
+        "piper",
+        "--tts-voice",
+        "fr_FR-blaise_medium",
+    ]
 
 
 @requires_pack

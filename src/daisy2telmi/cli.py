@@ -51,8 +51,8 @@ log = logging.getLogger(__name__)
 # The mp3 pack and the DAISY pack have no story graph and no pictures either: one is
 # for an ordinary audio player, the other for a DAISY player, which reads the book off
 # its own table of contents. They are the formats written without a card.
-FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "merlin", "mp3", "daisy2")
-NO_CARDS = ("mp3", "daisy2")
+FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "merlin", "mp3", "daisy2", "daisy3")
+NO_CARDS = ("mp3", "daisy2", "daisy3")
 CARD_FORMATS = tuple(fmt for fmt in FORMATS if fmt not in NO_CARDS)
 PLAYER = {
     "telmi": "Telmi Sync",
@@ -62,6 +62,7 @@ PLAYER = {
     "merlin": "the Merlin story-teller",
     "mp3": "an ordinary audio player",
     "daisy2": "a DAISY 2.02 player",
+    "daisy3": "a DAISY 3 player",
 }
 # The two Lunii exports hold the same story; the archive and the pictures differ:
 # STUdio's zip with grey cards, or the layout the card keeps with colour ones.
@@ -73,6 +74,9 @@ CAPTION_FORMATS = ("telmi", "flam")
 # The Merlin writes itself, with no official SDK and no way to try a card on the
 # machine that made the format, so it is offered but not promised.
 BETA = ("merlin",)
+# What a run says when the folder it would write already holds a story. The window reads
+# these words to answer with its own short lines instead of repeating the log's whole one.
+OVERWRITE = "a file of the same name already exists"
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -119,6 +123,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help=f"scale the cover by FACTOR ({images.MIN_ZOOM} to {images.MAX_ZOOM}): 0 shows the whole "
         "cover with the frame's empty room filled by bands, 1 fills the frame, and more than 1 "
         "enlarges it past the frame so it can be moved sideways as well",
+    )
+    parser.add_argument(
+        "--cover-focus",
+        nargs=2,
+        type=float,
+        metavar=("X", "Y"),
+        help="where the frame sits in the room the enlarged cover leaves around it, as two "
+        "fractions of that room: 0.5 0.5 is the middle, 0 the left or top edge, 1 the right or "
+        "bottom one; what the window's drag leaves, in place of --cover-crop",
     )
     look = parser.add_argument_group("before converting")
     look.add_argument("--list", action="store_true", help="print the pack's chapters and stop")
@@ -309,8 +322,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "story in the layout the card itself keeps, a Flam, a Merlin story-teller "
         "(beta), whose card holds flat files and a playlist.bin, an mp3 playlist "
         "pack: one mp3 per chapter, a spoken chapter name before each, the book's "
-        "text and four playlists, or a DAISY 2.02 pack: ncc.html, one .smil and one "
-        ".mp3 per chapter, for a DAISY player",
+        "text and four playlists, a DAISY 2.02 pack: ncc.html, one .smil and one "
+        ".mp3 per chapter, or a DAISY 3 pack: a package document, an outline, the "
+        "book's text as a DTBook, and one .smil and one .mp3 per chapter, for a "
+        "DAISY player",
     )
     parser.add_argument(
         "--merlin-merge",
@@ -464,9 +479,125 @@ def _unfinished(target: Path | None) -> None:
     """What a failed run left in the output folder, before the next run refuses it."""
     if target is not None and target.is_dir():
         log.error(
-            "a file of the same name already exists: %s holds an unfinished story. Overwrite it to write the story again",
+            "%s: %s holds an unfinished story. Overwrite it to write the story again",
+            OVERWRITE,
             target,
         )
+
+
+def _quoted(word: object) -> str:
+    """One word of a command line: quoted only when a space would cut it in two."""
+    text = str(word)
+    return f'"{text}"' if " " in text else text
+
+
+def _factor(value: float) -> str:
+    """A factor written as short as it reads: 1.2, not 1.2000000000000002."""
+    return f"{round(value, 3):g}"
+
+
+def command_line(
+    input_path: Path,
+    output_dir: Path,
+    *,
+    force: bool = False,
+    announce: Announce | None = None,
+    cover: Path | None = None,
+    find_cover: bool = False,
+    drop: str | None = None,
+    cut: str = "chapter",
+    fmt: str = "telmi",
+    crop: str = "center",
+    zoom: float = 1.0,
+    focus: tuple[float, float] | None = None,
+    merge: Path | None = None,
+    negative: bool = False,
+    captions: bool = False,
+) -> list[str]:
+    """The command line that runs this same conversion.
+
+    Only what differs from the converter's own defaults is written out: the words stay
+    short enough to read in the window's journal, and a run that changed nothing is the
+    two paths and nothing else.
+    """
+    words = ["daisy-convertor", _quoted(input_path), _quoted(output_dir)]
+    if force:
+        words.append("--force")
+    if cover is not None:
+        words += ["--cover", _quoted(cover)]
+    if find_cover:
+        words.append("--find-cover")
+    if crop != "center":
+        words += ["--cover-crop", crop]
+    if zoom != 1.0:
+        words += ["--cover-zoom", _factor(zoom)]
+    if focus is not None:
+        words += ["--cover-focus", _factor(focus[0]), _factor(focus[1])]
+    if cut != "chapter":
+        words += ["--cut", cut]
+    if captions:
+        words.append("--captions")
+    if drop:
+        words += ["--drop", drop]
+    if negative:
+        words.append("--card-negative")
+    if merge is not None:
+        words += ["--merlin-merge", _quoted(merge)]
+    if fmt != "telmi":
+        words += ["--format", fmt]
+    if announce is not None:
+        words += _announce_flags(announce)
+    return words
+
+
+def _announce_flags(got: Announce) -> list[str]:
+    """The card and voice settings that are not what the converter would do anyway."""
+    plain = Announce()
+    words: list[str] = []
+    if got.mode != plain.mode:
+        words += ["--announce", got.mode]
+    if got.seconds != plain.seconds:
+        words += ["--card-seconds", _factor(got.seconds)]
+    if not got.auto_language and got.language != plain.language:
+        words += ["--language", got.language]
+    if got.autoplay:
+        words.append("--autoplay")
+    if got.pause_after != plain.pause_after:
+        words += ["--pause-after", got.pause_after]
+    for flag, value, default in (
+        ("card-total", got.show_total, plain.show_total),
+        ("card-word", got.show_word, plain.show_word),
+        ("card-title", got.show_title, plain.show_title),
+    ):
+        if value != default:
+            words.append(f"--{flag}" if value else f"--no-{flag}")
+    if got.number_at != plain.number_at:
+        words += ["--card-number-at", got.number_at]
+    if got.title_at != plain.title_at:
+        words += ["--card-title-at", got.title_at]
+    if got.contrast != plain.contrast:
+        words += ["--card-contrast", _factor(got.contrast)]
+    if got.luminosity != plain.luminosity:
+        words += ["--card-luminosity", _factor(got.luminosity)]
+    if got.engine != plain.engine:
+        words += ["--tts", got.engine]
+    for flag, value, default in (
+        ("--tts-voice", got.voice, None),
+        ("--tts-clip", got.clip, None),
+        ("--tts-python", got.python, None),
+        ("--tts-command", got.command, None),
+        ("--tts-speed", got.speed, plain.speed),
+        ("--tts-expression", got.expression, plain.expression),
+        ("--tts-device", got.device, plain.device),
+        ("--read-voice", got.read_voice, None),
+        ("--read-clip", got.read_clip, None),
+        ("--read-device", got.read_device, None),
+        ("--read-speed", got.read_speed, None),
+        ("--read-expression", got.read_expression, None),
+    ):
+        if value != default:
+            words += [flag, _quoted(value)]
+    return words
 
 
 def convert(
@@ -551,8 +682,9 @@ def convert(
             target = output_dir if output_dir.name == name else output_dir / name
             if target.exists() and any(target.iterdir()) and not force:
                 log.error(
-                    "a file of the same name already exists: %s holds a story, so nothing was written. "
+                    "%s: %s holds a story, so nothing was written. "
                     "Tick the overwrite box, or pass --force, to replace it.",
+                    OVERWRITE,
                     target,
                 )
                 return 2
@@ -566,12 +698,13 @@ def convert(
                     str(target.parent / f"{target.name}-mp3"), "zip", target.parent, base_dir=target.name
                 )
                 log.info("wrote %d file(s) to %s", len(written), target)
-            elif fmt == "daisy2":
+            elif fmt in ("daisy2", "daisy3"):
                 # No cards, no story graph either: the pack is the book itself, in the
                 # layout a DAISY player reads off its own table of contents.
-                written = daisy_writer.export(book, target, announce)
+                write = daisy_writer.export3 if fmt == "daisy3" else daisy_writer.export
+                written = write(book, target, announce)
                 archive = shutil.make_archive(
-                    str(target.parent / f"{target.name}-daisy2"), "zip", target.parent, base_dir=target.name
+                    str(target.parent / f"{target.name}-{fmt}"), "zip", target.parent, base_dir=target.name
                 )
                 log.info("wrote %d file(s) to %s", len(written), target)
             else:
@@ -683,6 +816,7 @@ def main(argv: list[str] | None = None) -> int:
         cover_crop(args),
         args.find_cover,
         args.cover_zoom,
+        focus=args.cover_focus,
         merge=args.merlin_merge,
         negative=card_negative(args),
         captions=captions(args),

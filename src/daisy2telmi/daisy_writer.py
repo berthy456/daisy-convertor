@@ -1,8 +1,11 @@
-"""Write a book back out as a DAISY 2.02 pack.
+"""Write a book back out as a DAISY 2.02 or DAISY 3 pack.
 
-`ncc.html` carries the book's text and its table of contents; every part gets one
-`.smil` pairing the audio with the words it was read over, and one `.mp3`. It is the
-layout a DAISY 2.02 producer writes, and `extractor.py` reads it back.
+A 2.02 pack keeps its text and its table of contents in one `ncc.html`; every part gets
+one `.smil` pairing the audio with the words it was read over, and one `.mp3`. A 3.x
+pack splits the same book into a package document (`.opf`), an outline (`.ncx`), a
+DTBook document holding the words, and the same one `.smil` and one `.mp3` per part,
+written with the camelCase trim points a 3.x producer uses. Both are read back by
+`extractor.py`.
 
 The audio is the pack's own MP3 wherever its clips join whole, and this tool's own
 spec — 128 kbps mono at 44.1 kHz — wherever a clip has to be trimmed or a chapter has
@@ -17,7 +20,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from . import __version__, audio
-from .extractor import Book, Chapter, Span
+from .extractor import AudioSegment, Book, Chapter, Span
 from .telmi_builder import Announce, narrate
 from .textfiles import digits
 
@@ -26,6 +29,18 @@ log = logging.getLogger(__name__)
 XHTML = "http://www.w3.org/1999/xhtml"
 XML_LANG = "http://www.w3.org/XML/1998/namespace"
 FORMAT = "Daisy 2.02"
+# The three documents a DAISY 3 pack is made of, and the Dublin Core they describe the
+# book with. The 3.x package document keeps its own prefix for the DAISY-only fields
+# (`dtb:duration`), which is the same namespace as its default one.
+OPF = "http://www.daisy.org/z3986/2005/opf/"
+NCX = "http://www.daisy.org/z3986/2005/ncx/"
+DTBOOK = "http://www.daisy.org/z3986/2005/dtbook/"
+SMIL = "http://www.w3.org/2001/SMIL20/"
+DUBLIN_CORE = "http://purl.org/dc/elements/1.1/"
+FORMAT3 = "ANSI/NISO Z39.86-2005"
+DTBOOK_VERSION = "2005-3"
+# The manifest id the package document names as the book's own identifier.
+UID = "dtb:uid"
 
 # A chapter's length is measured twice: once off the file this tool wrote, once by
 # adding up the trim points the pack gave its synced text. Joining whole MP3s keeps
@@ -34,6 +49,10 @@ FORMAT = "Daisy 2.02"
 # than that, the marks no longer say where the words are, and the chapter is written
 # as one piece of audio.
 _CLIP_SLACK = 0.25
+
+# How far off a clip's own trim points a mark may sit and still be read as part of it:
+# the reader merges back-to-back clips at this tolerance, so the same slack covers here.
+_TRIM_EPSILON = 0.005
 
 
 @dataclass(frozen=True)
@@ -77,18 +96,47 @@ def _dur(seconds: float) -> str:
     return f"{max(0.0, seconds):.3f}s"
 
 
-def _length(span: Span) -> float | None:
+def _length(clip: Span | AudioSegment) -> float | None:
     """Seconds one synced clip plays: the pack's trim points, or the whole file."""
-    if span.begin is not None and span.end is not None:
-        return span.end - span.begin
-    total = audio.duration(span.src)
+    if clip.begin is not None and clip.end is not None:
+        return clip.end - clip.begin
+    total = audio.duration(clip.src)
     if total is None:
         return None
-    if span.begin is not None:
-        return total - span.begin
-    if span.end is not None:
-        return span.end
+    if clip.begin is not None:
+        return total - clip.begin
+    if clip.end is not None:
+        return clip.end
     return total
+
+
+def _timeline(chapter: Chapter) -> list[tuple[AudioSegment, float]]:
+    """Each clip of the chapter's audio, and the second it starts at.
+
+    Empty when a clip has no trim points and no readable length: a hole in the middle
+    moves every clip after it, so none of them can be timed.
+    """
+    timeline: list[tuple[AudioSegment, float]] = []
+    elapsed = 0.0
+    for segment in chapter.segments:
+        length = _length(segment)
+        if length is None or length <= 0:
+            return []
+        timeline.append((segment, elapsed))
+        elapsed += length
+    return timeline
+
+
+def _placed(span: Span, timeline: list[tuple[AudioSegment, float]]) -> tuple[float, float] | None:
+    """Where one mark sits on the chapter's audio, when one of its clips carries it."""
+    if span.begin is None or span.end is None:
+        return None
+    for segment, offset in timeline:
+        if segment.src != span.src or segment.begin is None or segment.end is None:
+            continue
+        if segment.begin - _TRIM_EPSILON <= span.begin and span.end <= segment.end + _TRIM_EPSILON:
+            return offset + span.begin - segment.begin, offset + span.end - segment.begin
+    return None
 
 
 def _synced(chapter: Chapter) -> list[tuple[str, float, float]]:
@@ -96,21 +144,31 @@ def _synced(chapter: Chapter) -> list[tuple[str, float, float]]:
 
     Empty when a mark has no words or no length to place it at: these trim points are
     the only clock this writer has, and a chapter it cannot time gets no sync.
+
+    A mark is put where the pack put it on the chapter's audio, so the clips the pack
+    left unmarked — its pauses — do not drag the marks after them early. A mark no
+    clip of the chapter carries is laid after the last mark instead.
     """
+    timeline = _timeline(chapter)
     marks: list[tuple[str, float, float]] = []
     for span in chapter.spans:
         words = span.text.strip()
         length = _length(span)
         if not words or length is None or length <= 0:
             return []
-        if marks and marks[-1][0] == words:
+        previous = marks[-1] if marks else None
+        placed = _placed(span, timeline)
+        if placed is not None and previous is not None and placed[0] < previous[2]:
+            placed = None
+        if placed is None:
+            begin = previous[2] if previous else 0.0
+            placed = (begin, begin + length)
+        if previous and previous[0] == words:
             # A pack that wrote one mark for a whole level repeats its heading on
             # every clip of that level: the words cover all of them.
-            previous = marks[-1]
-            marks[-1] = (words, previous[1], previous[2] + length)
+            marks[-1] = (words, previous[1], max(previous[2], placed[1]))
             continue
-        begin = marks[-1][2] if marks else 0.0
-        marks.append((words, begin, begin + length))
+        marks.append((words, placed[0], placed[1]))
     return marks
 
 
@@ -172,7 +230,7 @@ def ncc(book: Book, front: _Part | None, parts: list[_Part], files: int) -> str:
         for index, words in enumerate(part.paragraphs, start=1):
             ElementTree.SubElement(body, f"{{{XHTML}}}p", {"id": f"{part.stem}p{index}"}).text = words
     ElementTree.indent(root)
-    return f'<?xml version="1.0" encoding="UTF-8"?>\n{ElementTree.tostring(root, encoding="unicode")}\n'
+    return _document(ElementTree.tostring(root, encoding="unicode"))
 
 
 def smil(part: _Part) -> str:
@@ -207,7 +265,202 @@ def smil(part: _Part) -> str:
             par, "audio", {"src": part.audio.name, "clip-begin": _npt(0.0), "clip-end": _npt(part.duration)}
         )
     ElementTree.indent(root)
-    return f'<?xml version="1.0" encoding="UTF-8"?>\n{ElementTree.tostring(root, encoding="unicode")}\n'
+    return _document(ElementTree.tostring(root, encoding="unicode"))
+
+
+def _document(text: str) -> str:
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n{text}\n'
+
+
+def _identifier(book: Book, prefix: str) -> str:
+    """The uid a DAISY 3 package must name: the pack's own, or this tool's mark on it."""
+    return book.identifier or f"daisy-convertor-{prefix}"
+
+
+def smil3(part: _Part, text_name: str) -> str:
+    """One part's SMIL, in the shape a DAISY 3 producer writes it.
+
+    The trim points are clock times rather than `npt=` seconds, and the words are
+    anchored in the pack's DTBook instead of the NCC.
+    """
+    ElementTree.register_namespace("", SMIL)
+    root = ElementTree.Element(f"{{{SMIL}}}smil")
+    head = ElementTree.SubElement(root, f"{{{SMIL}}}head")
+    _meta(head, "dtb:generator", f"daisy-convertor {__version__}")
+    _meta(head, "dtb:timeInThisSmil", _clock(part.duration, millis=True))
+    _meta(head, "dtb:totalElapsedTime", _clock(part.elapsed, millis=True))
+    body = ElementTree.SubElement(root, f"{{{SMIL}}}body")
+    seq = ElementTree.SubElement(body, f"{{{SMIL}}}seq", {"id": part.stem, "dur": _clock(part.duration, millis=True)})
+    last = len(part.marks)
+    for index, (words, begin, end) in enumerate(part.marks, start=1):
+        anchor = f"{part.stem}p{index}"
+        par = ElementTree.SubElement(seq, f"{{{SMIL}}}par", {"id": anchor})
+        ElementTree.SubElement(par, f"{{{SMIL}}}text", {"src": f"{text_name}#{anchor}"})
+        ElementTree.SubElement(
+            par,
+            f"{{{SMIL}}}audio",
+            {
+                "src": part.audio.name,
+                # The last paragraph holds to the end of the audio, as in the 2.02 SMIL.
+                "clipBegin": _clock(begin, millis=True),
+                "clipEnd": _clock(part.duration if index == last else min(end, part.duration), millis=True),
+            },
+        )
+    if not part.marks:
+        par = ElementTree.SubElement(seq, f"{{{SMIL}}}par", {"id": f"{part.stem}p1"})
+        ElementTree.SubElement(
+            par,
+            f"{{{SMIL}}}audio",
+            {"src": part.audio.name, "clipBegin": _clock(0.0, millis=True), "clipEnd": _clock(part.duration, millis=True)},
+        )
+    ElementTree.indent(root)
+    return _document(ElementTree.tostring(root, encoding="unicode"))
+
+
+def dtbook(book: Book, parts: list[_Part]) -> str:
+    """The DTBook: the book's words, each paragraph anchored for the SMIL that reads it."""
+    ElementTree.register_namespace("", DTBOOK)
+    root = ElementTree.Element(f"{{{DTBOOK}}}dtbook", {"version": DTBOOK_VERSION})
+    if book.language:
+        root.set(f"{{{XML_LANG}}}lang", book.language)
+    head = ElementTree.SubElement(root, f"{{{DTBOOK}}}head")
+    _meta(head, "dtb:generator", f"daisy-convertor {__version__}")
+    for name, value in (
+        ("dc:Title", book.title),
+        ("dc:Creator", book.author),
+        ("dc:Publisher", book.publisher),
+        ("dc:Language", book.language),
+    ):
+        if value:
+            _meta(head, name, value)
+
+    book_element = ElementTree.SubElement(root, f"{{{DTBOOK}}}book")
+    frontmatter = ElementTree.SubElement(book_element, f"{{{DTBOOK}}}frontmatter")
+    ElementTree.SubElement(frontmatter, f"{{{DTBOOK}}}doctitle").text = book.title
+    if book.author:
+        ElementTree.SubElement(frontmatter, f"{{{DTBOOK}}}docauthor").text = book.author
+    body = ElementTree.SubElement(book_element, f"{{{DTBOOK}}}bodymatter")
+    for part in parts:
+        level = ElementTree.SubElement(body, f"{{{DTBOOK}}}level1")
+        ElementTree.SubElement(level, f"{{{DTBOOK}}}h1").text = part.title
+        for index, words in enumerate(part.paragraphs, start=1):
+            anchor = f"{part.stem}p{index}"
+            ElementTree.SubElement(
+                level,
+                f"{{{DTBOOK}}}p",
+                # `smilref` is how a DAISY 3 reader jumps from a paragraph to the audio
+                # that was read over it.
+                {"id": anchor, "smilref": f"{part.smil.name}#{anchor}"},
+            ).text = words
+    ElementTree.indent(root)
+    return _document(ElementTree.tostring(root, encoding="unicode"))
+
+
+def ncx(book: Book, front: _Part | None, parts: list[_Part]) -> str:
+    """The outline: the book's title and author, then one navPoint per chapter.
+
+    The front matter is not a navPoint — a 3.x pack says it once, here in the header,
+    as the clips that open the book.
+    """
+    ElementTree.register_namespace("", NCX)
+    root = ElementTree.Element(f"{{{NCX}}}ncx", {"version": "2005-1"})
+    if book.language:
+        root.set(f"{{{XML_LANG}}}lang", book.language)
+    head = ElementTree.SubElement(root, f"{{{NCX}}}head")
+    _meta(head, "dtb:generator", f"daisy-convertor {__version__}")
+    _meta(head, "dtb:depth", "1")
+    _meta(head, "dtb:totalTime", _clock(sum(part.duration for part in [front, *parts] if part), millis=True))
+    _meta(head, "dtb:totalPageCount", "0")
+    _meta(head, "dtb:maxPageNumber", "0")
+
+    title = ElementTree.SubElement(root, f"{{{NCX}}}docTitle")
+    ElementTree.SubElement(title, f"{{{NCX}}}text").text = book.title
+    if front is not None:
+        ElementTree.SubElement(
+            title,
+            f"{{{NCX}}}audio",
+            {
+                "src": front.audio.name,
+                "clipBegin": _clock(0.0, millis=True),
+                # The whole of the front matter: this tool speaks the title and the
+                # author in one piece, so it has no point to split them at.
+                "clipEnd": _clock(front.duration, millis=True),
+            },
+        )
+    if book.author:
+        author = ElementTree.SubElement(root, f"{{{NCX}}}docAuthor")
+        ElementTree.SubElement(author, f"{{{NCX}}}text").text = book.author
+
+    nav_map = ElementTree.SubElement(root, f"{{{NCX}}}navMap")
+    for order, part in enumerate(parts, start=1):
+        point = ElementTree.SubElement(
+            nav_map, f"{{{NCX}}}navPoint", {"class": "h1", "id": part.stem, "playOrder": str(order)}
+        )
+        label = ElementTree.SubElement(point, f"{{{NCX}}}navLabel")
+        ElementTree.SubElement(label, f"{{{NCX}}}text").text = part.title
+        ElementTree.SubElement(point, f"{{{NCX}}}content", {"src": f"{part.smil.name}#{part.stem}"})
+    ElementTree.indent(root)
+    return _document(ElementTree.tostring(root, encoding="unicode"))
+
+
+def opf(book: Book, front: _Part | None, parts: list[_Part], text_name: str, outline_name: str) -> str:
+    """The package document: the book's metadata, and every file the pack is made of."""
+    ElementTree.register_namespace("", OPF)
+    ElementTree.register_namespace("dc", DUBLIN_CORE)
+    root = ElementTree.Element(f"{{{OPF}}}package", {"version": "2005-1", "unique-identifier": UID})
+    # The DAISY-only fields of a 3.x package sit in its own namespace, which ElementTree
+    # would otherwise write unprefixed - and an unprefixed attribute has no namespace.
+    root.set("xmlns:dtb", OPF)
+
+    metadata = ElementTree.SubElement(root, f"{{{OPF}}}metadata")
+    dc_metadata = ElementTree.SubElement(metadata, f"{{{OPF}}}dc-metadata")
+    for name, value in (
+        ("Title", book.title),
+        ("Creator", book.author),
+        ("Publisher", book.publisher),
+        ("Language", book.language),
+        ("Source", book.source),
+    ):
+        if value:
+            ElementTree.SubElement(dc_metadata, f"{{{DUBLIN_CORE}}}{name}").text = value
+    identifier = ElementTree.SubElement(dc_metadata, f"{{{DUBLIN_CORE}}}Identifier", {"id": UID})
+    identifier.text = _identifier(book, _prefix(book.title))
+    ElementTree.SubElement(dc_metadata, f"{{{DUBLIN_CORE}}}Format").text = FORMAT3
+    if book.narrator:
+        _meta(metadata, "dtb:narrator", book.narrator)
+    _meta(metadata, "dtb:generator", f"daisy-convertor {__version__}")
+    _meta(metadata, "dtb:depth", "1")
+    _meta(metadata, "dtb:totalPageCount", "0")
+    _meta(metadata, "dtb:maxPageNumber", "0")
+
+    manifest = ElementTree.SubElement(root, f"{{{OPF}}}manifest")
+    ElementTree.SubElement(
+        manifest, f"{{{OPF}}}item", {"href": outline_name, "id": "ncx", "media-type": "application/x-dtbncx+xml"}
+    )
+    ElementTree.SubElement(
+        manifest,
+        f"{{{OPF}}}item",
+        {"href": text_name, "id": "text", "media-type": "application/x-dtbook+xml", "dtb:id": "true"},
+    )
+    for part in [front, *parts]:
+        if part is None:
+            continue
+        duration = _clock(part.duration, millis=True)
+        ElementTree.SubElement(
+            manifest,
+            f"{{{OPF}}}item",
+            {"href": part.smil.name, "id": f"smil-{part.stem}", "media-type": "application/smil+xml", "dtb:duration": duration},
+        )
+        ElementTree.SubElement(
+            manifest,
+            f"{{{OPF}}}item",
+            {"href": part.audio.name, "id": f"audio-{part.stem}", "media-type": "audio/mpeg", "dtb:duration": duration},
+        )
+
+    spine = ElementTree.SubElement(root, f"{{{OPF}}}spine")
+    ElementTree.SubElement(spine, f"{{{OPF}}}itemref", {"idref": "text"})
+    ElementTree.indent(root)
+    return _document(ElementTree.tostring(root, encoding="unicode"))
 
 
 def _write(text: str, dest: Path) -> Path:
@@ -226,14 +479,11 @@ def _record(chapter: Chapter, announce: Announce | None, dest: Path) -> float:
     return audio.duration(dest) or 0.0
 
 
-def export(book: Book, folder: Path, announce: Announce | None = None) -> list[Path]:
-    """Write the book as a DAISY 2.02 pack in `folder`, and list the files written."""
-    folder.mkdir(parents=True, exist_ok=True)
+def _parts(book: Book, announce: Announce | None, folder: Path) -> tuple[_Part | None, list[_Part]]:
+    """Put the book's audio on disk, and describe every part the pack is made of."""
     prefix = _prefix(book.title)
     width = digits(len(book.chapters))
-    written: list[Path] = []
-
-    front = None
+    front: _Part | None = None
     elapsed = 0.0
     if book.front_matter:
         stem = f"{prefix}0000"
@@ -251,7 +501,6 @@ def export(book: Book, folder: Path, announce: Announce | None = None) -> list[P
             paragraphs=(),
             marks=(),
         )
-        written.append(audio_file)
         elapsed += duration
 
     parts: list[_Part] = []
@@ -277,12 +526,37 @@ def export(book: Book, folder: Path, announce: Announce | None = None) -> list[P
                 marks=marks,
             )
         )
-        written.append(audio_file)
         elapsed += duration
+    return front, parts
 
+
+def export(book: Book, folder: Path, announce: Announce | None = None) -> list[Path]:
+    """Write the book as a DAISY 2.02 pack in `folder`, and list the files written."""
+    folder.mkdir(parents=True, exist_ok=True)
+    front, parts = _parts(book, announce, folder)
+    written: list[Path] = [part.audio for part in [front, *parts] if part is not None]
     for part in [front, *parts]:
         if part is not None:
             written.append(_write(smil(part), part.smil))
     written.append(_write(ncc(book, front, parts, len(written) + 1), folder / "ncc.html"))
     log.info("wrote %d chapter(s) as a %s pack", len(parts), FORMAT)
+    return written
+
+
+def export3(book: Book, folder: Path, announce: Announce | None = None) -> list[Path]:
+    """Write the book as a DAISY 3 pack in `folder`, and list the files written."""
+    folder.mkdir(parents=True, exist_ok=True)
+    front, parts = _parts(book, announce, folder)
+    prefix = _prefix(book.title)
+    text_name = f"{prefix}.xml"
+    outline_name = f"{prefix}.ncx"
+
+    written: list[Path] = [part.audio for part in [front, *parts] if part is not None]
+    for part in [front, *parts]:
+        if part is not None:
+            written.append(_write(smil3(part, text_name), part.smil))
+    written.append(_write(dtbook(book, parts), folder / text_name))
+    written.append(_write(ncx(book, front, parts), folder / outline_name))
+    written.append(_write(opf(book, front, parts, text_name, outline_name), folder / f"{prefix}.opf"))
+    log.info("wrote %d chapter(s) as a %s pack", len(parts), FORMAT3)
     return written

@@ -87,6 +87,24 @@ test("a mark without words or length leaves the chapter unsynced", () => {
   assert.deepEqual(synced(chapter, () => new Uint8Array()), []);
 });
 
+test("a pause between two marks leaves the second where the pack put it", () => {
+  const chapter = {
+    segments: [
+      { src: "a.mp3", begin: 0.0, end: 5.0 },
+      { src: "pause.mp3", begin: 0.0, end: 3.0 },
+      { src: "b.mp3", begin: 0.0, end: 4.0 },
+    ],
+    spans: [
+      { text: "Un loup dormait.", src: "a.mp3", begin: 0.0, end: 5.0 },
+      { text: "Il rêvait.", src: "b.mp3", begin: 0.0, end: 4.0 },
+    ],
+  };
+  assert.deepEqual(synced(chapter, () => new Uint8Array()), [
+    ["Un loup dormait.", 0.0, 5.0],
+    ["Il rêvait.", 8.0, 12.0],
+  ]);
+});
+
 test("the ncc carries the book and its outline", () => {
   const text = ncc(book(), null, [part()], 3, "daisy-convertor 1.6");
   assert.equal(metas(text)["dc:format"], "Daisy 2.02");

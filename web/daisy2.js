@@ -22,6 +22,10 @@ const FORMAT = "Daisy 2.02";
 // as one piece of audio.
 const CLIP_SLACK = 0.25;
 
+// How far off a clip's own trim points a mark may sit and still be read as part of it:
+// the reader merges back-to-back clips at this tolerance, so the same slack covers here.
+const TRIM_EPSILON = 0.005;
+
 const escapeText = (value) => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escapeAttr = (value) =>
   escapeText(value)
@@ -30,8 +34,8 @@ const escapeAttr = (value) =>
     .replace(/\n/g, "&#10;")
     .replace(/\r/g, "&#13;");
 
-const attrs = (pairs) => pairs.map(([name, value]) => ` ${name}="${escapeAttr(value)}"`).join("");
-const meta = (name, content) => `<meta${attrs([["name", name], ["content", content]])} />`;
+export const attrs = (pairs) => pairs.map(([name, value]) => ` ${name}="${escapeAttr(value)}"`).join("");
+export const meta = (name, content) => `<meta${attrs([["name", name], ["content", content]])} />`;
 
 /** The short name a DAISY pack prefixes its part files with: `gonrub0001.mp3`. */
 export const prefix = (title) => ((title.match(/[0-9A-Za-z]/g) ?? []).slice(0, 6).join("") || "book").toLowerCase();
@@ -65,27 +69,62 @@ function clipLength(span, bytesOfSrc) {
   return total;
 }
 
+/** Each clip of the chapter's audio, and the second it starts at. */
+function timeline(chapter, bytesOfSrc) {
+  const clips = [];
+  let elapsed = 0;
+  for (const segment of chapter.segments ?? []) {
+    const length = clipLength(segment, bytesOfSrc);
+    if (length === null || length <= 0) return [];
+    clips.push([segment, elapsed]);
+    elapsed += length;
+  }
+  return clips;
+}
+
+/** Where one mark sits on the chapter's audio, when one of its clips carries it. */
+function placed(span, clips) {
+  if (span.begin == null || span.end == null) return null;
+  for (const [segment, offset] of clips) {
+    if (segment.src !== span.src || segment.begin == null || segment.end == null) continue;
+    if (segment.begin - TRIM_EPSILON <= span.begin && span.end <= segment.end + TRIM_EPSILON) {
+      return [offset + span.begin - segment.begin, offset + span.end - segment.begin];
+    }
+  }
+  return null;
+}
+
 /**
  * The pack's marks as (words, seconds from the chapter's start, seconds long).
  *
  * Empty when a mark has no words or no length to place it at: these trim points are
  * the only clock this writer has, and a chapter it cannot time gets no sync.
+ *
+ * A mark is put where the pack put it on the chapter's audio, so the clips the pack
+ * left unmarked — its pauses — do not drag the marks after them early. A mark no clip
+ * of the chapter carries is laid after the last mark instead.
  */
 export function synced(chapter, bytesOfSrc) {
+  const clips = timeline(chapter, bytesOfSrc);
   const marks = [];
   for (const span of chapter.spans) {
     const words = span.text.trim();
     const length = clipLength(span, bytesOfSrc);
     if (!words || length === null || length <= 0) return [];
     const previous = marks[marks.length - 1];
+    let at = placed(span, clips);
+    if (at && previous && at[0] < previous[2]) at = null;
+    if (!at) {
+      const begin = previous ? previous[2] : 0;
+      at = [begin, begin + length];
+    }
     if (previous && previous[0] === words) {
       // A pack that wrote one mark for a whole level repeats its heading on every
       // clip of that level: the words cover all of them.
-      marks[marks.length - 1] = [words, previous[1], previous[2] + length];
+      marks[marks.length - 1] = [words, previous[1], Math.max(previous[2], at[1])];
       continue;
     }
-    const begin = previous ? previous[2] : 0;
-    marks.push([words, begin, begin + length]);
+    marks.push([words, at[0], at[1]]);
   }
   return marks;
 }
@@ -94,16 +133,16 @@ export function synced(chapter, bytesOfSrc) {
 export const paragraphs = (chapter) => (chapter.body ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 
 /** One element holding elements of its own, indented the way a DAISY producer writes them. */
-function block(tag, pairs, children, level) {
+export function block(tag, pairs, children, level) {
   const pad = " ".repeat(2 * (level + 1));
   return `<${tag}${attrs(pairs)}>\n${children.map((child) => `${pad}${child}`).join("\n")}\n${" ".repeat(2 * level)}</${tag}>`;
 }
 
 /** One element holding only words. */
-const leaf = (tag, pairs, text) =>
+export const leaf = (tag, pairs, text) =>
   text === null ? `<${tag}${attrs(pairs)} />` : `<${tag}${attrs(pairs)}>${escapeText(text)}</${tag}>`;
 
-const XML_HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
+export const XML_HEAD = '<?xml version="1.0" encoding="UTF-8"?>';
 
 /**
  * The NCC: the book's metadata, its outline, and the text every SMIL points at.
@@ -195,15 +234,22 @@ export function smil(part, generator) {
 }
 
 /**
+ * The pack's audio on disk, and a description of every part the pack is made of.
+ *
+ * `files` holds the MP3s; `front`, `parts` and `step` let a writer add the documents
+ * of its own layout. See web/daisy3.js for the other one.
+ *
  * entries: [{name, data}] of a DAISY pack.
  * onProgress(label, done, total): optional progress callback.
  * options.cut: where to cut the book. options.drop: 1-based part numbers to leave out.
  * options.version: the converter's version, written into ncc:generator.
+ * options.documents: how many documents the writer adds after the audio, which sets the
+ *   progress total.
  *
  * The part files are named `<prefix>0000` for the front matter and `<prefix>` plus the
  * part number for every chapter, which is what a DAISY player sorts by.
  */
-export async function buildDaisyFiles(entries, onProgress = () => {}, options = {}) {
+export async function packParts(entries, onProgress = () => {}, options = {}) {
   const cut = options.cut ?? "chapter";
   const book = extractBook(entries, cut);
   if (!book.chapters.length) throw new Error("no chapter with audio or text found in this pack");
@@ -225,7 +271,7 @@ export async function buildDaisyFiles(entries, onProgress = () => {}, options = 
   const stem = prefix(book.title);
   const width = digits(book.chapters.length);
   const files = [];
-  const total = book.chapters.length + 2;
+  const total = book.chapters.length + (options.documents ?? 2);
   let done = 0;
   const step = (label) => {
     done += 1;
@@ -279,14 +325,23 @@ export async function buildDaisyFiles(entries, onProgress = () => {}, options = 
     elapsed += duration;
   }
 
+  return { dirName: folder, book, front, parts, files, generator, stem, step };
+}
+
+export async function buildDaisyFiles(entries, onProgress = () => {}, options = {}) {
+  const { dirName, book, front, parts, files, generator, step } = await packParts(entries, onProgress, options);
+
   for (const part of [front, ...parts]) {
     if (!part) continue;
-    files.push({ name: `${folder}/${part.smil}`, data: new TextEncoder().encode(smil(part, generator)) });
+    files.push({ name: `${dirName}/${part.smil}`, data: new TextEncoder().encode(smil(part, generator)) });
   }
-  files.push({ name: `${folder}/ncc.html`, data: new TextEncoder().encode(ncc(book, front, parts, files.length + 1, generator)) });
+  files.push({
+    name: `${dirName}/ncc.html`,
+    data: new TextEncoder().encode(ncc(book, front, parts, files.length + 1, generator)),
+  });
   step(`${book.chapters.length}/${book.chapters.length}: ncc.html`);
 
-  return { dirName: folder, book, files };
+  return { dirName, book, files };
 }
 
 export async function buildDaisyZip(entries, onProgress, options) {

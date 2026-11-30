@@ -166,16 +166,20 @@ def _opf_meta(root: etree._Element) -> dict[str, str]:
     """Collect Dublin Core fields from a package document's metadata block.
 
     A 2.02 pack writes them lower case (`dc:title`), a 3.x one capitalises them
-    (`dc:Title`), so the name is matched either way.
+    (`dc:Title`), so the name is matched either way. A 3.x pack keeps its DAISY-only
+    fields (`dtb:narrator`) on `meta` elements, which carry their value in an attribute.
     """
-    wanted = {"title", "language", "creator", "publisher", "identifier", "description", "source"}
+    wanted = {"title", "language", "creator", "publisher", "identifier", "description", "source", "narrator"}
     out: dict[str, str] = {}
     for element in root.iter():
-        name = _localname(element).lower()
-        if name in wanted:
+        if _localname(element).lower() == "meta":
+            name = (element.get("name") or "").rsplit(":", 1)[-1].lower()
+            text = (element.get("content") or "").strip()
+        else:
+            name = _localname(element).lower()
             text = "".join(element.itertext()).strip()
-            if text and name not in out:
-                out[name] = text
+        if name in wanted and text and name not in out:
+            out[name] = text
     return out
 
 
@@ -695,7 +699,9 @@ def extract(pack: DaisyPack, level: str = "chapter") -> Book:
         opf_root = _parse_xml(pack.opf)
         if opf_root is not None:
             for key, value in _opf_meta(opf_root).items():
-                metadata.setdefault(f"dc:{key}", value)
+                # A 3.x pack names the voice that reads it `dtb:narrator`, which is the
+                # same fact a 2.02 pack writes as `ncc:narrator`.
+                metadata.setdefault("ncc:narrator" if key == "narrator" else f"dc:{key}", value)
 
     marks = _Marks(document=pack.ncc)
     drafts, front_matter = _group(entries, pack.root, marks, level)

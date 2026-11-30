@@ -1273,6 +1273,28 @@ def test_the_voice_is_asked_beside_the_engine_it_belongs_to(app: gui.App) -> Non
     assert app.t("speech_label") != app.t("opt_voice"), "the engine is not named after its voice"
 
 
+def test_the_voice_is_a_voice_of_the_books_own_language(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A voice belongs to a language. The box starts at one of the language the book is read
+    in, keeps no voice left over from another book, and says in red beside itself when the
+    machine has none of that language."""
+    monkeypatch.setattr(gui.tts.settings, "speech_voices", lambda: tmp_path)
+    (tmp_path / "en_US-lessac-medium.onnx").write_bytes(b"")
+    app.options["tts"] = "piper"
+    app.options["language"] = "fr"
+    app.options["voice"] = "en_US-lessac-medium"
+    page = _speech_page(app)
+    assert app.voice_box.get() == app.t("voice_default"), "the other language's voice is not kept"
+    assert app.voice_warning.cget("text") == app.t("voice_missing").format(language="Français")
+    assert app.voice_warning.grid_info()["row"] == app.voice_box.grid_info()["row"]
+
+    (tmp_path / "fr_FR-simon-medium.onnx").write_bytes(b"")
+    page._show_engine()
+    assert app.voice_box.get() == "fr_FR-simon-medium"
+    assert app.voice_warning.cget("text") == ""
+    page._close()
+    assert app.options["voice"] == "fr_FR-simon-medium"
+
+
 def test_the_main_window_asks_for_the_engine_it_configures(app: gui.App) -> None:
     app.options["tts"] = "auto"
     app._show_engines()

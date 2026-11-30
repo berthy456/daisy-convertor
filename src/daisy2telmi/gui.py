@@ -1149,6 +1149,10 @@ class App:
         self.voice_box = ttk.Combobox(fields, values=[self.t("voice_default")], state="readonly", width=FIELD_WIDTH)
         self.voice_box.set(self.t("voice_default"))
         self.voice_box.grid(row=1, column=1, sticky="w", padx=(10, 0))
+        # A voice belongs to a language, so the box can hold nothing for the language this
+        # book is read in. The audio page writes that beside the box, before a run fails on it.
+        self.voice_warning = ttk.Label(fields, text="", style="Warn.TLabel")
+        self.voice_warning.grid(row=1, column=2, sticky="w", padx=(10, 0))
         self._show_engines()
 
         # How long a card plays when it has nothing of its own to say.
@@ -4347,6 +4351,7 @@ class Speech(Settings):
     def _show_live(self) -> None:
         engine = self.engine()
         live = self.LIVE.get(engine, ())
+        self.app.voice_warning.configure(text="")
         combos = (
             ("voice", self.voice_box), ("speed", self.speed_box), ("device", self.device_box),
             ("expression", self.expression_box),
@@ -4360,17 +4365,45 @@ class Speech(Settings):
         self.download_box.configure(state="readonly" if "download" in live else "disabled")
         self.download_button.state(["!disabled"] if "download" in live and self.download_keys else ["disabled"])
 
+    def _own_voices(self, names: list[str]) -> list[str]:
+        """The voices of the language the book is read in.
+
+        Only Piper keeps every language's voices in one folder, so only its answer has to
+        be cut down; each other engine answers with the language it was asked about.
+        """
+        return tts.piper_voices(self.language()) if self.engine() == tts.PIPER else names
+
     def _fill_voices(self, names: list[str]) -> None:
-        """Both voice boxes, filled with the voices the engine answered with."""
+        """Both voice boxes, filled with the voices the engine answered with.
+
+        The box is left holding a voice of the language this book is read in. A voice saved
+        for another book's language is dropped rather than kept: the last book opened would
+        decide the language this one is spoken in.
+        """
         keys: list[str | None] = [None, *names]
+        own = self._own_voices(names)
         self.voice_keys = keys
         self.voice_box.configure(values=[self._label_text(k) for k in keys])
         saved = self.app.options["voice"]
-        self.voice_box.set(self._label_text(saved if saved in keys else None))
+        self.voice_box.set(self._label_text(saved if saved in own else (own[0] if own else None)))
         self.read_voice_keys = keys
         self.read_voice_box.configure(values=[self._label_text(k, READ_VOICE_KEYS) for k in keys])
         read = self.app.options["read_voice"]
-        self.read_voice_box.set(self._label_text(read if read in keys else None, READ_VOICE_KEYS))
+        self.read_voice_box.set(self._label_text(read if read in own else None, READ_VOICE_KEYS))
+        self._show_voice_warning(own)
+
+    def _show_voice_warning(self, own: list[str]) -> None:
+        """The red line beside the voice box: this engine has nothing to read this book with.
+
+        Only for an engine whose voice box is live - `auto` answers with whatever is on the
+        machine, and a greyed box has no missing voice to report.
+        """
+        if own or "voice" not in self.LIVE.get(self.engine(), ()):
+            self.app.voice_warning.configure(text="")
+            return
+        self.app.voice_warning.configure(
+            text=self.app.t("voice_missing").format(language=self.language().name)
+        )
 
     def _fill_downloads(self) -> None:
         """What this engine can fetch for this language and is not set up yet."""

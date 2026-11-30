@@ -157,6 +157,80 @@
           </div>
         </div>
 
+        <!-- What a card carries and what it says out loud, each in its own card: the
+             words directly under the card they are drawn on, the sound under them. -->
+        <div class="cards">
+          <h2 data-i18n="cards_title"></h2>
+          <div class="cards-row">
+            <label class="cards-language">
+              <span data-i18n="card_language"></span>
+              <select id="card-language"></select>
+            </label>
+          </div>
+          <div class="group" id="cards-words">
+            <h3 data-i18n="cards_words_title"></h3>
+            <div class="cards-row" id="cards-text-row">
+              <span class="cards-line" data-i18n="cards_text_line"></span>
+              <label>
+                <span data-i18n="card_field_title"></span>
+                <select id="card-text-title"></select>
+              </label>
+              <label>
+                <span data-i18n="card_field_chapter"></span>
+                <select id="card-text-chapter"></select>
+              </label>
+              <label>
+                <span data-i18n="card_field_number"></span>
+                <select id="card-text-number"></select>
+              </label>
+              <label>
+                <span data-i18n="card_field_total"></span>
+                <select id="card-text-total"></select>
+              </label>
+            </div>
+            <!-- Where each of the two lettered lines stands on the card. -->
+            <div class="cards-row" id="cards-place-row">
+              <span class="cards-line" data-i18n="card_at_label"></span>
+              <label>
+                <span data-i18n="card_field_number"></span>
+                <select id="card-number-at"></select>
+              </label>
+              <label>
+                <span data-i18n="card_field_title"></span>
+                <select id="card-title-at"></select>
+              </label>
+            </div>
+          </div>
+          <div class="group" id="cards-sound">
+            <h3 data-i18n="cards_sound_title"></h3>
+            <div class="cards-row">
+              <span class="cards-line" data-i18n="cards_say_line"></span>
+              <label>
+                <span data-i18n="card_field_chapter"></span>
+                <select id="card-say-word"></select>
+              </label>
+              <label>
+                <span data-i18n="card_field_total"></span>
+                <select id="card-say-count"></select>
+              </label>
+              <label class="cards-audio">
+                <span data-i18n="card_audio"></span>
+                <select id="card-audio">
+                  <option value="voice" data-i18n="card_audio_voice"></option>
+                  <option value="snippet" data-i18n="card_audio_snippet"></option>
+                  <option value="off" data-i18n="card_audio_off"></option>
+                </select>
+              </label>
+              <button id="card-audio-test" type="button" disabled data-i18n="card_audio_test"></button>
+              <label class="cards-seconds">
+                <span data-i18n="card_extract_first"></span>
+                <input id="card-seconds" type="number" min="0.5" max="30" step="0.5" value="3" />
+                <span data-i18n="card_extract_seconds"></span>
+              </label>
+            </div>
+          </div>
+        </div>
+
         <div class="cut">
           <h2 data-i18n="cut_title"></h2>
           <p class="muted" data-i18n="cut_hint"></p>
@@ -190,77 +264,6 @@
                 <option value="chapter" data-i18n="pause_chapter"></option>
                 <option value="never" data-i18n="pause_never"></option>
               </select>
-            </label>
-          </div>
-        </div>
-
-        <!-- What the card between two parts shows and says. The words are the
-             page's own; the sound is one of the clips under voices/ or the part's
-             own opening, so the two are asked for separately. -->
-        <div class="cards">
-          <h2 data-i18n="cards_title"></h2>
-          <div class="cards-row">
-            <label class="cards-language">
-              <span data-i18n="card_language"></span>
-              <select id="card-language"></select>
-            </label>
-          </div>
-          <!-- One line for what a card carries, one for what it says: the same fields
-               asked for twice, once as words on the picture and once as sound. -->
-          <div class="cards-row" id="cards-text-row">
-            <span class="cards-line" data-i18n="cards_text_line"></span>
-            <label>
-              <span data-i18n="card_field_title"></span>
-              <select id="card-text-title"></select>
-            </label>
-            <label>
-              <span data-i18n="card_field_chapter"></span>
-              <select id="card-text-chapter"></select>
-            </label>
-            <label>
-              <span data-i18n="card_field_number"></span>
-              <select id="card-text-number"></select>
-            </label>
-            <label>
-              <span data-i18n="card_field_total"></span>
-              <select id="card-text-total"></select>
-            </label>
-          </div>
-          <!-- Where each of the two lettered lines stands on the card. -->
-          <div class="cards-row" id="cards-place-row">
-            <span class="cards-line" data-i18n="card_at_label"></span>
-            <label>
-              <span data-i18n="card_field_number"></span>
-              <select id="card-number-at"></select>
-            </label>
-            <label>
-              <span data-i18n="card_field_title"></span>
-              <select id="card-title-at"></select>
-            </label>
-          </div>
-          <div class="cards-row">
-            <span class="cards-line" data-i18n="cards_say_line"></span>
-            <label>
-              <span data-i18n="card_field_chapter"></span>
-              <select id="card-say-word"></select>
-            </label>
-            <label>
-              <span data-i18n="card_field_total"></span>
-              <select id="card-say-count"></select>
-            </label>
-            <label class="cards-audio">
-              <span data-i18n="card_audio"></span>
-              <select id="card-audio">
-                <option value="voice" data-i18n="card_audio_voice"></option>
-                <option value="snippet" data-i18n="card_audio_snippet"></option>
-                <option value="off" data-i18n="card_audio_off"></option>
-              </select>
-            </label>
-            <button id="card-audio-test" type="button" disabled data-i18n="card_audio_test"></button>
-            <label class="cards-seconds">
-              <span data-i18n="card_extract_first"></span>
-              <input id="card-seconds" type="number" min="0.5" max="30" step="0.5" value="3" />
-              <span data-i18n="card_extract_seconds"></span>
             </label>
           </div>
         </div>

@@ -199,6 +199,22 @@ input[type="file"] {
   border-top: 1px solid var(--line);
 }
 
+/* The card's words and the card's sound each get their own box, so the fields that
+   letter the picture are not read as part of the fields that voice it. */
+.group {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.group h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+
 .cards-language,
 .cards-audio,
 .cards-seconds {

@@ -46,10 +46,26 @@ test("the card choices are the language, then the words, then the sound", () => 
   );
 });
 
+test("the card's words are asked for under the card they are drawn on, its sound under those", () => {
+  assert.ok(at('id="crop-box"') < at('id="cards-words"'), "the words are not asked for under the card preview");
+  assert.ok(at('id="cards-words"') < at('id="cards-sound"'), "the sound is not asked for below the words");
+  assert.ok(at('id="cards-sound"') < at('class="cut"'), "the card fields are not put before the cut");
+});
+
+test("each of the two card boxes is named in every language the page speaks", () => {
+  for (const [lang, words] of Object.entries(UI)) {
+    for (const key of ["cards_words_title", "cards_sound_title"]) {
+      assert.ok(words[key], `${lang} has no ${key}`);
+      assert.ok(html.includes(`data-i18n="${key}"`), `the page never shows the ${lang} ${key}`);
+    }
+  }
+});
+
 test("the fields a pack with no pictures has nothing to answer for are put away", () => {
   const rows = [
     ["cover-section", "coverSection"],
-    ["cards-text-row", "cardsTextRow"],
+    ["cards-words", "cardsWordsCard"],
+    ["cards-sound", "cardsSoundCard"],
     ["test", "testButton"],
   ];
   assert.ok(js.includes('const NO_CARDS = ["mp3", "daisy2", "daisy3"];'), "the packs of audio alone are not named");

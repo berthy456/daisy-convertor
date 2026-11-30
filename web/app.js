@@ -70,6 +70,8 @@ const cardSayBoxes = {
 };
 const cardsTextRow = document.getElementById("cards-text-row");
 const cardsPlaceRow = document.getElementById("cards-place-row");
+const cardsWordsCard = document.getElementById("cards-words");
+const cardsSoundCard = document.getElementById("cards-sound");
 const cardNumberAtSelect = document.getElementById("card-number-at");
 const cardTitleAtSelect = document.getElementById("card-title-at");
 const cardLanguageSelect = document.getElementById("card-language");
@@ -536,10 +538,10 @@ function showFormat() {
   // A player handed audio alone gets no pictures at all, so there is no cover to
   // frame and no story for the drawn machine to play.
   coverSection.hidden = NO_CARDS.includes(format);
-  // A pack of audio alone carries no card, so the fields that letter one have
-  // nothing to letter.
-  cardsTextRow.hidden = NO_CARDS.includes(format);
-  cardsPlaceRow.hidden = NO_CARDS.includes(format);
+  // A pack of audio alone carries no card, so neither the fields that letter one
+  // nor the ones that voice it have anything to answer for.
+  cardsWordsCard.hidden = NO_CARDS.includes(format);
+  cardsSoundCard.hidden = NO_CARDS.includes(format);
   testButton.hidden = NO_CARDS.includes(format);
   showCardText();
   showCardSeconds();

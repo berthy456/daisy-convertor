@@ -113,6 +113,15 @@ test("the card audio has a button to hear one card beside it", () => {
   );
 });
 
+test("the page names the machine the story is for as the window names it", async () => {
+  const words = await readFile(`${ROOT}web/i18n.js`, "utf8");
+  const desktop = await readFile(`${ROOT}src/daisy2telmi/i18n.py`, "utf8");
+  const page = [...words.matchAll(/^\s*format_label: "(.*)",$/gm)].map((match) => match[1]);
+  const window = [...desktop.matchAll(/"format_label": "(.*)",/g)].map((match) => match[1]);
+  assert.equal(page.length, 10, "the page names the format picker in every language");
+  assert.deepEqual(page, window, "the page names the format picker another way than the window does");
+});
+
 test("the header's name is the release page its version came from", async () => {
   const link = html.match(/<a class="home" href="([^"]+)"\s*>([\s\S]*?)<\/a\s*>/);
   assert.ok(link, "the header's name is not a link");

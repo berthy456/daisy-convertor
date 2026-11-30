@@ -30,7 +30,15 @@ from tkinter import font as tkfont, messagebox, ttk
 from urllib.parse import quote_plus
 
 from . import __version__, audio, chapters, covers, emulator, images, settings, story_reader, tts
-from .cli import CAPTION_FORMATS, CARD_FORMATS, FORMATS, PLAYER, convert
+from .cli import (
+    CAPTION_FORMATS,
+    CARD_FORMATS,
+    FORMATS,
+    OVERWRITE,
+    PLAYER,
+    command_line,
+    convert,
+)
 from .detector import DaisyPackError, StoryPack, open_pack
 from .extractor import CUT_LEVELS, extract
 from .i18n import LANGUAGES, Language, text
@@ -164,15 +172,18 @@ def theme(root: tk.Misc) -> None:
     style.configure("Treeview.Heading", background=FIELD, foreground=MUTED, relief="flat")
     style.configure("TScrollbar", background=FIELD, troughcolor=PAPER, bordercolor=LINE, arrowsize=12, relief="flat")
     style.configure("TProgressbar", background=NAVY, troughcolor=FIELD, bordercolor=LINE)
-    # The button that starts the work is the one to find by eye, so it is the widest
-    # thing in its row and the only one carrying the work's own blue.
+    # The button that starts the work is the one to find by eye, so it is the only one
+    # in its row carrying the work's own blue. Its words are the same size as the words
+    # beside it, only bolder: a row of buttons of three different sizes reads as three
+    # different things.
+    words = tkfont.nametofont("TkDefaultFont")
     style.configure(
         "Work.TButton",
-        padding=(16, 9),
+        padding=(10, 5),
         background=NAVY,
         bordercolor=NAVY,
         foreground="#ffffff",
-        font=("TkDefaultFont", 11, "bold"),
+        font=(words.actual("family"), words.actual("size"), "bold"),
     )
     style.map(
         "Work.TButton",
@@ -290,12 +301,14 @@ BAR_BUTTON_RADIUS = 8
 BAR_GAP = 6
 BAR_HOVER = "#565274"
 BAR_CLOSE_HOVER = "#8f3b34"
+# The block's name is a link: the version it shows beside the name came from this page.
+RELEASE_URL = "https://github.com/berthy456/daisy-convertor/releases/latest"
 
-# The mark the pick button carries, and the wheel beside the button
-# that starts the work: bigger than the one that says a cover is being looked up,
-# because it is the one that says the book is being converted.
-PICK_MARK = 18
-PICK_MARKS = ("book", "player")
+# The mark the pick button carries, at each size the window may ask for, and the wheel
+# beside the button that starts the work: bigger than the one that says a cover is being
+# looked up, because it is the one that says the book is being converted.
+PICK_MARK_SIZES = (18, 22, 26)
+PICK_MARKS = ("book",)
 WORK_WHEEL = 34
 
 # The window opens at a size of its own: Tk asks each widget how big it wants to be,
@@ -305,6 +318,8 @@ WORK_WHEEL = 34
 MIN_WIDTH = 900
 MIN_HEIGHT = 560
 WINDOW_MARGIN = 40
+# How far one notch of the mouse wheel moves the sections.
+WHEEL_NOTCH = 48
 # The padding the top line carries on its own two sides.
 HEAD_PADDING = 24
 REFIT_WAIT = 50
@@ -317,6 +332,11 @@ FIELD_WIDTH = 34
 # The box on the line that has to fit a small screen holds short names, not paths, so
 # it is as wide as its longest answer and no wider.
 LANGUAGE_WIDTH = 22
+
+# The short report is the only words on the buttons' line beside the buttons themselves,
+# so it is wrapped here: a log line about a pack three folders deep never pushes the line
+# wider than the window was given.
+REPORT_WIDTH = 420
 
 # How many characters the line under the buttons shows: each picked path gets half of
 # it, so the line never asks the window for more room than it was given. It is the one
@@ -332,6 +352,8 @@ class TitleBar(tk.Canvas):
     bar is there. They are only drawn when the block has to stand in for that bar: with
     the system bar in place the window already has its buttons, and this one is the
     mark, the name and the description.
+
+    The name, and the version beside it, are a link to the release they came from.
     """
 
     def __init__(self, app: App, parent: tk.Widget) -> None:
@@ -358,6 +380,11 @@ class TitleBar(tk.Canvas):
         self._words: dict[str, int] = {}
         self._title_y = 0
         self._press: tuple[int, int] | None = None
+        self._dragged = False
+        # A canvas item has no cursor of its own, so the words ask the card for one.
+        self.tag_bind("link", "<Enter>", lambda _event: self.configure(cursor="hand2"))
+        self.tag_bind("link", "<Leave>", lambda _event: self.configure(cursor=""))
+        self.tag_bind("link", "<ButtonRelease-1>", self._open_release)
         self.bind("<Configure>", lambda _event: self.redraw())
         self.redraw()
 
@@ -390,6 +417,8 @@ class TitleBar(tk.Canvas):
             text=self.app.t("app_title"),
             fill=INK,
             font=("TkDefaultFont", BAR_NAME_FONT, "bold"),
+            underline=True,
+            tags="link",
         )
         title = self.bbox(self._words["title"])
         self._words["version"] = self.create_text(
@@ -399,6 +428,7 @@ class TitleBar(tk.Canvas):
             text=__version__,
             fill=MUTED,
             font=("TkDefaultFont", BAR_VERSION_FONT),
+            tags="link",
         )
         # The description is the block's second line, and the only part of it that can
         # need one: it wraps at the room the words have, so a language with long words
@@ -459,13 +489,23 @@ class TitleBar(tk.Canvas):
     def _press_bar(self, event: tk.Event) -> None:
         root = self.app.root
         self._press = (event.x_root - root.winfo_rootx(), event.y_root - root.winfo_rooty())
+        self._dragged = False
 
     def _drag_bar(self, event: tk.Event) -> None:
         if self._press is None:
             return
+        self._dragged = True
         x = max(0, event.x_root - self._press[0])
         y = max(0, event.y_root - self._press[1])
         self.app.root.geometry(f"+{x}+{y}")
+
+    def _open_release(self, _event: tk.Event) -> None:
+        # The same press that could start a link also starts a window drag where there is
+        # no system bar to drag by: only a press that never moved is a click.
+        if self._dragged:
+            self._dragged = False
+            return
+        open_url(RELEASE_URL)
 
     def _rounded(
         self, x0: int, y0: int, x1: int, y1: int, radius: int, fill: str, tag: str = ""
@@ -646,6 +686,8 @@ class _QueueHandler(logging.Handler):
 
 def _tag(line: str) -> tuple[str, ...]:
     """Which of the log's emphases a line gets, however the report indents it."""
+    if line.startswith("$ "):
+        return ("detail",)
     head = line.strip().split(":", 1)[0]
     if head in ("ERROR", "CRITICAL"):
         return ("error",)
@@ -932,7 +974,8 @@ class App:
         self.cards: list[Card] = []
         # Which levels the opened pack's own outline can cut at, once it has been read.
         self.cut_levels: list[str] = []
-        self._pick_marks = {name: self._mark_photo(PICK_MARK, f"pick-{name}") for name in PICK_MARKS}
+        self._pick_mark_size = self._mark_size()
+        self._pick_marks = {name: self._mark_photo(self._pick_mark_size, f"pick-{name}") for name in PICK_MARKS}
         self._crop_width = self._crop_room()
         self._build()
         self._show_paths()
@@ -954,6 +997,13 @@ class App:
         tools/make_icons.py writes one PNG for each mark and size the window draws."""
         path = ICON.parent / f"{name}-{side}.png"
         return tk.PhotoImage(master=self.root, file=str(path)) if path.is_file() else None
+
+    def _mark_size(self) -> int:
+        """A mark stands beside words, so it is taken at the size nearest the height of a
+        line of them. Tk draws words from points, which a Retina screen doubles, and never
+        scales a photo image, so one fixed mark reads small and optically high there."""
+        linespace = tkfont.nametofont("TkDefaultFont").metrics("linespace")
+        return min(PICK_MARK_SIZES, key=lambda side: (abs(side - linespace), side))
 
     def _button(self, parent: tk.Widget, key: str, command, **kwargs) -> ttk.Button:
         widget = ttk.Button(parent, text=self.t(key), command=command, **kwargs)
@@ -1001,6 +1051,7 @@ class App:
         # short. Nothing is typed: a pack is dropped on the window or picked from a list.
         head = ttk.Frame(self.root, padding=(12, 4, 12, 0))
         head.grid(row=0, column=0, sticky="ew")
+        self._head = head
         # The title card keeps its own width and the empty column between it and the
         # buttons is what grows; a window narrower than the two together gives the
         # buttons a line of their own under the card. `_fit_head` does that.
@@ -1012,7 +1063,7 @@ class App:
         self._picks = picks
         # Two lines, one under the other: the book to open, then the machine the story is
         # made for. Each column of the second line stands under the same column of the
-        # first, so the two marks share one left edge and the two boxes another.
+        # first, so the two boxes share one left edge.
         self.pack_button = self._pick_button(picks, "browse_zip", self._pick_pack_file, "book")
         self.pack_button.grid(row=0, column=0)
         self._label(picks, "opt_story_language").grid(row=0, column=1, sticky="e", padx=(12, 6))
@@ -1027,8 +1078,6 @@ class App:
         # the window, and a small screen has nothing left to give it.
         self.log_button = self._button(picks, "log", self._show_log)
         self.log_button.grid(row=0, column=3, padx=(12, 0))
-        self.format_mark = ttk.Label(picks, image=self._pick_marks.get("player"))
-        self.format_mark.grid(row=1, column=0, sticky="w", pady=(6, 0), padx=(4, 0))
         self._label(picks, "format_label").grid(row=1, column=1, sticky="e", pady=(6, 0), padx=(12, 6))
         self.format_box = ttk.Combobox(picks, values=self.format_names(), state="readonly")
         self.format_box.grid(row=1, column=2, sticky="w", pady=(6, 0))
@@ -1036,17 +1085,32 @@ class App:
         self._show_formats()
         self._paths_line = ttk.Label(head, text="", style="Brand.TLabel")
         self._paths_line.grid(row=1, column=0, sticky="w", pady=(6, 0))
-        # How the last round ended, read at the same glance as the two folders: the
-        # errors themselves are written out again in the log window.
-        self._report_line = ttk.Label(head, text="", justify="right", anchor="ne")
-        self._report_line.grid(row=1, column=2, sticky="e", pady=(6, 0))
 
         # Three sections, each folding away under its own title: what the cards say out
         # loud, what the screen shows, and which parts of the book the story is made of.
         # The log is in none of them - it opens from its own button, in a window of its
         # own, as wide as a log line needs to be.
-        grid = ttk.Frame(self.root, padding=(12, 8))
-        grid.grid(row=1, column=0, sticky="nsew")
+        # The three sections stand on a canvas of their own, with a bar at its edge.
+        # Opened together they are taller than a laptop screen, and Tk cuts whatever
+        # hangs past the bottom of the window - which is where the buttons are. On a
+        # canvas they scroll instead, so the buttons stay where the hand expects them.
+        body = ttk.Frame(self.root)
+        body.grid(row=1, column=0, sticky="nsew")
+        body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
+        self._cards_canvas = tk.Canvas(body, highlightthickness=0, borderwidth=0, background=PAPER)
+        self._cards_bar = ttk.Scrollbar(body, orient="vertical", command=self._cards_canvas.yview)
+        self._cards_canvas.configure(yscrollcommand=self._cards_bar.set, yscrollincrement=1)
+        self._cards_canvas.grid(row=0, column=0, sticky="nsew")
+        grid = ttk.Frame(self._cards_canvas, padding=(12, 8))
+        self._cards = grid
+        self._cards_window = self._cards_canvas.create_window((0, 0), window=grid, anchor="nw")
+        grid.bind("<Configure>", self._cards_fitted)
+        self._cards_canvas.bind(
+            "<Configure>", lambda event: self._cards_canvas.itemconfigure(self._cards_window, width=event.width)
+        )
+        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self._cards_canvas.bind(event, self._wheel_cards)
         grid.columnconfigure(0, weight=1)
 
         # What a card says out loud stays in sight with the card shut: it is the answer
@@ -1123,9 +1187,11 @@ class App:
         self.crop_frame.bind("<ButtonPress-1>", self._grab_crop)
         self.crop_frame.bind("<B1-Motion>", self._drag_crop)
         self.crop_frame.bind("<ButtonRelease-1>", lambda _e: setattr(self, "_crop_drag", None))
+        # The wheel on the picture is the picture's own: it zooms and stops there, so the
+        # same gesture does not also move the sections the picture stands in.
         self.crop_frame.bind("<MouseWheel>", self._wheel_crop)
-        self.crop_frame.bind("<Button-4>", lambda _e: self._zoom_crop(1.25))
-        self.crop_frame.bind("<Button-5>", lambda _e: self._zoom_crop(0.8))
+        self.crop_frame.bind("<Button-4>", lambda event: self._wheel_crop(event, 1.25))
+        self.crop_frame.bind("<Button-5>", lambda event: self._wheel_crop(event, 0.8))
         for key, step in (
             ("<KeyPress-Left>", (1, 0)),
             ("<KeyPress-Right>", (-1, 0)),
@@ -1214,6 +1280,19 @@ class App:
         self.cover_search_button = self._button(words, "cover_search_app", self._search_words)
         self.cover_search_button.pack(side="left")
 
+        # Turning the picture inside out is a thing a grey screen does, so the box is
+        # only live next to the format that has one. It stands with the knobs that
+        # change the picture rather than in the card that only says where a card's
+        # words go: the inversion changes what the frame shows, and the frame is never
+        # folded away.
+        self.negative_var = tk.BooleanVar(value=bool(self.options["card_negative"]))
+        self.negative_box = ttk.Checkbutton(
+            side, text=self.t("card_negative"), variable=self.negative_var, command=self._pick_negative
+        )
+        self._labels["card_negative"] = self.negative_box
+        self.negative_box.pack(anchor="w", pady=(10, 0))
+        self._label(side, "card_negative_hint", wraplength=360).pack(anchor="w", pady=(2, 0))
+
         # The words that explain the knobs read after the picture they describe, so they
         # sit under it, as wide as it is, rather than beside it.
         self._label(preview, "crop_hint", wraplength=self._crop_width - 24, justify="center").pack(
@@ -1246,18 +1325,6 @@ class App:
         self._button(engines, "cover_search_google", lambda: self._search_cover("google")).pack(
             side="left", padx=(4, 0)
         )
-        # Turning the picture inside out is a thing a grey screen does, so the box is
-        # only live next to the format that has one.
-        self.negative_var = tk.BooleanVar(value=bool(self.options["card_negative"]))
-        self.negative_box = ttk.Checkbutton(
-            cover.body, text=self.t("card_negative"), variable=self.negative_var, command=self._pick_negative
-        )
-        self._labels["card_negative"] = self.negative_box
-        self.negative_box.grid(row=4, column=0, columnspan=2, sticky="w", pady=(10, 0))
-        self._label(cover.body, "card_negative_hint", wraplength=440).grid(
-            row=5, column=0, columnspan=2, sticky="w", pady=(2, 0)
-        )
-
         # What the card is lettered with, read as the card will read: the line first,
         # then the line under it.
         osd = self._card(display.body, "card_text_section", row=1, sticky="ew")
@@ -1336,18 +1403,24 @@ class App:
         # running stands at the line's right end, as tall as the button it answers.
         controls = ttk.Frame(self.root)
         controls.grid(row=2, column=0, sticky="ew", padx=12, pady=(6, 0))
+        self._controls = controls
         # This line is the widest thing in the window, and a small screen is narrower
         # than it asks to be. Grid gives ground only to the columns it weights, so the
         # empty column before the wheel is the one that gives way: the buttons and the
         # wheel keep the size they ask for, and the gap between them is the first thing
         # to go on a narrow one.
         controls.columnconfigure(3, weight=1)
+        # The three are one row of choices, so they are one width: a uniform group of
+        # columns gives each of them the width of the widest request. The button that
+        # writes the story is told apart by its colour, not by standing bigger.
+        for column in (0, 1, 2):
+            controls.columnconfigure(column, uniform="work")
         self.test_button = self._button(controls, "test_story", self._test_story)
-        self.test_button.grid(row=0, column=0)
+        self.test_button.grid(row=0, column=0, sticky="ew", padx=(0, 12))
         self.options_button = self._button(controls, "options", self._open_options)
-        self.options_button.grid(row=0, column=1, padx=(12, 0))
+        self.options_button.grid(row=0, column=1, sticky="ew", padx=(0, 12))
         self.save_button = self._button(controls, "save", self._start, style="Work.TButton")
-        self.save_button.grid(row=0, column=2, padx=(12, 0))
+        self.save_button.grid(row=0, column=2, sticky="ew", padx=(0, 12))
         # The wheel is read as the button's own state, so it stands as tall as it is.
         self.progress = Wheel(controls, max(WORK_WHEEL, self.save_button.winfo_reqheight()))
         self.progress.grid(row=0, column=4, padx=(12, 0))
@@ -1359,6 +1432,13 @@ class App:
         )
         self._labels["overwrite"] = self.force_box
         self.force_box.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        # How the last round ended, at the bottom right of the window, on the same line as
+        # the box that answers an overwrite. The errors themselves are written out again
+        # in the log window; this line only says what to do next.
+        self._report_line = ttk.Label(
+            controls, text="", justify="right", anchor="se", wraplength=REPORT_WIDTH
+        )
+        self._report_line.grid(row=1, column=3, columnspan=2, sticky="e", pady=(6, 0))
 
         # Every control the format decides between now exists.
         self._show_cover()
@@ -1516,9 +1596,9 @@ class App:
     def _crop_room(self) -> int:
         """How wide the crop frame may be on this screen.
 
-        The frame is the one part of the window that grows on its own, and a window
-        taller than the screen is not scrolled or shrunk — Tk simply cuts what hangs
-        past the bottom, which is where the buttons and the log were.
+        The frame is the one part of the window that grows on its own. Kept inside the
+        height the screen gives, it never pushes the buttons below the fold of the
+        sections it stands in.
         """
         return max(CROP_MIN, min(CROP_WIDTH, self.root.winfo_screenheight() - CROP_ROOM))
 
@@ -1558,7 +1638,7 @@ class App:
         if wrapped != self._head_wrapped:
             self._head_wrapped = wrapped
             row = 1 if wrapped else 0
-            for widget in (self._picks, self._paths_line, self._report_line):
+            for widget in (self._picks, self._paths_line):
                 widget.grid_forget()
             self._picks.grid(
                 row=row,
@@ -1568,7 +1648,6 @@ class App:
                 pady=(6, 0) if wrapped else 0,
             )
             self._paths_line.grid(row=row + 1, column=0, sticky="w", pady=(6, 0))
-            self._report_line.grid(row=row + 1, column=2, sticky="e", pady=(6, 0))
         width = max(BAR_MIN_WIDTH, min(BAR_WIDTH, room))
         if int(self.bar.cget("width")) != width:
             self.bar.configure(width=width)
@@ -1583,6 +1662,27 @@ class App:
         if width > 1:
             self._fit_head(width - HEAD_PADDING)
 
+    def _cards_fitted(self, _event: tk.Event) -> None:
+        """What the canvas can reach is whatever the sections ask for, however they changed."""
+        self._cards_canvas.configure(scrollregion=self._cards_canvas.bbox("all"))
+
+    def _show_cards_bar(self, needed: bool) -> None:
+        """The bar stands only when there is something to reach: a bar that never moves is
+        a strip of the window doing nothing."""
+        if needed and self._cards_bar.winfo_manager() != "grid":
+            self._cards_bar.grid(row=0, column=1, sticky="ns")
+        elif not needed and self._cards_bar.winfo_manager() == "grid":
+            self._cards_bar.grid_forget()
+
+    def _wheel_cards(self, event: tk.Event) -> None:
+        """The wheel moves the sections, wherever on them it lands. macOS reports a notch
+        as 1 unit and Windows as 120; X11 sends buttons 4 and 5."""
+        if event.delta:
+            notches = -event.delta / (1 if sys.platform == "darwin" else 120)
+        else:
+            notches = -1 if event.num == 4 else 1
+        self._cards_canvas.yview_scroll(int(notches) * WHEEL_NOTCH, "units")
+
     def _fit_window(self) -> None:
         self.root.update_idletasks()
         screen = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
@@ -1592,20 +1692,32 @@ class App:
         # what decides whether the buttons stand beside the card or under it.
         self._fit_head(width - HEAD_PADDING)
         width = min(max(self.root.winfo_reqwidth(), min(MIN_WIDTH, room[0])), room[0])
-        # A section opened past the bottom of the screen is kept as it is: the window is
-        # dragged up and down to read what hangs past an edge, which is the only way two
-        # sections can be open at once on a small screen.
-        height = max(self.root.winfo_reqheight(), min(MIN_HEIGHT, room[1]))
+        # The sections ask for as much height as they need and the window asks for the
+        # same, but never past the screen: a window taller than the screen loses its
+        # buttons, and on Windows 10 it cannot be dragged far enough up to get them back.
+        # What does not fit is scrolled instead of cut away.
+        fixed = self._head.winfo_reqheight() + self._controls.winfo_reqheight()
+        need = self._cards.winfo_reqheight()
+        height = min(max(fixed + need, min(MIN_HEIGHT, room[1])), room[1])
+        self._show_cards_bar(need > height - fixed)
         if (width, height) == (self.root.winfo_width(), self.root.winfo_height()):
             return
         self.root.minsize(min(MIN_WIDTH, width), min(MIN_HEIGHT, height))
         if self._placed:
-            self.root.geometry(f"{width}x{height}")
-            return
-        self._placed = True
-        x = max(0, (screen[0] - width) // 2)
-        y = max(0, (screen[1] - height) // 2)
-        self.root.geometry(f"{width}x{height}+{x}+{y}")
+            spec = f"{width}x{height}+{self.root.winfo_x()}+{self.root.winfo_y()}"
+        else:
+            self._placed = True
+            x = max(0, (screen[0] - width) // 2)
+            y = max(0, (screen[1] - height) // 2)
+            spec = f"{width}x{height}+{x}+{y}"
+        self.root.geometry(spec)
+        # Tk maps a window at the size its widgets asked for, whatever size was asked
+        # for before the map: on a screen narrower than the window wants, that size is
+        # the wider one, and the window snaps back to it. Asked again once the map has
+        # been done, the size holds.
+        self.root.update_idletasks()
+        if (self.root.winfo_width(), self.root.winfo_height()) != (width, height):
+            self.root.geometry(spec)
 
     def _take_system_bar(self) -> None:
         """Take the system bar away, where Tk can do it and leave the window managed.
@@ -1815,7 +1927,7 @@ class App:
                 if entry.is_dir():
                     if target.is_dir() and any(target.iterdir()) and not self.force_var.get():
                         self._append(
-                            f"ERROR: a file of the same name already exists: {target} holds a story. "
+                            f"ERROR: {OVERWRITE}: {target} holds a story. "
                             "Tick the overwrite box to replace it"
                         )
                         return False
@@ -2562,11 +2674,10 @@ class App:
             self._append(f"{label} is not installed: it will be asked for again when the story is saved")
 
     def _rebuild_speech(self) -> None:
-        """The two audio cards are built out of the window's words, so a new language
+        """The audio columns are built out of the window's words, so a new language
         means building them again rather than re-labelling every box in them."""
         self.speech._close()
-        for card in (self.speech.cards_card, self.speech.reading_card):
-            self.cards.remove(card)
+        self.cards.remove(self.speech.advanced)
         self.speech = Speech(self, self.speech_frame)
 
     def _show_crop(self) -> None:
@@ -2721,11 +2832,16 @@ class App:
             self.crop_var.get(), images.CROP_FOCUS["center"]
         )
 
-    def _wheel_crop(self, event: tk.Event) -> None:
-        """The wheel enlarges the cover. macOS reports a notch as 1 unit and Windows
-        as 120; X11 sends buttons 4 and 5, which are bound on their own."""
-        notches = event.delta / (1 if sys.platform == "darwin" else 120)
-        self._zoom_crop(1 - notches * 0.25)
+    def _wheel_crop(self, event: tk.Event, factor: float | None = None) -> str:
+        """The wheel enlarges the cover, and stops there: the picture stands in sections
+        the wheel moves, and a notch on the picture is not a notch on them. macOS reports
+        a notch as 1 unit and Windows as 120; X11 sends buttons 4 and 5, which are bound
+        on their own."""
+        if factor is None:
+            notches = event.delta / (1 if sys.platform == "darwin" else 120)
+            factor = 1 - notches * 0.25
+        self._zoom_crop(factor)
+        return "break"
 
     def _zoom_crop(self, factor: float) -> None:
         # A wheel notch scales the zoom, and zero scales to zero: from the whole cover
@@ -2772,11 +2888,19 @@ class App:
         self.log_window.lift(self.root)
 
     def _show_report(self) -> None:
-        """Two lines at the top of the window, on the line the two folders are written
-        on: how the last round ended, and the first thing that stopped it."""
+        """Two lines at the bottom right of the window, on the line the overwrite box
+        stands on: how the last round ended, and the first thing that stopped it.
+
+        An overwrite is the one failure the window answers in its own words. The log's
+        line names the folder and both ways out of it; what the user needs here is the
+        tick, said once, in the language the window is written in.
+        """
         if self._last_report is None:
             return
         code, count, first = self._last_report
+        if first.startswith(OVERWRITE):
+            self._report_line.configure(text=self.t("report_overwrite"), foreground=ALERT)
+            return
         words = self.t("report_done") if code == 0 else self.t("report_failed").format(errors=count)
         self._report_line.configure(
             text=f"{words}\n{first}" if first else words, foreground=INK if code == 0 else ALERT
@@ -2842,6 +2966,33 @@ class App:
         engine, install = self._speech()
         announce = replace(self.announce(), engine=engine)
         dropped = sorted(self.dropped)
+        drop = ",".join(str(number) for number in dropped) if dropped else None
+        # A cover the window looked up stands in a folder of its own that goes with the
+        # window. The command line asks the converter for the same search, instead of
+        # pointing at a picture that will not be there when the words are typed.
+        found = cover is not None and self._cover_dir is not None and cover.is_relative_to(self._cover_dir)
+        self._append(
+            "$ "
+            + " ".join(
+                command_line(
+                    source,
+                    out_dir,
+                    force=force,
+                    announce=announce,
+                    cover=None if found else cover,
+                    find_cover=found,
+                    drop=drop,
+                    cut=self.cut,
+                    fmt=self.format_var.get(),
+                    crop=self.crop_var.get() or "center",
+                    zoom=self._crop_zoom_value,
+                    focus=self._crop_focus,
+                    negative=self.negative_var.get(),
+                    captions=self.captions_wanted(),
+                )
+            ),
+            counted=False,
+        )
         threading.Thread(
             target=self._run,
             args=(
@@ -2851,7 +3002,7 @@ class App:
                 announce,
                 install,
                 cover,
-                ",".join(str(number) for number in dropped) if dropped else None,
+                drop,
                 self.cut,
                 self.format_var.get(),
                 self.crop_var.get() or "center",
@@ -3662,18 +3813,19 @@ class Options(Settings):
 class Speech(Settings):
     """Everything about the audio that is not said on the window's own Audio card.
 
-    Two cards folded inside that card, because a card and a chapter are read
-    differently: one says a few words, the other is a page of prose, and each gets its
-    own voice, reference clip, device, speed and expressiveness. Every reading box
-    starts at "Same as the cards", so a book is read with the cards' settings until one
-    is changed. The engine is one choice for both cards, and it is made on the Audio
-    card itself: these two configure the engine that card names.
+    One frame titled Advanced folded inside that card, holding two columns, because a
+    card and a chapter are read differently: one says a few words, the other is a page
+    of prose, and each gets its own voice, reference clip, device, speed and
+    expressiveness. Every reading box starts at "Same as the cards", so a book is read
+    with the cards' settings until one is changed. The engine is one choice for both
+    columns, and it is made on the Audio card itself: these configure the engine that
+    card names.
 
-    The voices these cards read with are downloaded from here - a Piper voice, a Coqui
-    model, Chatterbox's model; the engine they belong to is installed where it is
+    The voices these columns read with are downloaded from here - a Piper voice, a
+    Coqui model, Chatterbox's model; the engine they belong to is installed where it is
     chosen, and the Python it runs on is written in the options.
     A box the chosen engine has nothing to do with is greyed out rather than taken
-    away, so the cards keep their shape when the engine changes.
+    away, so the two columns keep their shape when the engine changes.
     """
 
     # The rows each engine can answer for. `auto` gets the voice downloads because
@@ -3702,20 +3854,25 @@ class Speech(Settings):
         self._answered = 0
         self._spoken = ""
 
-        # Side by side, one beside the other: the two answer the same questions about
-        # two readings of the same book, so they are read across rather than scrolled
-        # down. One fold button, at their right end, opens and shuts both.
+        # One frame titled Advanced, with its own fold button. The two readings of the
+        # same book still answer the same questions side by side, so they are read
+        # across rather than scrolled down; what changed is that they are two columns of
+        # one frame rather than two cards, which had to be folded one after the other.
         self.grid.columnconfigure(0, weight=1)
-        self.grid.columnconfigure(1, weight=1)
-        self.cards_card = app._card(self.grid, "speech_tab_cards", row=0, column=0)
-        self.reading_card = app._card(self.grid, "speech_tab_reading", row=0, column=1)
-        self.cards_card.grid_configure(padx=(0, 6))
-        self.reading_card.grid_configure(padx=(6, 0))
-        self.cards_card.mark.grid_remove()
-        self.cards_card.fold = self._fold_both
-        self.reading_card.fold = self._fold_both
-        cards = self.cards_card.body
-        reading = self.reading_card.body
+        self.advanced = app._card(self.grid, "speech_advanced", sticky="ew")
+        self.advanced.grid_configure(columnspan=2)
+        columns = ttk.Frame(self.advanced.body)
+        columns.grid(sticky="ew")
+        columns.columnconfigure(0, weight=1, uniform="audio")
+        columns.columnconfigure(1, weight=1, uniform="audio")
+        self.cards_head = ttk.Label(columns, text=app.t("speech_tab_cards"))
+        self.cards_head.grid(row=0, column=0, sticky="w", padx=(0, 6))
+        self.reading_head = ttk.Label(columns, text=app.t("speech_tab_reading"))
+        self.reading_head.grid(row=0, column=1, sticky="w", padx=(6, 0))
+        cards = self.cards_column = ttk.Frame(columns)
+        cards.grid(row=1, column=0, sticky="nsew", padx=(0, 6), pady=(4, 0))
+        reading = self.reading_column = ttk.Frame(columns)
+        reading.grid(row=1, column=1, sticky="nsew", padx=(6, 0), pady=(4, 0))
         cards.columnconfigure(1, weight=1)
         reading.columnconfigure(1, weight=1)
 
@@ -3799,18 +3956,6 @@ class Speech(Settings):
         ):
             self._watch(box)
         self._show_engine()
-
-    def _fold_both(self) -> None:
-        """One button for the pair: the card's voice and the book's are chosen together,
-        so the two cards open and shut together rather than one hiding the other."""
-        if self.cards_card.open:
-            self.cards_card.close()
-            self.reading_card.close()
-            return
-        self.cards_card.open_body()
-        self.reading_card.open_body()
-        if not self.app._maximised:
-            self.app._fit_window()
 
     def _watch(self, box: tk.Widget) -> None:
         """A box in these cards is the answer, not a draft: the story is written with

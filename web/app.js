@@ -1,5 +1,6 @@
 import { CUT_LEVELS, cutChoices, extractBook, languageSample, normalizePath } from "./daisy.js";
 import { buildDaisyZip } from "./daisy2.js";
+import { buildDaisy3Zip } from "./daisy3.js";
 import {
   CARD_NUMBER_PLACE,
   CARD_PLACES,
@@ -139,7 +140,7 @@ let pauseAfter = "chapter";
 let format = "telmi";
 // The two outputs a player is handed as audio alone: no cover to frame, no card to
 // letter, no story graph to test. The desktop app names the same pair.
-const NO_CARDS = ["mp3", "daisy2"];
+const NO_CARDS = ["mp3", "daisy2", "daisy3"];
 // Where the frame sits over the cover and how far it is enlarged. `focus` stays
 // null until the user drags the frame somewhere of their own; until then the frame
 // sits on the middle of the cover.
@@ -1060,33 +1061,35 @@ async function buildPack() {
         })
       : format === "daisy2"
         ? await buildDaisyZip(entries, progress, { cut, drop: [...dropped], version: VERSION })
-        : await buildStoryZip(entries, silentMp3, progress, {
-            pack: source.name,
-            cover,
-            zoom,
-            focus,
-            cut,
-            drop: [...dropped],
-            player: format,
-            // The plain Lunii screen has no colour: its cards go to its own sixteen
-            // greys. A commercial `.pk` keeps each picture's own sixteen colours.
-            style: format === "lunii" ? "bw" : "colour",
-            negative,
-            contrast,
-            luminosity,
-            captions: captionsOn(),
-            cardTitle: cards.title,
-            cardNumberAt: cards.numberAt,
-            cardTitleAt: cards.titleAt,
-            t: (key) => t(key),
-            cardLabel,
-            cardAudio: spoken,
-            cardAudioSource: cards.audio,
-            cardSeconds: cards.seconds,
-            autoplay,
-            pauseAfter,
-            chapterWords: chapterWords(cardLanguage()),
-          });
+        : format === "daisy3"
+          ? await buildDaisy3Zip(entries, progress, { cut, drop: [...dropped], version: VERSION })
+          : await buildStoryZip(entries, silentMp3, progress, {
+              pack: source.name,
+              cover,
+              zoom,
+              focus,
+              cut,
+              drop: [...dropped],
+              player: format,
+              // The plain Lunii screen has no colour: its cards go to its own sixteen
+              // greys. A commercial `.pk` keeps each picture's own sixteen colours.
+              style: format === "lunii" ? "bw" : "colour",
+              negative,
+              contrast,
+              luminosity,
+              captions: captionsOn(),
+              cardTitle: cards.title,
+              cardNumberAt: cards.numberAt,
+              cardTitleAt: cards.titleAt,
+              t: (key) => t(key),
+              cardLabel,
+              cardAudio: spoken,
+              cardAudioSource: cards.audio,
+              cardSeconds: cards.seconds,
+              autoplay,
+              pauseAfter,
+              chapterWords: chapterWords(cardLanguage()),
+            });
 
   // One archive, for the player chosen: a Lunii takes the STUdio form of the same
   // story, or the layout its card keeps itself; the Flam launcher imports the Telmi

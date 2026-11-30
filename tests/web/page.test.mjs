@@ -9,6 +9,7 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const html = await readFile(`${ROOT}web/index.html`, "utf8");
 const js = await readFile(`${ROOT}web/app.js`, "utf8");
+const { UI } = await import("../../web/i18n.js");
 
 /** Where something first appears in the page, as a position in its text. */
 function at(needle) {
@@ -51,7 +52,7 @@ test("the fields a pack with no pictures has nothing to answer for are put away"
     ["cards-text-row", "cardsTextRow"],
     ["test", "testButton"],
   ];
-  assert.ok(js.includes('const NO_CARDS = ["mp3", "daisy2"];'), "the two packs of audio alone are not named");
+  assert.ok(js.includes('const NO_CARDS = ["mp3", "daisy2", "daisy3"];'), "the packs of audio alone are not named");
   for (const [id, name] of rows) {
     assert.ok(html.includes(`id="${id}"`), `the page has no #${id} to put away`);
     assert.ok(
@@ -106,4 +107,25 @@ test("the card audio has a button to hear one card beside it", () => {
     js.includes('cardTestButton.disabled = cards.audio === "off" || !source'),
     "a silent card, and a pack that was never opened, have no card to hear",
   );
+});
+
+test("the header's name is the release page its version came from", async () => {
+  const link = html.match(/<a class="home" href="([^"]+)"\s*>([\s\S]*?)<\/a\s*>/);
+  assert.ok(link, "the header's name is not a link");
+  assert.equal(link[1], "https://github.com/berthy456/daisy-convertor/releases/latest");
+  assert.ok(link[2].includes("daisy-convertor"), "the name is what is linked");
+  assert.ok(link[2].includes('class="mark"'), "so is the mark beside it");
+  assert.ok(at('<span class="version">') > link.index + link[0].length, "the version stands beside the link, not inside it");
+
+  const css = await readFile(`${ROOT}web/style.css`, "utf8");
+  assert.ok(css.includes("header h1 a {"), "the link is not styled as part of the header");
+  assert.ok(css.includes("color: inherit"), "it is not dyed the usual link colour");
+  assert.ok(css.includes("header h1 a:hover"), "nothing says it can be followed");
+});
+
+test("the opening text names the packs the page reads, and not the epub it reads badly", () => {
+  const opening = `${UI.en.tagline} ${UI.en.drop_title} ${UI.en.drop_hint}`.toLowerCase();
+  assert.ok(!opening.includes("epub"), "an epub is accepted, but the page is not good at reading one");
+  assert.ok(opening.includes("daisy"), "a DAISY audiobook pack is what the page is for");
+  assert.ok(opening.includes("telmi"), "a story pack this converter wrote is read back in");
 });

@@ -682,6 +682,10 @@ def clamp_zoom(value: float) -> float:
     return min(max(MIN_ZOOM, float(value)), MAX_ZOOM)
 
 
+def clamp_focus(value: float) -> float:
+    return min(max(0.0, float(value)), 1.0)
+
+
 def _rgb(value: tuple[int, int, int] | int) -> tuple[int, int, int]:
     """The black-and-white palette holds its greys as one number; ffmpeg and Tk want three."""
     return value if isinstance(value, tuple) else (value, value, value)
@@ -737,7 +741,7 @@ def crop_view(mode: str = "center", zoom: float = 1.0, focus: Sequence[float] | 
     return {
         "crop": mode,
         "zoom": clamp_zoom(zoom),
-        "focus": list(focus) if focus else None,
+        "focus": [clamp_focus(v) for v in focus] if focus else None,
     }
 
 

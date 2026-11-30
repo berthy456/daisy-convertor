@@ -17,9 +17,9 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 
-from tkinter import ttk
+from tkinter import font as tkfont, ttk
 
-from daisy2telmi import covers, gui, images, settings
+from daisy2telmi import covers, gui, i18n, images, settings
 from daisy2telmi.detector import DaisyPackError
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -174,6 +174,51 @@ def test_the_version_sits_beside_the_name_it_versions(app: gui.App) -> None:
     version = bar.coords(items[gui.__version__])
     assert version[0] > name[0], "the version follows the name"
     assert version[1] == name[1], "on the name's own line"
+
+
+def test_the_banner_is_a_link_to_the_release_it_versions(app: gui.App, monkeypatch) -> None:
+    """The name and the version beside it are the release page they came from."""
+    opened: list[str] = []
+    monkeypatch.setattr(gui, "open_url", opened.append)
+    app.root.update()
+    bar = app.bar
+    items = {bar.itemcget(item, "text"): item for item in _bar_items(app, "text")}
+    name = items[app.t("app_title")]
+    version = items[gui.__version__]
+    assert "link" in bar.gettags(name) and "link" in bar.gettags(version), "both words are links"
+    assert bar.itemcget(name, "underline"), "the name reads as one"
+
+    x, y = (int(value) for value in bar.coords(name))
+    bar.event_generate("<Enter>", x=x, y=y)
+    app.root.update()
+    assert bar.cget("cursor") == "hand2", "the pointer says so too"
+
+    bar.event_generate("<ButtonRelease-1>", x=x, y=y)
+    app.root.update()
+    assert opened == [gui.RELEASE_URL]
+
+
+def test_holding_the_banner_moves_the_window_instead(app: gui.App, monkeypatch) -> None:
+    """Where the block stands in for a system bar, the same press that could open the
+    release page is what moves the window."""
+    opened: list[str] = []
+    moved: list[str] = []
+    monkeypatch.setattr(gui, "open_url", opened.append)
+    monkeypatch.setattr(app.root, "geometry", lambda spec="": moved.append(spec))
+    app.root.update()
+    bar = app.bar
+    bar.frameless = True
+    bar.redraw()
+    name = next(item for item in _bar_items(app, "text") if bar.itemcget(item, "text") == app.t("app_title"))
+    x, y = (int(value) for value in bar.coords(name))
+
+    bar.event_generate("<Enter>", x=x, y=y)
+    bar.event_generate("<ButtonPress-1>", x=x, y=y)
+    bar.event_generate("<B1-Motion>", x=x + 30, y=y + 30)
+    bar.event_generate("<ButtonRelease-1>", x=x + 30, y=y + 30)
+    app.root.update()
+    assert moved and moved[-1].startswith("+"), "the name moved the window"
+    assert opened == [], "and opened nothing"
 
 
 def test_the_bar_controls_stand_at_its_right_edge(app: gui.App, monkeypatch) -> None:
@@ -343,10 +388,43 @@ def test_the_book_is_picked_with_a_button(app: gui.App) -> None:
 
 
 def test_the_pick_button_carries_the_book_s_mark(app: gui.App) -> None:
-    """The book's own mark, so the button is read without its words."""
+    """The book's own mark, so the button is read without its words. It is the size the
+    window asked for: the height of a line of those words."""
     mark = app._pick_marks["book"]
-    assert (mark.width(), mark.height()) == (gui.PICK_MARK, gui.PICK_MARK)
+    assert (mark.width(), mark.height()) == (app._pick_mark_size,) * 2
+    assert app._pick_mark_size in gui.PICK_MARK_SIZES
     assert app._labels["browse_zip"].cget("image") == (str(mark),)
+
+
+def test_every_mark_size_the_window_can_ask_for_is_shipped(app: gui.App) -> None:
+    """The mark size comes from the words the window draws, which differ between screens,
+    so every size the window can pick has to be a file the package carries."""
+    for side in gui.PICK_MARK_SIZES:
+        for name in gui.PICK_MARKS:
+            photo = app._mark_photo(side, f"pick-{name}")
+            assert photo is not None, f"no {side}-pixel {name} mark"
+            assert (photo.width(), photo.height()) == (side, side)
+
+
+def test_the_mark_is_not_a_different_height_from_the_words_beside_it(app: gui.App) -> None:
+    """Tk draws words from points, which a Retina screen doubles, and never scales a photo
+    image, so a mark of one fixed size reads small and high beside them there. The size is
+    taken from the height of a line of words, so the two stay the same height."""
+    linespace = tkfont.nametofont("TkDefaultFont").metrics("linespace")
+    assert app._pick_mark_size - linespace <= 8, "the mark is not a block taller than the words"
+    assert linespace - app._pick_mark_size <= 6, "and it is not smaller than the line it stands in"
+
+
+def test_bigger_words_take_a_bigger_mark(app: gui.App) -> None:
+    """The mark is chosen from the words, not fixed: a screen that draws the words twice
+    as tall gets the bigger mark, which is what a Retina screen asks for."""
+    words = tkfont.nametofont("TkDefaultFont")
+    own = words.actual("size")
+    try:
+        words.configure(size=own * 2)
+        assert app._mark_size() == max(gui.PICK_MARK_SIZES)
+    finally:
+        words.configure(size=own)
 
 
 def test_the_two_marks_at_the_top_are_drawn_in_colour(app: gui.App) -> None:
@@ -367,7 +445,7 @@ def test_the_two_marks_at_the_top_are_drawn_in_colour(app: gui.App) -> None:
 
 def test_the_machine_is_picked_under_the_book(app: gui.App) -> None:
     """Which machine the story is made for is asked for on the line under the button that
-    opens the book, its mark under the book's mark, and the box is no wider than the
+    opens the book, its box standing under the language box, and no wider than the
     longest name it holds."""
     app.root.geometry("1300x700")
     app.root.update()
@@ -375,8 +453,9 @@ def test_the_machine_is_picked_under_the_book(app: gui.App) -> None:
     assert app.t("browse_zip") == "Open a pack"
     assert app.format_box.master is button.master, "both stand on the window's top line"
     assert app.format_box.winfo_rooty() > button.winfo_rooty(), "the machine is the line under the book"
-    assert app.format_mark.cget("image") == (str(app._pick_marks["player"]),)
-    assert abs(app.format_mark.winfo_rootx() - button.winfo_rootx()) <= 8, "the two marks share an edge"
+    assert abs(app.format_box.winfo_rootx() - app.story_language_box.winfo_rootx()) <= 2, (
+        "the two boxes share an edge"
+    )
     longest = max(len(name) for name in app.format_box["values"])
     assert int(app.format_box.cget("width")) == longest, "the box is as wide as its own names"
 
@@ -672,14 +751,14 @@ def test_the_window_reads_the_converter_s_own_errors(app: gui.App) -> None:
 
     handler = gui.attach_log_handler(app)
     try:
-        cli.log.error("a file of the same name already exists: %s holds a story", "story")
+        cli.log.error("%s: %s holds a story", cli.OVERWRITE, "story")
         app._drain()
     finally:
         logging.getLogger("daisy2telmi").removeHandler(handler)
 
     assert app._errors, "the converter's error was counted"
     app._report(2)
-    assert "already exists" in app._report_line.cget("text")
+    assert app._report_line.cget("text") == app.t("report_overwrite")
 
 
 def test_a_launch_with_only_a_verbosity_flag_opens_the_window(monkeypatch) -> None:
@@ -835,6 +914,7 @@ def test_the_last_line_asks_in_the_order_the_work_is_done(app: gui.App) -> None:
     """A look at the story before it is written, the settings, then the button that writes
     it, with the wheel at the line's right end. Whether an old story may be replaced reads
     on the line under, where it takes no room from the rest."""
+    app.root.update()
     line = app.save_button.master
     columns = [
         int(w.grid_info()["column"]) for w in (app.test_button, app.options_button, app.save_button)
@@ -844,7 +924,7 @@ def test_the_last_line_asks_in_the_order_the_work_is_done(app: gui.App) -> None:
     assert int(app.force_box.grid_info()["row"]) > int(app.save_button.grid_info()["row"]), (
         "the overwrite reads under the line it belongs to"
     )
-    assert int(line.grid_info()["row"]) > int(app.audio_card.master.grid_info()["row"]), (
+    assert line.winfo_rooty() >= app._cards_canvas.winfo_rooty() + app._cards_canvas.winfo_height(), (
         "the line stands under the cards it follows"
     )
 
@@ -924,8 +1004,8 @@ def test_a_clean_round_says_there_was_nothing_to_report(app: gui.App) -> None:
     assert not app.log_view.tag_ranges("error")
 
 
-def test_the_log_is_a_window_of_its_own_behind_a_button(app: gui.App) -> None:
-    """The settings window has no room left for a page of log lines: the log is asked for."""
+def test_the_journal_is_a_window_of_its_own_behind_a_button(app: gui.App) -> None:
+    """The settings window has no room left for a page of log lines: the journal is asked for."""
     head = app._paths_line.master
     assert app.log_button.master in head.grid_slaves(), "its button stands at the top of the window"
     assert not app.log_window.winfo_viewable(), "the log window starts shut"
@@ -938,14 +1018,75 @@ def test_the_log_is_a_window_of_its_own_behind_a_button(app: gui.App) -> None:
     assert app.log_view.get("1.0", "end").strip(), "what it wrote before it opened is still there"
 
 
-def test_the_last_round_is_written_at_the_top_of_the_window(app: gui.App) -> None:
-    """Two lines beside the pack name carry the answer, so a run is read without opening
-    the log: how it ended, then the first thing that stopped it."""
+def test_the_button_names_the_window_it_opens(app: gui.App) -> None:
+    """The button and the window carry the same word, and it says what the window holds:
+    a journal of the run. The English one stopped saying just "Log"."""
+    assert app.log_button.cget("text") == app.t("log") == app.log_window.title()
+    assert i18n.UI["en"]["log"] == "Journal"
+
+
+def _quiet_run(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A Save that reaches no converter at all: the round still opens and closes."""
+
+    def quiet(*_args, **_kwargs):
+        return 0
+
+    handler = gui.attach_log_handler(app)
+    monkeypatch.setattr(gui, "convert", quiet)
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    try:
+        app._start()
+        for _ in range(100):
+            app._drain()
+            if "REPORT:" in app.log_view.get("1.0", "end"):
+                break
+            time.sleep(0.05)
+    finally:
+        logging.getLogger("daisy2telmi").removeHandler(handler)
+    return next(line for line in app.log_view.get("1.0", "end").splitlines() if line.startswith("$ "))
+
+
+def test_the_journal_writes_the_command_that_runs_the_same_conversion(app: gui.App, tmp_path, monkeypatch) -> None:
+    """The window's settings are the converter's flags: the line is written so it can be
+    typed into a terminal, and a run repeated without the window."""
+    app.format_var.set("lunii")
+    typed = _quiet_run(app, tmp_path, monkeypatch)
+    assert str(tmp_path / "pack.zip") in typed
+    assert str(tmp_path / "out") in typed
+    assert "--format lunii" in typed
+    assert app.log_view.tag_ranges("detail"), "the command is drawn as fine print"
+
+
+def test_a_cover_the_window_picked_travels_on_the_command_line(app: gui.App, tmp_path, monkeypatch) -> None:
+    own = tmp_path / "my cover.jpg"
+    own.write_bytes(b"JPG")
+    app.cover_var.set(str(own))
+    typed = _quiet_run(app, tmp_path, monkeypatch)
+    assert f'--cover "{own}"' in typed, "the space is quoted, or the path arrives as two words"
+
+
+def test_a_cover_the_window_found_is_asked_for_as_a_search(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A looked-up cover stands in a folder of its own that goes with the window. The
+    command line asks for the same search, not for a file that will not be there."""
+    app._cover_dir = tmp_path / "found"
+    app._cover_dir.mkdir()
+    (app._cover_dir / "cover-1.jpg").write_bytes(b"JPG")
+    app.cover_var.set(str(app._cover_dir / "cover-1.jpg"))
+    typed = _quiet_run(app, tmp_path, monkeypatch)
+    assert "--find-cover" in typed
+    assert "cover-1.jpg" not in typed
+
+
+def test_the_last_round_is_written_at_the_bottom_of_the_window(app: gui.App) -> None:
+    """Two lines carry the answer, so a run is read without opening the log: how it ended,
+    then the first thing that stopped it."""
     app._append("ERROR: no such pack: /tmp/never.zip")
     app._report(1)
-    top = app._report_line.cget("text")
-    assert app.t("report_failed").format(errors=1) in top
-    assert "no such pack" in top, "the second line says what stopped it"
+    shown = app._report_line.cget("text")
+    assert app.t("report_failed").format(errors=1) in shown
+    assert "no such pack" in shown, "the second line says what stopped it"
     assert str(app._report_line.cget("foreground")) == gui.ALERT
 
     app._clear_log()
@@ -954,9 +1095,30 @@ def test_the_last_round_is_written_at_the_top_of_the_window(app: gui.App) -> Non
     assert str(app._report_line.cget("foreground")) == gui.INK
 
 
-def test_the_report_line_stands_on_the_folder_line(app: gui.App) -> None:
-    assert app._report_line.master is app._paths_line.master
-    assert app._report_line.grid_info()["row"] == app._paths_line.grid_info()["row"]
+def test_an_overwrite_is_answered_by_the_two_lines_that_fix_it(app: gui.App) -> None:
+    """The log keeps the folder and both ways out of it. The window's own line says only
+    the tick, once, in the language the window is written in."""
+    app._append(f"ERROR: {gui.OVERWRITE}: /stories/Rachel holds a story, so nothing was written.")
+    app._report(2)
+    shown = app._report_line.cget("text")
+    assert shown == app.t("report_overwrite")
+    assert shown.count("\n") == 1, "two lines, and nothing beside them"
+    assert "/stories/Rachel" not in shown, "the folder is the log's to name"
+    assert str(app._report_line.cget("foreground")) == gui.ALERT
+
+
+def test_the_short_report_stands_at_the_bottom_right(app: gui.App) -> None:
+    """Under the buttons and their wheel, at their right end: the answer to a run is read
+    where the hand that started it is."""
+    app._append("ERROR: no such pack: /tmp/never.zip")
+    app._report(1)
+    app.root.update()
+    line, wheel = app._report_line, app.progress
+    assert line.master is app._controls, "it stands on the buttons' own line"
+    assert line.winfo_rooty() >= wheel.winfo_rooty() + wheel.winfo_height(), "under the buttons"
+    assert line.winfo_rootx() + line.winfo_width() >= wheel.winfo_rootx() + wheel.winfo_width(), (
+        "at their right end"
+    )
 
 
 def test_a_missing_pack_is_refused_before_any_work(app: gui.App) -> None:
@@ -1259,14 +1421,13 @@ def _speech_page(app: gui.App, engine: str | None = None) -> gui.Speech:
     """A speech panel of its own, so a test can name an engine without moving the
     window's own box: the engine itself is chosen on the Audio card.
 
-    Its two cards are taken back out of the window's card list, or a later language
+    Its Advanced frame is taken back out of the window's card list, or a later language
     change would relabel widgets this test has already destroyed.
     """
     if engine is not None:
         app.options["tts"] = engine
     page = gui.Speech(app, app.audio_card.body)
-    for card in (page.cards_card, page.reading_card):
-        app.cards.remove(card)
+    app.cards.remove(page.advanced)
     return page
 
 
@@ -1542,52 +1703,54 @@ def test_the_speech_page_greys_out_the_rows_the_engine_cannot_answer_for(app: gu
 
 def test_the_speech_page_has_one_page_for_the_cards_and_one_for_the_book(app: gui.App) -> None:
     page = _speech_page(app)
-    assert [page.cards_card.cget("text"), page.reading_card.cget("text")] == [
+    assert page.advanced.cget("text") == app.t("speech_advanced")
+    assert [page.cards_head.cget("text"), page.reading_head.cget("text")] == [
         app.t("speech_tab_cards"),
         app.t("speech_tab_reading"),
     ]
-    assert page.cards_card.master is page.grid
-    assert page.reading_card.master is page.grid
-    assert int(page.cards_card.grid_info()["column"]) < int(page.reading_card.grid_info()["column"])
+    assert page.advanced.master is page.grid
+    assert int(page.cards_column.grid_info()["column"]) < int(page.reading_column.grid_info()["column"])
     page.grid.destroy()
 
 
-def test_the_two_audio_cards_stand_side_by_side(app: gui.App) -> None:
-    """The two cards answer the same questions about two readings of one book, so they
+def test_the_two_audio_columns_stand_side_by_side(app: gui.App) -> None:
+    """The two columns answer the same questions about two readings of one book, so they
     stand beside each other and are read across, not scrolled down."""
     page = app.speech
     app.root.geometry("1300x700")
     app.audio_card.toggle()
+    page.advanced.toggle()
     app.root.update()
-    assert page.cards_card.winfo_rooty() == page.reading_card.winfo_rooty()
-    assert page.cards_card.winfo_rootx() < page.reading_card.winfo_rootx()
-    assert abs(page.cards_card.winfo_width() - page.reading_card.winfo_width()) <= 8
-    assert page.cards_card.winfo_width() + page.reading_card.winfo_width() > page.grid.winfo_width() - 60
+    assert page.cards_column.winfo_rooty() == page.reading_column.winfo_rooty()
+    assert page.cards_column.winfo_rootx() < page.reading_column.winfo_rootx()
+    assert abs(page.cards_column.winfo_width() - page.reading_column.winfo_width()) <= 8
+    total = page.cards_column.winfo_width() + page.reading_column.winfo_width()
+    assert total > page.advanced.body.winfo_width() - 60
 
 
-def test_the_two_audio_cards_fold_inside_the_audio_card(app: gui.App) -> None:
+def test_the_advanced_frame_folds_inside_the_audio_card(app: gui.App) -> None:
     """The audio settings are part of the Audio card, so nothing covers the screen it
-    was opened from - and the pair folds under one button, at its right end."""
+    was opened from - and the two columns fold under the one button of one frame."""
     page = app.speech
     assert page.grid.master is app.speech_frame
     assert app.speech_frame.master is app.audio_card.body
-    assert page.cards_card.master is page.grid
-    assert page.reading_card.master is page.grid
+    assert page.advanced.master is page.grid
 
     app.audio_card.toggle()
     app.root.update()
-    assert not page.cards_card.mark.winfo_ismapped(), "the pair has one fold button"
-    assert page.reading_card.mark.winfo_ismapped()
+    assert not page.advanced.body.winfo_ismapped(), "the frame is shut until it is opened"
 
-    page.cards_card._press()
+    page.advanced._press()
     app.root.update()
-    assert page.cards_card.body.winfo_ismapped()
-    assert page.reading_card.body.winfo_ismapped(), "the card beside it opened with it"
+    assert page.advanced.body.winfo_ismapped()
+    assert page.cards_column.winfo_ismapped()
+    assert page.reading_column.winfo_ismapped()
 
-    page.reading_card._press()
+    page.advanced._press()
     app.root.update()
-    assert not page.cards_card.body.winfo_ismapped()
-    assert not page.reading_card.body.winfo_ismapped()
+    assert not page.advanced.body.winfo_ismapped()
+    assert not page.cards_column.winfo_ismapped()
+    assert not page.reading_column.winfo_ismapped()
 
 
 def test_a_box_in_the_two_cards_answers_as_it_changes(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -2373,6 +2536,7 @@ def test_the_window_offers_every_player(app: gui.App) -> None:
             "Merlin (beta)",
             "MP3 playlist",
             "DAISY 2.02",
+            "DAISY 3",
         ]
     )
 
@@ -2458,11 +2622,17 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
     )
     assert app.luminosity_box.winfo_rooty() == app.contrast_box.winfo_rooty()
     assert app.luminosity_box.winfo_rootx() > app.contrast_box.winfo_rootx()
-    assert app.negative_box.master is not side, "the negative belongs to the cover, not to the knobs"
-    beside = {w for w in _walk(side) if isinstance(w, ttk.Button)}
-    assert beside == {app.crop_zoom_out, app.crop_zoom_in, app.cover_search_button}, (
-        "the two zoom steps and the search the two words feed stand there"
+    assert app.negative_box.master is side, "the inversion stands with the knobs that change the picture"
+    assert app.negative_box.winfo_rooty() > app.cover_search_button.winfo_rooty(), (
+        "under the two words a search is made from"
     )
+    beside = {w for w in _walk(side) if isinstance(w, (ttk.Button, ttk.Checkbutton))}
+    assert beside == {
+        app.crop_zoom_out,
+        app.crop_zoom_in,
+        app.cover_search_button,
+        app.negative_box,
+    }, "the two zoom steps, the search the two words feed and the inversion stand there"
     assert app.cover_search_button.master.master is side, "the words and their button stand on the same column"
 
 
@@ -2589,18 +2759,81 @@ def test_opening_a_card_keeps_the_other_cards_open(app: gui.App) -> None:
     assert app.display_card.open and app.audio_card.open and app.chapters_card.open
 
 
-def test_a_window_taller_than_the_screen_is_kept(app: gui.App, monkeypatch) -> None:
-    """The window is given the height its open sections need, and is dragged to read
-    what hangs past an edge."""
+def test_sections_taller_than_the_screen_are_scrolled_not_cut(app: gui.App, monkeypatch) -> None:
+    """The window stops at the edge of the screen and the sections move inside it. A
+    window taller than the screen loses the buttons at its bottom, and on Windows 10 it
+    cannot be dragged far enough up to bring them back."""
     asked: list[str] = []
     monkeypatch.setattr(app.root, "geometry", lambda spec="": asked.append(spec))
-    monkeypatch.setattr(app.root, "winfo_reqheight", lambda: 4000)
+    monkeypatch.setattr(app._cards, "winfo_reqheight", lambda: 4000)
 
     app._fit_window()
 
     width, height = asked[-1].split("+")[0].split("x")
-    assert int(height) == 4000, "the window is not cut to the screen"
+    assert int(height) <= app.root.winfo_screenheight(), "the window never hangs past an edge"
     assert int(width) <= app.root.winfo_screenwidth()
+    assert app._cards_bar.winfo_manager() == "grid", "what does not fit is reached with the bar"
+
+
+def test_the_bar_stands_only_when_the_sections_do_not_fit(app: gui.App) -> None:
+    """A bar with nothing to reach is a strip of the window doing nothing."""
+    app.root.update()
+    assert app._cards_bar.winfo_manager() != "grid"
+
+
+def test_the_sections_stand_on_the_scrollable_body(app: gui.App) -> None:
+    """The three sections are one thing the wheel moves, and the buttons are not part of
+    it: they stay at the bottom of the window however the sections are laid out."""
+    assert app.audio_card.master.master is app._cards_canvas
+    assert app.save_button.master.master is app.root
+
+
+def _open_every_card(app: gui.App) -> None:
+    """All three sections open: together they are taller than the window, so there is
+    something for the wheel to reach."""
+    for card in (app.audio_card, app.display_card, app.chapters_card):
+        if not card.open:
+            card.toggle()
+    app.root.update()
+
+
+def test_the_wheel_moves_the_sections(app: gui.App) -> None:
+    """One notch of the wheel moves the sections, wherever on them it lands. macOS
+    reports a notch as 1 unit, Windows as 120, and X11 as buttons 4 and 5."""
+    _open_every_card(app)
+    before = app._cards_canvas.yview()[0]
+    for notch in (
+        types.SimpleNamespace(delta=-1, num=0),
+        types.SimpleNamespace(delta=-120, num=0),
+        types.SimpleNamespace(delta=0, num=5),
+    ):
+        app._wheel_cards(notch)
+    app.root.update()
+    assert app._cards_canvas.yview()[0] > before, "a notch on each platform moves it down"
+
+    for notch in (
+        types.SimpleNamespace(delta=1, num=0),
+        types.SimpleNamespace(delta=120, num=0),
+        types.SimpleNamespace(delta=0, num=4),
+    ):
+        app._wheel_cards(notch)
+    app.root.update()
+    assert app._cards_canvas.yview()[0] == before, "and back up again"
+
+
+def test_the_wheel_on_the_cover_zooms_it_and_moves_nothing(app: gui.App) -> None:
+    """The picture is the one thing the wheel is meant to change under the pointer: a
+    notch on it is not a notch on the section it stands in."""
+    _open_every_card(app)
+    app._set_crop_zoom(0.5)
+    app.root.update()
+    zoomed = app._crop_zoom_value
+    app.crop_frame.event_generate(
+        "<Button-5>", x=app.crop_frame.winfo_width() // 2, y=app.crop_frame.winfo_height() // 2
+    )
+    app.root.update()
+    assert app._crop_zoom_value != zoomed, "the cover changed size"
+    assert app._cards_canvas.yview()[0] == 0.0, "the sections did not move"
 
 
 def test_the_window_is_dragged_by_the_space_around_its_fields(app: gui.App, monkeypatch) -> None:
@@ -2655,6 +2888,16 @@ def test_the_wheel_stands_as_tall_as_the_button_it_answers(app: gui.App) -> None
     assert app.progress.winfo_height() >= app.save_button.winfo_height()
     assert app.progress.winfo_y() >= app.save_button.winfo_y()
     assert app.progress.winfo_width() >= app.progress.winfo_reqwidth(), "the wheel is not squeezed away"
+
+
+def test_the_work_button_is_the_size_of_the_buttons_beside_it(app: gui.App) -> None:
+    """Three buttons of three sizes in one row read as three different kinds of thing.
+    The button that writes the story is told apart by its colour, not by being bigger."""
+    app.root.update()
+    heights = [app.test_button.winfo_height(), app.options_button.winfo_height(), app.save_button.winfo_height()]
+    widths = [app.test_button.winfo_width(), app.options_button.winfo_width(), app.save_button.winfo_width()]
+    assert max(heights) - min(heights) <= 2, "the three stand at one height"
+    assert max(widths) - min(widths) <= 2, "and at one width"
 
 
 def test_a_narrow_window_shrinks_the_gap_not_the_buttons(app: gui.App, monkeypatch) -> None:

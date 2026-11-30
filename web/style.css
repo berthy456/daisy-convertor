@@ -50,6 +50,19 @@ header h1 {
   letter-spacing: -0.01em;
 }
 
+/* The name is the project's own page: the release the version beside it came from. */
+header h1 a {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+header h1 a:hover {
+  text-decoration: underline;
+}
+
 /* The machine from the project's own icon, drawn in its own magenta. */
 header .mark {
   width: 1.6em;

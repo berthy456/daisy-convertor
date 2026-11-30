@@ -610,6 +610,7 @@ def test_crop_view_keeps_the_band_and_clamps_the_zoom() -> None:
     assert images.crop_view("top", -1)["zoom"] == images.MIN_ZOOM, "no zoom below the whole cover"
     assert images.crop_view("top", 99)["zoom"] == images.MAX_ZOOM
     assert images.crop_view("top", 2, [0, 1])["focus"] == [0, 1]
+    assert images.crop_view("top", 2, [1.6, -0.4])["focus"] == [1.0, 0.0], "the frame cannot leave the cover"
 
 
 @NO_FFMPEG

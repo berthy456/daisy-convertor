@@ -6,7 +6,7 @@
     <title>daisy-convertor — DAISY to Telmi, Lunii or Flam story converter</title>
     <meta
       name="description"
-      content="Convert a DAISY 2.02, DAISY 3 or EPUB audiobook pack into a Telmi, Lunii or Flam story, entirely in your browser."
+      content="Convert a DAISY 2.02 or DAISY 3 audiobook pack, or a Telmi, Lunii or Flam story, into a story for Telmi, Lunii, Flam or Merlin, entirely in your browser."
     />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./style.css" />
@@ -15,8 +15,10 @@
     <main>
       <header>
         <h1>
-          <img src="./icon.svg" alt="" class="mark" />daisy-convertor
-          <span class="version">1.6</span>
+          <a class="home" href="https://github.com/berthy456/daisy-convertor/releases/latest"
+            ><img src="./icon.svg" alt="" class="mark" />daisy-convertor</a
+          >
+          <span class="version">1.7</span>
         </h1>
         <p class="tagline" data-i18n="tagline"></p>
         <label class="lang">
@@ -72,6 +74,10 @@
           <label>
             <input type="radio" name="format" value="daisy2" />
             <span data-i18n="fmt_daisy2"></span>
+          </label>
+          <label>
+            <input type="radio" name="format" value="daisy3" />
+            <span data-i18n="fmt_daisy3"></span>
           </label>
         </div>
 

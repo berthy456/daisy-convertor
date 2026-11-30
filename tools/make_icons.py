@@ -38,7 +38,9 @@ PNGS = (("icon.png", 128), ("icon-112.png", 112), ("icon-64.png", 64), ("icon-16
 # The mark each pick button carries: the book, a folder of packs, the export folder,
 # the story-teller.
 PICKS = ("pick-book", "pick-folder", "pick-export", "pick-player")
-PICK_MARK = 18
+# Each size the window may draw a pick at; the window picks one by the height of a line
+# of its words, which is twice these on a Retina screen. See PICK_MARK_SIZES in gui.py.
+PICK_MARKS = (18, 22, 26)
 OUT = ROOT / "assets"
 
 # The .ico keeps small sizes as raw bitmaps, which every Windows shell reads, and
@@ -179,9 +181,10 @@ def main() -> int:
         (ASSETS / name).write_bytes(rasterise(size))
         print(f"wrote {ASSETS / name} ({size} px)")
     for name in PICKS:
-        png = ASSETS / f"{name}-{PICK_MARK}.png"
-        png.write_bytes(rasterise(PICK_MARK, OUT / f"{name}.svg"))
-        print(f"wrote {png} ({PICK_MARK} px)")
+        for side in PICK_MARKS:
+            png = ASSETS / f"{name}-{side}.png"
+            png.write_bytes(rasterise(side, OUT / f"{name}.svg"))
+            print(f"wrote {png} ({side} px)")
     write_ico(OUT / "icon.ico")
     write_icns(OUT / "icon.icns")
     return 0

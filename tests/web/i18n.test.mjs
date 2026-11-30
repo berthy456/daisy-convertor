@@ -80,6 +80,7 @@ test("no language is left in English by accident", () => {
     "fmt_flam",
     "fmt_merlin",
     "fmt_daisy2",
+    "fmt_daisy3",
     "cover_search_ddg",
     "cover_search_google",
     "crop_zoom",

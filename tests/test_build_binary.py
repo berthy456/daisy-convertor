@@ -28,13 +28,14 @@ def test_the_setup_is_named_for_the_version_the_app_reports() -> None:
     ("os_name", "expected"),
     [
         # A one-file exe unpacks its whole payload on every start, and a console
-        # build opens a terminal the GUI does not use.
-        ("win32", ["--onedir", "--windowed"]),
+        # build opens a terminal the GUI does not use. UPX is off there: the packer
+        # is what Smart App Control reads as a threat, and the build is unsigned.
+        ("win32", ["--onedir", "--windowed", "--noupx"]),
         ("darwin", ["--onefile", "--console"]),
         ("linux", ["--onefile", "--console"]),
     ],
 )
-def test_windows_gets_a_folder_and_no_console(monkeypatch: pytest.MonkeyPatch, os_name: str, expected: list[str]) -> None:
+def test_windows_gets_a_folder_no_console_and_no_packer(monkeypatch: pytest.MonkeyPatch, os_name: str, expected: list[str]) -> None:
     monkeypatch.setattr(sys, "platform", os_name)
     assert build_binary._mode_options() == expected
 

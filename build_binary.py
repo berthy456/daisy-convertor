@@ -323,15 +323,20 @@ def _build_installer(dist: Path) -> Path | None:
 
 
 def _mode_options() -> list[str]:
-    """Windows gets a folder and no console; everywhere else stays a single file.
+    """Windows gets a folder, no console and no UPX; everywhere else stays a single file.
 
     A one-file exe unpacks its whole payload — ffmpeg is most of it — into a
     temporary folder on every start, which took half a minute on a slow machine
     before the window appeared. A console build opens a terminal the GUI never
     uses, and a windowed build still writes to the terminal it was started from.
+
+    PyInstaller runs UPX whenever it finds one on PATH, and Windows is the one
+    platform where a packed binary is read as a threat: an unpacker stub in front
+    of the real code is what Smart App Control and antivirus engines flag, and an
+    unsigned build has nothing else to vouch for it.
     """
     if sys.platform == "win32":
-        return ["--onedir", "--windowed"]
+        return ["--onedir", "--windowed", "--noupx"]
     return ["--onefile", "--console"]
 
 
@@ -354,8 +359,8 @@ def main() -> int:
         *_mode_options(),
         "--name",
         "daisy-convertor",
-        # UPX rewrites the binaries it is given, and a rewritten ffmpeg is a ffmpeg
-        # that exits before it can say anything.
+        # On the platforms where UPX is still allowed to run: a rewritten ffmpeg is
+        # a ffmpeg that exits before it can say anything.
         "--upx-exclude",
         "ffmpeg",
         "--upx-exclude",

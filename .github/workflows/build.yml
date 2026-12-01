@@ -59,6 +59,13 @@ jobs:
         run: |
           python build_binary.py
           exit $LASTEXITCODE
+      # A runner that has UPX on its PATH gets a packed exe even when nothing asked
+      # for one, and a packed exe is what Smart App Control reads as a threat. The
+      # packer's own marker is the only trace it leaves, so this looks for it.
+      - name: Check the exe is not packed
+        run: |
+          $bytes = [IO.File]::ReadAllBytes("dist\daisy-convertor\daisy-convertor.exe")
+          if ([Text.Encoding]::ASCII.GetString($bytes) -match "UPX!") { Write-Error "the exe is UPX-packed"; exit 1 }
       # The setup.exe is what the user runs, so the test runs it and asks the app
       # it installed to convert a book.
       - name: Install it the way a user would

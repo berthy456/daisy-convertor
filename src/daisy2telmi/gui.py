@@ -3342,9 +3342,18 @@ class App:
         except tts.TtsError as exc:
             log.error("%s", exc)
             return
+        changed = False
         if built and not python:
             # The app built its own Python: the next run has to be told which one.
             self.options["python"] = str(built)
+            changed = True
+        version = tts.package_version(engine, built) if built else None
+        if version:
+            # The options page names the version it found, and this is the only moment
+            # the app knows which one it put there itself.
+            self.options["tts_versions"][engine] = version
+            changed = True
+        if changed:
             settings.save(self.options)
 
     def _book_language(self, source: Path, announce: Announce) -> str:
@@ -4120,7 +4129,10 @@ class Options(Settings):
     def _engine_answers(self, token: int, engine: str, python: str | None) -> None:
         states = {name: tts.available(name, python) for name in tts.PACKAGES}
         found = engine not in tts.PACKAGES or states[engine]
-        self.events.put(("engine", (token, states, found, found or tts.has_python(python))))
+        # The version comes out of the same probe that answered whether each engine is
+        # there, so naming it costs nothing on top.
+        versions = {name: tts.package_version(name, python) for name in tts.PACKAGES if states[name]}
+        self.events.put(("engine", (token, states, found, found or tts.has_python(python), versions)))
 
     def _install_engine(self, engine: str) -> None:
         """pip runs in the background: a neural engine is a gigabyte or more."""
@@ -4132,12 +4144,21 @@ class Options(Settings):
         self.app._install_answers(engine, language, notice)
         self.events.put(("installed", engine))
 
-    def _engine_text(self, found: bool, has_python: bool = True) -> str:
+    def _engine_label(self, name: str, versions: dict[str, str | None]) -> str:
+        """The engine's name, with the version it was installed at when one is known.
+
+        The version the machine answers with wins; the one the app wrote at install
+        time is what is left when the package cannot be asked about.
+        """
+        version = versions.get(name) or self.app.options["tts_versions"].get(name)
+        return f"{tts.LABELS[name]} {version}" if version else tts.LABELS[name]
+
+    def _engine_text(self, found: bool, has_python: bool, versions: dict[str, str | None]) -> str:
         engine = self.engine()
         if engine not in tts.PACKAGES:
             return self.app.t("speech_builtin")
         if found:
-            return self.app.t("speech_found").format(engine=tts.LABELS[engine])
+            return self.app.t("speech_found").format(engine=self._engine_label(engine, versions))
         if not has_python:
             return self.app.t("speech_no_python")
         return self.app.t("speech_missing").format(engine=tts.LABELS[engine])
@@ -4155,14 +4176,14 @@ class Options(Settings):
             return
         if kind != "engine":
             return
-        token, states, found, has_python = result
+        token, states, found, has_python, versions = result
         self._answered = token
         if token != self._probe:
             return  # an answer about a Python the user has already typed over
-        self.engine_state.configure(text=self._engine_text(found, has_python))
+        self.engine_state.configure(text=self._engine_text(found, has_python, versions))
         for name, button in self.install_buttons.items():
             if states[name]:
-                button.configure(text=self.app.t("speech_installed").format(engine=tts.LABELS[name]))
+                button.configure(text=self.app.t("speech_installed").format(engine=self._engine_label(name, versions)))
                 button.state(["disabled"])
             else:
                 button.configure(text=self.app.t("speech_install").format(engine=tts.LABELS[name]))

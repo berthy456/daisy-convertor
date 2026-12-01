@@ -117,6 +117,16 @@ def test_the_folder_the_last_file_list_ended_in_is_kept(tmp_path, monkeypatch) -
     assert settings.load()["last_dir"] == str(tmp_path / "books")
 
 
+def test_the_engine_versions_are_written_and_read_back(tmp_path, monkeypatch) -> None:
+    """The options page names the version each engine was installed at, off this file."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    options = settings.load()
+    options["tts_versions"]["piper"] = "1.4.2"
+    settings.save(options)
+    assert settings.load()["tts_versions"] == {"piper": "1.4.2"}
+    assert settings.DEFAULTS["tts_versions"] == {}, "the run wrote its own copy, not the defaults"
+
+
 def test_unknown_keys_are_ignored(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     settings.save(dict(settings.DEFAULTS, language="de", language_chosen=True, cover="nope"))

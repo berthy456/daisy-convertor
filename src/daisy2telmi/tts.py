@@ -448,25 +448,51 @@ def _speak_script(engine: str) -> Path:
 
 
 # Spawning a Python to look for a package is cheap but not free, and the options
-# page asks on every relabel.
-_package_cache: dict[tuple[str, str], bool] = {}
+# page asks on every relabel. The version travels in the same answer, so the page
+# can name it without asking that Python a second time.
+_package_cache: dict[tuple[str, str], tuple[bool, str | None]] = {}
 
 
-def _has_package(engine: str, exe: str | None) -> bool:
+def _package_state(engine: str, exe: str | None) -> tuple[bool, str | None]:
+    """Whether `exe` can speak with `engine`, and which version of it it holds.
+
+    find_spec only looks the package up: importing any of them pulls torch
+    or onnxruntime in, which is what asking costs. The runtime is looked up
+    the same way, because the engine package alone is not enough to speak with.
+    The version is read off the package's own metadata, which is what pip wrote
+    there, and is left out when the package has none.
+    """
     if not exe:
-        return False
+        return False, None
     key = (exe, engine)
     if key not in _package_cache:
-        # find_spec only looks the package up: importing any of them pulls torch
-        # or onnxruntime in, which is what asking costs. The runtime is looked up
-        # the same way, because the engine package alone is not enough to speak with.
         names = [MODULES[engine], *RUNTIMES.get(engine, ())]
-        probe = f"import importlib.util as u; print(all(u.find_spec(n) is not None for n in {names!r}))"
+        probe = (
+            "import importlib.metadata as m, importlib.util as u\n"
+            f"print(all(u.find_spec(n) is not None for n in {names!r}))\n"
+            f"try:\n    print(m.version({PACKAGES[engine]!r}))\n"
+            "except Exception:\n    pass\n"
+        )
         result = subprocess.run(
             [exe, "-I", "-c", probe], capture_output=True, env=_external_env(), creationflags=NO_WINDOW, **UTF8
         )
-        _package_cache[key] = result.stdout.strip() == "True"
+        answer = result.stdout.split()
+        found = answer[:1] == ["True"]
+        _package_cache[key] = (found, answer[1] if found and len(answer) > 1 else None)
     return _package_cache[key]
+
+
+def _has_package(engine: str, exe: str | None) -> bool:
+    return _package_state(engine, exe)[0]
+
+
+def package_version(engine: str, python: str | None = None) -> str | None:
+    """Which version of `engine`'s package the interpreter that speaks with it holds."""
+    for exe in _pythons(python):
+        found, version = _package_state(engine, exe)
+        if found:
+            return version
+    return None
 
 
 def available(name: str, python: str | None = None) -> bool:

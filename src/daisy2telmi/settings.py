@@ -58,6 +58,8 @@ DEFAULTS: dict = {
     "frameless": True,
     "format": "telmi",
     "tts": "piper",
+    # Which version of each engine the app installed, written at install time.
+    "tts_versions": {},
     "voice": None,
     "speed": "normal",
     "expression": "natural",
@@ -218,7 +220,9 @@ def speech_voices() -> Path:
 
 def load() -> dict:
     """The saved options, with the machine's own language where nothing was saved."""
-    options = dict(DEFAULTS, language=system_language())
+    # Each run gets its own copy of the engine versions: the mapping in DEFAULTS is
+    # shared by every load, and an install writes into it.
+    options = dict(DEFAULTS, language=system_language(), tts_versions=dict(DEFAULTS["tts_versions"]))
     try:
         stored = json.loads(config_path().read_text(encoding="utf-8"))
     except FileNotFoundError:

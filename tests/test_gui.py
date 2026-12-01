@@ -1575,6 +1575,39 @@ def test_an_engine_the_machine_already_has_is_marked_installed(app: gui.App, mon
     page.top.destroy()
 
 
+def test_the_options_page_names_the_version_of_each_installed_engine(app: gui.App, monkeypatch) -> None:
+    """An engine that is there has to say which version of it is."""
+    monkeypatch.setattr(gui.tts, "available", lambda name, python=None: name in (gui.tts.PIPER, gui.tts.COQUI))
+    monkeypatch.setattr(
+        gui.tts, "package_version", lambda name, python=None: "1.4.2" if name == gui.tts.PIPER else None
+    )
+    # Coqui came from the machine, so the page has only what the app wrote when it
+    # installed it; Piper answers with the version its Python holds.
+    app.options["tts_versions"] = {"coqui": "2.7.7"}
+    app.options["tts"] = "piper"
+    page = gui.Options(app)
+    _probed(page)
+    buttons = [w.cget("text") for w in _walk(page.top) if isinstance(w, ttk.Button)]
+    assert app.t("speech_installed").format(engine="Piper 1.4.2") in buttons
+    assert app.t("speech_installed").format(engine="Coqui TTS 2.7.7") in buttons
+    assert app.t("speech_installed").format(engine="Chatterbox") not in buttons, "nothing to mark for a missing engine"
+    assert page.engine_state.cget("text") == app.t("speech_found").format(engine="Piper 1.4.2")
+    page.top.destroy()
+
+
+def test_an_install_records_the_version_of_the_engine_it_installed(app: gui.App, monkeypatch) -> None:
+    saved: list[dict] = []
+    monkeypatch.setattr(gui.tts, "available", lambda name, python=None: False)
+    monkeypatch.setattr(gui.tts, "install_engine", lambda engine, python=None, lang=None: "/opt/venv/bin/python")
+    monkeypatch.setattr(gui.tts, "package_version", lambda name, python=None: "1.4.2")
+    monkeypatch.setattr(gui.settings, "save", lambda options: saved.append(dict(options)))
+    app.options["python"] = None
+    app._install_answers(gui.tts.PIPER, "fr", "installing piper")
+    assert app.options["python"] == "/opt/venv/bin/python"
+    assert app.options["tts_versions"] == {"piper": "1.4.2"}
+    assert saved and saved[-1]["tts_versions"] == {"piper": "1.4.2"}, "the version is written to the settings file"
+
+
 def test_the_options_page_installs_the_engine_its_button_names(app: gui.App, monkeypatch) -> None:
     installed: list[str] = []
     monkeypatch.setattr(gui.tts, "available", lambda name, python=None: False)

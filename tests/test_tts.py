@@ -179,7 +179,7 @@ def test_installing_a_package_uses_the_pip_of_the_python_named(monkeypatch) -> N
     monkeypatch.setattr(tts.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(tts, "_python", lambda python=None: "/opt/python")
     monkeypatch.setattr(tts, "install_voices", lambda exe, lang=None: [])
-    tts._package_cache[("/opt/python", tts.PIPER)] = False
+    tts._package_cache[("/opt/python", tts.PIPER)] = (False, None)
 
     assert tts.install_engine(tts.PIPER, "/opt/python") == "/opt/python"
     assert started == [["/opt/python", "-m", "pip", "install", "--upgrade", tts.PACKAGES[tts.PIPER], *tts.PIP_RETRIES]]
@@ -358,6 +358,37 @@ def test_an_engine_missing_its_torch_is_not_called_installed(monkeypatch) -> Non
     monkeypatch.setattr(tts.subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, "True\n", ""))
     tts._package_cache.clear()
     assert tts.available(tts.COQUI) is True
+    tts._package_cache.clear()
+
+
+def test_the_options_page_can_ask_which_version_is_installed(monkeypatch) -> None:
+    """The version comes out of the same probe that says whether the engine is there,
+    so naming it costs no extra Python."""
+    asked: list[list[str]] = []
+
+    def fake_run(argv, **kwargs):
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "True\n1.4.2\n", "")
+
+    monkeypatch.setattr(tts.subprocess, "run", fake_run)
+    monkeypatch.setattr(tts, "_pythons", lambda python=None: ["/opt/python"])
+    tts._package_cache.clear()
+
+    assert tts.available(tts.PIPER, "/opt/python") is True
+    assert tts.package_version(tts.PIPER, "/opt/python") == "1.4.2"
+    assert len(asked) == 1, "the version travels with the availability probe"
+    tts._package_cache.clear()
+
+
+def test_an_engine_the_probe_cannot_version_is_still_installed(monkeypatch) -> None:
+    """A package installed without its own metadata is installed all the same: the page
+    then names the engine without a number after it."""
+    monkeypatch.setattr(tts.subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, "True\n", ""))
+    monkeypatch.setattr(tts, "_pythons", lambda python=None: ["/opt/python"])
+    tts._package_cache.clear()
+
+    assert tts.available(tts.CHATTERBOX, "/opt/python") is True
+    assert tts.package_version(tts.CHATTERBOX, "/opt/python") is None
     tts._package_cache.clear()
 
 

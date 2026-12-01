@@ -101,6 +101,53 @@ test("a heading repeated over every clip of its level becomes one line", () => {
   );
 });
 
+const PAUSE = {
+  segments: [
+    { src: "a.mp3", begin: 0, end: 5 },
+    { src: "pause.mp3", begin: 0, end: 3 },
+    { src: "b.mp3", begin: 0, end: 4 },
+  ],
+  spans: [
+    { text: "Un loup dormait.", src: "a.mp3", begin: 0, end: 5 },
+    { text: "Il rêvait.", src: "b.mp3", begin: 0, end: 4 },
+  ],
+};
+
+test("a pause between two marks leaves the second where the pack put it", () => {
+  const lines = timings(PAUSE, 12, () => new Uint8Array());
+  assert.deepEqual(
+    lines.map((line) => [line.start, line.end]),
+    [
+      [0, 5],
+      [8, 12],
+    ],
+  );
+});
+
+test("the pause keeps its share when the lines are stretched", () => {
+  assert.equal(timings(PAUSE, 24, () => new Uint8Array())[1].start, 16);
+});
+
+test("a mark no clip of the chapter carries is laid after the last one", () => {
+  const chapter = {
+    segments: [
+      { src: "a.mp3", begin: 0, end: 5 },
+      { src: "b.mp3", begin: 0, end: 4 },
+    ],
+    spans: [
+      { text: "Un loup dormait.", src: "a.mp3", begin: 0, end: 5 },
+      { text: "Il rêvait.", src: "missing.mp3", begin: 0, end: 2 },
+    ],
+  };
+  assert.deepEqual(
+    timings(chapter, 9, () => new Uint8Array()).map((line) => [line.start, line.end]),
+    [
+      [0, 5],
+      [5, 9],
+    ],
+  );
+});
+
 test("a clip the pack never trimmed is timed by its own file", async () => {
   const bytes = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
   const one = mp3Duration(bytes);

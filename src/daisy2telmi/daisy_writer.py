@@ -20,9 +20,9 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from . import __version__, audio
-from .extractor import AudioSegment, Book, Chapter, Span
+from .extractor import Book, Chapter
 from .telmi_builder import Announce, narrate
-from .textfiles import digits
+from .textfiles import clip_length, digits, mark_position, timeline
 
 log = logging.getLogger(__name__)
 
@@ -49,10 +49,6 @@ UID = "dtb:uid"
 # than that, the marks no longer say where the words are, and the chapter is written
 # as one piece of audio.
 _CLIP_SLACK = 0.25
-
-# How far off a clip's own trim points a mark may sit and still be read as part of it:
-# the reader merges back-to-back clips at this tolerance, so the same slack covers here.
-_TRIM_EPSILON = 0.005
 
 
 @dataclass(frozen=True)
@@ -96,49 +92,6 @@ def _dur(seconds: float) -> str:
     return f"{max(0.0, seconds):.3f}s"
 
 
-def _length(clip: Span | AudioSegment) -> float | None:
-    """Seconds one synced clip plays: the pack's trim points, or the whole file."""
-    if clip.begin is not None and clip.end is not None:
-        return clip.end - clip.begin
-    total = audio.duration(clip.src)
-    if total is None:
-        return None
-    if clip.begin is not None:
-        return total - clip.begin
-    if clip.end is not None:
-        return clip.end
-    return total
-
-
-def _timeline(chapter: Chapter) -> list[tuple[AudioSegment, float]]:
-    """Each clip of the chapter's audio, and the second it starts at.
-
-    Empty when a clip has no trim points and no readable length: a hole in the middle
-    moves every clip after it, so none of them can be timed.
-    """
-    timeline: list[tuple[AudioSegment, float]] = []
-    elapsed = 0.0
-    for segment in chapter.segments:
-        length = _length(segment)
-        if length is None or length <= 0:
-            return []
-        timeline.append((segment, elapsed))
-        elapsed += length
-    return timeline
-
-
-def _placed(span: Span, timeline: list[tuple[AudioSegment, float]]) -> tuple[float, float] | None:
-    """Where one mark sits on the chapter's audio, when one of its clips carries it."""
-    if span.begin is None or span.end is None:
-        return None
-    for segment, offset in timeline:
-        if segment.src != span.src or segment.begin is None or segment.end is None:
-            continue
-        if segment.begin - _TRIM_EPSILON <= span.begin and span.end <= segment.end + _TRIM_EPSILON:
-            return offset + span.begin - segment.begin, offset + span.end - segment.begin
-    return None
-
-
 def _synced(chapter: Chapter) -> list[tuple[str, float, float]]:
     """The pack's marks as (words, seconds from the chapter's start, seconds long).
 
@@ -149,15 +102,15 @@ def _synced(chapter: Chapter) -> list[tuple[str, float, float]]:
     left unmarked — its pauses — do not drag the marks after them early. A mark no
     clip of the chapter carries is laid after the last mark instead.
     """
-    timeline = _timeline(chapter)
+    track = timeline(chapter)
     marks: list[tuple[str, float, float]] = []
     for span in chapter.spans:
         words = span.text.strip()
-        length = _length(span)
+        length = clip_length(span)
         if not words or length is None or length <= 0:
             return []
         previous = marks[-1] if marks else None
-        placed = _placed(span, timeline)
+        placed = mark_position(span, track)
         if placed is not None and previous is not None and placed[0] < previous[2]:
             placed = None
         if placed is None:

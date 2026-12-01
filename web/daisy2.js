@@ -8,7 +8,7 @@
 // recorded cannot be written here.
 
 import { extractBook, normalizePath } from "./daisy.js";
-import { digits, safeName } from "./playlist.js";
+import { clipLength, digits, markPosition, safeName, timeline } from "./playlist.js";
 import { concatSegments, mp3Duration } from "./mp3.js";
 import { writeZip } from "./zip.js";
 
@@ -21,10 +21,6 @@ const FORMAT = "Daisy 2.02";
 // than that, the marks no longer say where the words are, and the chapter is written
 // as one piece of audio.
 const CLIP_SLACK = 0.25;
-
-// How far off a clip's own trim points a mark may sit and still be read as part of it:
-// the reader merges back-to-back clips at this tolerance, so the same slack covers here.
-const TRIM_EPSILON = 0.005;
 
 const escapeText = (value) => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const escapeAttr = (value) =>
@@ -59,41 +55,6 @@ export const npt = (seconds) => `npt=${Math.max(0, seconds).toFixed(3)}s`;
 /** A SMIL `<seq>`'s length: `83.500s`. */
 export const dur = (seconds) => `${Math.max(0, seconds).toFixed(3)}s`;
 
-/** Seconds one synced clip plays: the pack's trim points, or the whole file. */
-function clipLength(span, bytesOfSrc) {
-  if (span.begin != null && span.end != null) return span.end - span.begin;
-  const total = mp3Duration(bytesOfSrc(span.src));
-  if (total === null) return null;
-  if (span.begin != null) return total - span.begin;
-  if (span.end != null) return span.end;
-  return total;
-}
-
-/** Each clip of the chapter's audio, and the second it starts at. */
-function timeline(chapter, bytesOfSrc) {
-  const clips = [];
-  let elapsed = 0;
-  for (const segment of chapter.segments ?? []) {
-    const length = clipLength(segment, bytesOfSrc);
-    if (length === null || length <= 0) return [];
-    clips.push([segment, elapsed]);
-    elapsed += length;
-  }
-  return clips;
-}
-
-/** Where one mark sits on the chapter's audio, when one of its clips carries it. */
-function placed(span, clips) {
-  if (span.begin == null || span.end == null) return null;
-  for (const [segment, offset] of clips) {
-    if (segment.src !== span.src || segment.begin == null || segment.end == null) continue;
-    if (segment.begin - TRIM_EPSILON <= span.begin && span.end <= segment.end + TRIM_EPSILON) {
-      return [offset + span.begin - segment.begin, offset + span.end - segment.begin];
-    }
-  }
-  return null;
-}
-
 /**
  * The pack's marks as (words, seconds from the chapter's start, seconds long).
  *
@@ -112,7 +73,7 @@ export function synced(chapter, bytesOfSrc) {
     const length = clipLength(span, bytesOfSrc);
     if (!words || length === null || length <= 0) return [];
     const previous = marks[marks.length - 1];
-    let at = placed(span, clips);
+    let at = markPosition(span, clips);
     if (at && previous && at[0] < previous[2]) at = null;
     if (!at) {
       const begin = previous ? previous[2] : 0;

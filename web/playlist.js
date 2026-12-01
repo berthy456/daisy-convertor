@@ -152,42 +152,95 @@ const srtClock = (seconds) => {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(Math.floor(rest / 1000)).padStart(2, "0")},${String(rest % 1000).padStart(3, "0")}`;
 };
 
+// How far off a clip's own trim points a mark may sit and still be read as part of it:
+// the reader merges back-to-back clips at this tolerance, so the same slack covers here.
+export const TRIM_EPSILON = 0.005;
+
+/** Seconds one synced clip plays: the pack's trim points, or the whole file. */
+export function clipLength(clip, bytesOfSrc) {
+  if (clip.begin != null && clip.end != null) return clip.end - clip.begin;
+  const total = mp3Duration(bytesOfSrc(clip.src));
+  if (total === null) return null;
+  if (clip.begin != null) return total - clip.begin;
+  if (clip.end != null) return clip.end;
+  return total;
+}
+
+/**
+ * Each clip of the chapter's audio, and the second it starts at.
+ *
+ * Empty when a clip has no trim points and no readable length: a hole in the middle
+ * moves every clip after it, so none of them can be timed.
+ */
+export function timeline(chapter, bytesOfSrc) {
+  const clips = [];
+  let elapsed = 0;
+  for (const segment of chapter.segments ?? []) {
+    const length = clipLength(segment, bytesOfSrc);
+    if (length === null || length <= 0) return [];
+    clips.push([segment, elapsed]);
+    elapsed += length;
+  }
+  return clips;
+}
+
+/** Where one mark sits on the chapter's audio, when one of its clips carries it. */
+export function markPosition(span, clips) {
+  if (span.begin == null || span.end == null) return null;
+  for (const [segment, offset] of clips) {
+    if (segment.src !== span.src || segment.begin == null || segment.end == null) continue;
+    if (segment.begin - TRIM_EPSILON <= span.begin && span.end <= segment.end + TRIM_EPSILON) {
+      return [offset + span.begin - segment.begin, offset + span.end - segment.begin];
+    }
+  }
+  return null;
+}
+
 /**
  * Put the pack's synced spans on the timeline of the mp3 they were rendered into.
  *
- * The SMIL times are trims inside each source clip, and the chapter is those clips
- * end to end, so the offsets are their durations added up. The pack rounds its
- * times, so the sum lands a little short of the file that was written: scaling by
- * the measured length keeps the last line inside the chapter instead of after it.
+ * The chapter is its clips end to end, so each mark is put where the clip that carries
+ * it sits: the clips the pack left unmarked - its pauses - are counted too, and do not
+ * drag the marks after them early. A chapter whose clips were not kept is timed off its
+ * marks alone, which is all that is left of it.
+ *
+ * The pack rounds its times, so the sum lands a little short of the file that was
+ * written: scaling by the measured length keeps the last line inside the chapter
+ * instead of after it.
  */
 export function timings(chapter, length, bytesOfSrc) {
-  const spans = chapter.spans.filter((span) => span.text);
-  if (!spans.length) return [];
-  const probed = new Map();
+  const marks = chapter.spans.filter((span) => span.text);
+  if (!marks.length) return [];
+  const clips = timeline(chapter, bytesOfSrc);
   const starts = [];
-  let offset = 0;
-  for (const span of spans) {
-    starts.push(offset);
-    if (span.begin !== null && span.begin !== undefined && span.end !== null && span.end !== undefined) {
-      offset += Math.max(span.end - span.begin, 0);
-    } else {
-      // A clip the pack never trimmed plays whole, so only its own length is known.
-      if (!probed.has(span.src)) probed.set(span.src, mp3Duration(bytesOfSrc(span.src)) ?? 0);
-      offset += probed.get(span.src);
+  const ends = [];
+  let after = 0;
+  for (const span of marks) {
+    let at = markPosition(span, clips);
+    if (at === null || at[0] < after) {
+      // A mark no clip of the chapter carries is laid after the last one instead.
+      at = [after, after + Math.max(clipLength(span, bytesOfSrc) ?? 0, 0)];
     }
+    starts.push(at[0]);
+    ends.push(Math.max(at[1], at[0]));
+    after = Math.max(after, at[1]);
   }
-  const scale = length && offset > 0 ? length / offset : 1;
+  const total = clips.length
+    ? clips[clips.length - 1][1] + (clipLength(clips[clips.length - 1][0], bytesOfSrc) ?? 0)
+    : ends[ends.length - 1];
+  const scale = length && total > 0 ? length / total : 1;
   const scaled = starts.map((start) => start * scale);
-  const ends = scaled.slice(1).concat([Math.max(length || offset, scaled[scaled.length - 1])]);
+  const scaledEnds = ends.map((end) => end * scale);
+  scaledEnds[scaledEnds.length - 1] = Math.max(length || total, scaledEnds[scaledEnds.length - 1]);
 
   // A pack that synced only its headings repeats the heading over every clip of the
   // level; those clips are one line of text, so they become one line covering them.
   const lines = [];
-  spans.forEach((span, index) => {
+  marks.forEach((span, index) => {
     const text = span.text.replace(/\s+/g, " ");
     const last = lines[lines.length - 1];
-    if (last && last.text === text) last.end = ends[index];
-    else lines.push({ start: scaled[index], end: ends[index], text });
+    if (last && last.text === text) last.end = scaledEnds[index];
+    else lines.push({ start: scaled[index], end: scaledEnds[index], text });
   });
   return lines;
 }

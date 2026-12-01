@@ -351,6 +351,11 @@ def test_a_command_line_carries_everything_the_run_changed(tmp_path: Path) -> No
     ]
 
 
+def test_a_run_sent_to_a_card_says_which_card(tmp_path: Path) -> None:
+    words = cli.command_line(tmp_path / "book.zip", tmp_path / "out", fmt="flam-pk", install=tmp_path / "FLAM")
+    assert words[3:] == ["--format", "flam-pk", "--install-flam", str(tmp_path / "FLAM")]
+
+
 def test_a_path_with_a_space_survives_the_command_line(tmp_path: Path) -> None:
     words = cli.command_line(tmp_path / "the book.zip", tmp_path / "the out")
     assert words[1:] == [f'"{tmp_path / "the book.zip"}"', f'"{tmp_path / "the out"}"']

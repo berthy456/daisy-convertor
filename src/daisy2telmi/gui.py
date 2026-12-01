@@ -34,12 +34,16 @@ from .cli import (
     CAPTION_FORMATS,
     CARD_FORMATS,
     FORMATS,
+    MACHINE_FORMATS,
+    MACHINE_OF,
+    MACHINES,
     OVERWRITE,
     PLAYER,
     command_line,
     convert,
 )
 from .detector import DaisyPackError, StoryPack, open_pack
+from .flam_device import FlamDeviceError, find_mounts
 from .extractor import CUT_LEVELS, extract
 from .i18n import LANGUAGES, Language, text
 from .proc import NO_WINDOW
@@ -241,6 +245,39 @@ ICON = Path(__file__).resolve().parent / "assets" / "icon.png"
 ICO = Path(__file__).resolve().parent / "assets" / "icon.ico"
 
 
+def _bar_icon(window: tk.Misc) -> None:
+    """Hand the mark to the window's own bar.
+
+    Windows draws it from the icon the window itself is given: `iconbitmap -default`
+    only sets the class default, and the bar of a window Tk has reparented into its
+    decorated frame reads neither that nor a photo image. Tk's `winfo id` is the inner
+    window, so the mark goes to the frame that holds the bar.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    for name, argtypes in (
+        ("GetParent", [wintypes.HWND]),
+        ("LoadImageW", [wintypes.HANDLE, wintypes.LPCWSTR, ctypes.UINT, ctypes.INT, ctypes.INT, ctypes.UINT]),
+        ("SendMessageW", [wintypes.HWND, ctypes.UINT, ctypes.WPARAM, ctypes.LPARAM]),
+    ):
+        function = getattr(user32, name)
+        function.argtypes = argtypes
+        function.restype = ctypes.c_void_p
+    inner = wintypes.HWND(window.winfo_id())
+    outer = user32.GetParent(inner)
+    IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
+    WM_SETICON, ICON_SMALL, ICON_BIG = 0x003E, 0, 1
+    for side, kind in ((16, ICON_SMALL), (32, ICON_BIG)):
+        icon = user32.LoadImageW(None, str(ICO), IMAGE_ICON, side, side, LR_LOADFROMFILE)
+        if not icon:
+            continue
+        for hwnd in (outer, inner):
+            if hwnd:
+                user32.SendMessageW(wintypes.HWND(hwnd), WM_SETICON, kind, icon)
+
+
 def set_icon(root: tk.Misc) -> None:
     """Give the window and its dialogs the app icon.
 
@@ -249,10 +286,11 @@ def set_icon(root: tk.Misc) -> None:
     Tcl image when the Python object goes away.
     """
     if sys.platform == "win32" and ICO.is_file():
-        # Windows draws the bar's own mark, and it drew none for the single 128 px
-        # photo `iconphoto` was given. The .ico holds the 16 px mark the bar asks
-        # for, and `-default` hands it to the windows the app opens after this one.
+        # The .ico holds the 16 and 32 px marks the bar asks for. `-default` covers the
+        # windows Tk draws later; the bar of this one needs the mark on itself, which it
+        # can only be given once the window is on the desktop.
         root.iconbitmap(default=str(ICO))
+        root.bind("<Map>", lambda _event: _bar_icon(root), add="+")
         return
     if not ICON.is_file():
         return
@@ -330,7 +368,7 @@ RELEASE_URL = "https://github.com/berthy456/daisy-convertor/releases/latest"
 # beside the button that starts the work: bigger than the one that says a cover is being
 # looked up, because it is the one that says the book is being converted.
 PICK_MARK_SIZES = (18, 22, 26)
-PICK_MARKS = ("book",)
+PICK_MARKS = ("book", "up", "newfolder")
 WORK_WHEEL = 34
 
 # The window opens at a size of its own: Tk asks each widget how big it wants to be,
@@ -431,7 +469,7 @@ class TitleBar(tk.Canvas):
         room = width - left - BAR_INSET - BAR_RADIUS - len(self.app.bar_controls()) * (
             BAR_BUTTON + BAR_GAP
         )
-        self._title_y = BAR_INSET + 6
+        self._title_y = BAR_INSET + 10
         self._words["title"] = self.create_text(
             left,
             self._title_y,
@@ -755,20 +793,25 @@ class Browser:
         self.top.transient(app.root)
         self.top.columnconfigure(0, weight=1)
         self.top.rowconfigure(1, weight=1)
-        if hasattr(app.root, "_icon"):
-            self.top.iconphoto(False, app.root._icon)
+        set_icon(self.top)
 
         nav = ttk.Frame(self.top, padding=(12, 10, 12, 0))
         nav.grid(row=0, column=0, sticky="ew")
-        nav.columnconfigure(1, weight=1)
-        ttk.Button(nav, text=app.t("browser_up"), command=self._up).grid(row=0, column=0)
+        nav.columnconfigure(2, weight=1)
+        self.nav = nav
+        self.prompt: ttk.Frame | None = None
+        self.prompt_entry: ttk.Entry | None = None
+        self._nav_button(nav, "browser_up", self._up, "up").grid(row=0, column=0)
+        self._nav_button(nav, "browser_new_folder", self._new_folder, "newfolder").grid(
+            row=0, column=1, padx=(6, 0)
+        )
         self.path = ttk.Entry(nav)
-        self.path.grid(row=0, column=1, sticky="ew", padx=8)
+        self.path.grid(row=0, column=2, sticky="ew", padx=8)
         self.path.bind("<Return>", lambda _event: self._enter(self.path.get().strip()))
         self.filter_var = tk.StringVar()
-        ttk.Label(nav, text=app.t("browser_filter")).grid(row=0, column=2)
+        ttk.Label(nav, text=app.t("browser_filter")).grid(row=0, column=3)
         box = ttk.Entry(nav, textvariable=self.filter_var, width=16)
-        box.grid(row=0, column=3, padx=(6, 0))
+        box.grid(row=0, column=4, padx=(6, 0))
         box.bind("<KeyRelease>", lambda _event: self._list())
 
         style = ttk.Style(self.top)
@@ -837,8 +880,56 @@ class Browser:
             return
         self._show(folder)
 
+    def _nav_button(self, nav: ttk.Frame, key: str, command, glyph: str) -> ttk.Button:
+        widget = ttk.Button(nav, text=self.app.t(key), command=command, compound="left")
+        mark = self.app._pick_marks.get(glyph)
+        if mark:
+            widget.configure(image=mark)
+        return widget
+
     def _up(self) -> None:
         self._show(self.current.parent)
+
+    def _new_folder(self) -> None:
+        """The export folder is often one that does not exist yet, and the list has no
+        way to make one: the name is typed here, in the window's own words."""
+        if self.prompt is not None:
+            self.prompt_entry.focus_set()
+            return
+        self.prompt = ttk.Frame(self.nav)
+        self.prompt.grid(row=1, column=0, columnspan=5, sticky="w", pady=(8, 0))
+        self.prompt_entry = ttk.Entry(self.prompt, width=32)
+        self.prompt_entry.grid(row=0, column=0)
+        self.prompt_entry.insert(0, self.app.t("browser_new_folder"))
+        self.prompt_entry.select_range(0, "end")
+        self.prompt_entry.bind("<Return>", lambda _event: self._create_folder())
+        self.prompt_entry.bind("<Escape>", lambda _event: self._close_prompt())
+        self.prompt_entry.focus_set()
+        ttk.Button(self.prompt, text=self.app.t("browser_create"), command=self._create_folder).grid(
+            row=0, column=1, padx=(6, 0)
+        )
+        ttk.Button(self.prompt, text=self.app.t("browser_cancel"), command=self._close_prompt).grid(
+            row=0, column=2, padx=(6, 0)
+        )
+
+    def _close_prompt(self) -> None:
+        if self.prompt is not None:
+            self.prompt.destroy()
+            self.prompt = self.prompt_entry = None
+
+    def _create_folder(self) -> None:
+        name = self.prompt_entry.get().strip()
+        if not name:
+            self._close_prompt()
+            return
+        folder = self.current / name
+        try:
+            folder.mkdir()
+        except OSError as exc:
+            self.status.configure(text=str(exc))
+            return
+        self._close_prompt()
+        self._show(folder)
 
     def _sort(self, column: str) -> None:
         if self.sort_column == column:
@@ -1131,11 +1222,17 @@ class App:
         # rather than on the line that writes the story - that line is already as wide as
         # the window, and a small screen has nothing left to give it.
         self.log_button = self._button(picks, "log", self._show_log)
-        self.log_button.grid(row=0, column=3, padx=(12, 0))
+        self.log_button.grid(row=0, column=4, padx=(12, 0))
         self._label(picks, "format_label").grid(row=1, column=1, sticky="e", pady=(6, 0), padx=(12, 6))
-        self.format_box = ttk.Combobox(picks, values=self.format_names(), state="readonly")
+        # The machine first, then the archive that machine reads: the two Lunii and the
+        # two Flam exports hold the same story, so asking for the machine and then, only
+        # where there is a choice, which of its archives to write.
+        self.format_box = ttk.Combobox(picks, values=self.machine_names(), state="readonly")
         self.format_box.grid(row=1, column=2, sticky="w", pady=(6, 0))
-        self.format_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_format())
+        self.format_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_machine())
+        self.archive_box = ttk.Combobox(picks, values=[], state="readonly")
+        self.archive_box.grid(row=1, column=3, sticky="w", pady=(6, 0), padx=(8, 0))
+        self.archive_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_archive())
         self._show_formats()
         self._paths_line = ttk.Label(head, text="", style="Brand.TLabel")
         self._paths_line.grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -1480,6 +1577,8 @@ class App:
         )
         self._labels["overwrite"] = self.force_box
         self.force_box.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self._flam_mount: Path | None = None
+        self._send_hint = ""
         # How the last round ended, at the bottom right of the window, on the same line as
         # the box that answers an overwrite. The errors themselves are written out again
         # in the log window; this line only says what to do next.
@@ -1487,6 +1586,7 @@ class App:
             controls, text="", justify="right", anchor="se", wraplength=REPORT_WIDTH
         )
         self._report_line.grid(row=1, column=3, columnspan=4, sticky="e", pady=(6, 0))
+        self._show_save()
 
         # Every control the format decides between now exists.
         self._show_cover()
@@ -1556,6 +1656,7 @@ class App:
         for card in self.cards:
             card.relabel()
         self._show_formats()
+        self._show_save()
         self._show_engines()
         self._show_announce()
         self._show_pause()
@@ -2664,28 +2765,78 @@ class App:
         self._crop_cover = None
         self._show_crop()
 
-    def format_names(self) -> list[str]:
-        """Every output, by the name this window's language gives it."""
-        return [self.t(f"fmt_{player.replace('-', '_')}") for player in FORMATS]
+    def machine_names(self) -> list[str]:
+        """The machines a story can be made for, by the name this language gives them."""
+        return [self.t(f"machine_{machine}") for machine in MACHINES]
+
+    def archive_names(self, machine: str) -> list[str]:
+        """The archives this machine reads, by the name this language gives them."""
+        return [self.t(f"fmt_{fmt.replace('-', '_')}") for fmt in MACHINE_FORMATS[machine]]
 
     def _show_formats(self) -> None:
-        """Refill the box in this language, and put it back on the chosen player.
+        """Refill both boxes in this language, and put them back on the chosen archive.
 
-        The box is as wide as the longest name it holds and no wider: it stands on the
-        top line, where the room it takes is room the buttons do not get.
+        Each box is as wide as the longest name it holds and no wider: they stand on the
+        top line, where the room they take is room the buttons do not get.
         """
-        names = self.format_names()
+        names = self.machine_names()
         self.format_box.configure(values=names, width=max(len(name) for name in names))
-        chosen = FORMATS.index(self.format_var.get()) if self.format_var.get() in FORMATS else 0
-        self.format_box.set(names[chosen])
+        self.format_box.set(names[MACHINES.index(self.machine())])
+        self._show_archives()
+
+    def machine(self) -> str:
+        """The machine the chosen archive belongs to."""
+        return MACHINE_OF.get(self.format_var.get(), "telmi")
+
+    def _show_archives(self) -> None:
+        """The second box only where the machine has more than one archive to be given."""
+        machine = self.machine()
+        names = self.archive_names(machine)
+        if len(names) < 2:
+            self.archive_box.grid_remove()
+            return
+        self.archive_box.configure(values=names, width=max(len(name) for name in names))
+        self.archive_box.set(names[MACHINE_FORMATS[machine].index(self.format_var.get())])
+        self.archive_box.grid()
+
+    def _choose_machine(self) -> None:
+        """A machine asked for by name takes the archive it is most often given."""
+        names = self.machine_names()
+        machine = MACHINES[names.index(self.format_box.get())]
+        self.format_var.set(MACHINE_FORMATS[machine][0])
+        self._choose_format()
+
+    def _choose_archive(self) -> None:
+        machine = self.machine()
+        self.format_var.set(MACHINE_FORMATS[machine][self.archive_names(machine).index(self.archive_box.get())])
+        self._choose_format()
+
+    def _show_save(self) -> None:
+        """What the button that starts a run is called, and where it writes.
+
+        The archive the Flam launcher reads goes onto the card itself while a card is
+        mounted, so the button that starts that run takes the name of what it ends up
+        doing. With no card mounted it stays the export it is, and the line that says
+        what to do next says why.
+        """
+        wanted = self.format_var.get() == "flam-pk"
+        mounts = find_mounts() if wanted else []
+        self._flam_mount = mounts[0] if mounts else None
+        self.save_button.configure(text=self.t("fmt_send_flam") if mounts else self.t("save"))
+        hint = "" if not wanted or mounts else self.t("flam_not_mounted")
+        if self._report_line.cget("text") in ("", self._send_hint):
+            self._report_line.configure(text=hint, foreground=INK)
+        self._send_hint = hint
 
     def _choose_format(self) -> None:
-        self.format_var.set(FORMATS[self.format_names().index(self.format_box.get())])
+        """Everything an archive decides, after either box changed it."""
+        self._show_archives()
         self._show_cover()
         self._show_announce()
         self._show_negative()
         self._show_captions()
         self._show_card_text()
+        self._show_save()
         self._pick_format()
 
     def _show_cover(self) -> None:
@@ -3079,7 +3230,9 @@ class App:
             return None
         return source, cover
 
-    def _convert(self, source: Path, out_dir: Path, cover: Path | None, force: bool) -> None:
+    def _convert(
+        self, source: Path, out_dir: Path, cover: Path | None, force: bool, card: Path | None = None
+    ) -> None:
         """Hand the conversion to a worker thread and let the window keep drawing."""
         self._clear_log()
         self.save_button.state(["disabled"])
@@ -3110,6 +3263,7 @@ class App:
                     focus=self._crop_focus,
                     negative=self.negative_var.get(),
                     captions=self.captions_wanted(),
+                    install=card,
                 )
             ),
             counted=False,
@@ -3131,6 +3285,7 @@ class App:
                 self._crop_focus,
                 self.negative_var.get(),
                 self.captions_wanted(),
+                card,
             ),
             daemon=True,
         ).start()
@@ -3146,10 +3301,13 @@ class App:
         source, cover = picked
         out_dir = self._out_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
+        card = self._flam_mount
 
         # A test that has not been changed since it was played needs no converter:
-        # the pack the player just showed is written as it stands.
-        if (
+        # the pack the player just showed is written as it stands. A run that also has
+        # to write onto a card is not one of those: the converter is what builds the
+        # pack the card is written from.
+        if card is None and (
             self._test_key is not None
             and self._test_key == self._settings_key()
             and self._test_folder is not None
@@ -3161,7 +3319,7 @@ class App:
             return
 
         self._test_key = None
-        self._convert(source, out_dir, cover, self.force_var.get())
+        self._convert(source, out_dir, cover, self.force_var.get(), card)
 
     def _add_job(self) -> None:
         """Keep the whole run this window is set up for, to be run later with the others."""
@@ -3397,6 +3555,7 @@ class App:
         focus: tuple[float, float] | None = None,
         negative: bool = False,
         captions: bool = False,
+        card: Path | None = None,
     ) -> None:
         try:
             if install:
@@ -3422,6 +3581,7 @@ class App:
                         focus=focus,
                         negative=negative,
                         captions=captions,
+                        install=card,
                     ),
                 )
             )

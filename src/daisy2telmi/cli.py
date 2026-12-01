@@ -75,6 +75,19 @@ LUNII = ("lunii", "lunii-pk")
 # The two Flam exports hold the same story too: the Telmi archive drawn at the Flam's
 # sizes, or the `.plain.pk` the launcher reads off its own card.
 FLAM = ("flam", "flam-pk")
+# The machines the window asks for first, each with the archives it can be given. A
+# machine with one archive is asked for alone: the second box only appears where there
+# is a choice to make.
+MACHINES = ("telmi", "lunii", "flam", "merlin", "mp3", "daisy")
+MACHINE_FORMATS = {
+    "telmi": ("telmi",),
+    "lunii": LUNII,
+    "flam": FLAM,
+    "merlin": ("merlin",),
+    "mp3": ("mp3",),
+    "daisy": ("daisy2", "daisy3"),
+}
+MACHINE_OF = {fmt: machine for machine, archives in MACHINE_FORMATS.items() for fmt in archives}
 # The formats whose screen is big enough to read a sentence on. A Lunii's is not, and
 # a Merlin card has no screen at all.
 CAPTION_FORMATS = ("telmi", "flam", "flam-pk")
@@ -548,6 +561,7 @@ def command_line(
     merge: Path | None = None,
     negative: bool = False,
     captions: bool = False,
+    install: Path | None = None,
 ) -> list[str]:
     """The command line that runs this same conversion.
 
@@ -580,6 +594,8 @@ def command_line(
         words += ["--merlin-merge", _quoted(merge)]
     if fmt != "telmi":
         words += ["--format", fmt]
+    if install is not None:
+        words += ["--install-flam", _quoted(install)]
     if announce is not None:
         words += _announce_flags(announce)
     return words

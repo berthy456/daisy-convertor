@@ -20,7 +20,7 @@ tk = pytest.importorskip("tkinter")
 
 from tkinter import font as tkfont, ttk
 
-from daisy2telmi import covers, gui, i18n, images, jobs, settings
+from daisy2telmi import cli, covers, gui, i18n, images, jobs, settings
 from daisy2telmi.detector import DaisyPackError
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -705,8 +705,9 @@ def test_a_link_in_the_image_box_is_fetched_before_the_book_is_converted(
         time.sleep(0.05)
 
     assert runs, "the run went on once the link was a file"
-    _source, _out_dir, cover, _force = runs[0]
+    _source, _out_dir, cover, _force, card = runs[0]
     assert Path(cover).read_bytes().startswith(b"\xff\xd8\xff")
+    assert card is None, "no card was asked for"
 
 
 def test_a_link_to_no_picture_says_so(app: gui.App, monkeypatch) -> None:
@@ -784,8 +785,6 @@ def test_a_verbose_window_writes_the_command_lines_it_would_otherwise_hide(app: 
 def test_the_window_reads_the_converter_s_own_errors(app: gui.App) -> None:
     """The converter and the window log through the same logger, or a run that stops
     says nothing where the user is looking at it."""
-    from daisy2telmi import cli
-
     handler = gui.attach_log_handler(app)
     try:
         cli.log.error("%s: %s holds a story", cli.OVERWRITE, "story")
@@ -800,8 +799,6 @@ def test_the_window_reads_the_converter_s_own_errors(app: gui.App) -> None:
 
 def test_a_launch_with_only_a_verbosity_flag_opens_the_window(monkeypatch) -> None:
     """`daisy-convertor --verbose` is the window, told to write everything it does."""
-    from daisy2telmi import cli
-
     opened: list[bool] = []
     monkeypatch.setattr(gui, "run_gui", lambda verbose=False: opened.append(verbose) or 0)
     assert cli.main(["--verbose"]) == 0
@@ -2705,19 +2702,86 @@ def test_the_chosen_format_reaches_the_conversion(app: gui.App, monkeypatch, tmp
     assert seen[0][7] == "lunii"
 
 
-def test_the_window_offers_every_player(app: gui.App) -> None:
-    assert app.format_box["values"] == tuple(
-        [
-            "Telmi",
-            "Lunii (B/W)",
-            "Commercial PK (.pk)",
-            "Flam",
-            "Merlin (beta)",
-            "MP3 playlist",
-            "DAISY 2.02",
-            "DAISY 3",
-        ]
-    )
+def test_the_window_offers_every_machine(app: gui.App) -> None:
+    assert app.format_box["values"] == ("Telmi", "Lunii", "Flam", "Merlin (beta)", "MP3 playlist", "DAISY")
+
+
+def test_only_the_machines_with_two_archives_ask_for_one(app: gui.App) -> None:
+    """The two Lunii exports and the two Flam exports hold the same story, so the second
+    box appears only where the machine really has a choice to make."""
+    app.root.update_idletasks()
+    for machine in cli.MACHINES:
+        app.format_var.set(cli.MACHINE_FORMATS[machine][0])
+        app._show_archives()
+        app.root.update_idletasks()
+        archives = app.archive_box.grid_info() and app.archive_box["values"]
+        if len(cli.MACHINE_FORMATS[machine]) < 2:
+            assert not archives, f"{machine} writes one archive, so there is nothing to choose"
+        else:
+            assert archives == tuple(
+                app.t(f"fmt_{fmt.replace('-', '_')}") for fmt in cli.MACHINE_FORMATS[machine]
+            )
+
+
+def test_the_machine_box_hands_the_machine_the_archive_it_is_usually_given(app: gui.App) -> None:
+    names = list(app.format_box["values"])
+
+    app.format_box.set(names[cli.MACHINES.index("flam")])
+    app._choose_machine()
+    assert app.format_var.get() == "flam"
+
+    app.archive_box.set(app.t("fmt_flam_pk"))
+    app._choose_archive()
+    assert app.format_var.get() == "flam-pk"
+
+    app.format_box.set(names[cli.MACHINES.index("telmi")])
+    app._choose_machine()
+    assert app.format_var.get() == "telmi", "and the machine box follows the archive back"
+
+
+def test_the_button_names_the_card_it_writes(app: gui.App, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+    app.root.update_idletasks()
+
+    for fmt in ("telmi", "flam", "merlin"):
+        app.format_var.set(fmt)
+        app._show_save()
+        assert app.save_button.cget("text") == app.t("save"), f"{fmt} writes a file"
+        assert app._flam_mount is None
+
+    app.format_var.set("flam-pk")
+    app._show_save()
+    assert app.save_button.cget("text") == app.t("save"), "with no card mounted there is nothing to write on"
+    assert app._flam_mount is None
+    assert app._report_line.cget("text") == app.t("flam_not_mounted")
+
+    monkeypatch.setattr(gui, "find_mounts", lambda: [tmp_path / "FLAM"])
+    app._show_save()
+    assert app.save_button.cget("text") == app.t("fmt_send_flam")
+    assert app._flam_mount == tmp_path / "FLAM"
+    assert app._report_line.cget("text") == "", "and the reason it could not run is gone"
+
+
+def test_the_button_that_says_send_writes_the_story_on_the_card(app: gui.App, monkeypatch, tmp_path) -> None:
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
+    monkeypatch.setattr(gui.settings, "save", lambda options: None)
+    monkeypatch.setattr(gui, "find_mounts", lambda: [tmp_path / "FLAM"])
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("flam-pk")
+    app._show_save()
+    assert app.save_button.cget("text") == app.t("fmt_send_flam")
+
+    app._start()
+    app._drain()
+
+    assert seen[0][0][7] == "flam-pk"
+    assert seen[0][1]["install"] == tmp_path / "FLAM", "the card the button found is the card the run writes on"
+    journal = app.log_view.get("1.0", "end")
+    assert "--install-flam" in journal, "the journal says the same run on the command line"
 
 
 def test_an_mp3_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:
@@ -3918,7 +3982,13 @@ def test_the_jobs_window_holds_one_line_per_kept_job(app: gui.App, tmp_path) -> 
     assert page.window.winfo_viewable(), "its button opens it"
     rows = page.rows.get_children()
     assert len(rows) == 2
-    assert page.rows.item(rows[0], "values") == ("☒", "pack.zip", str(tmp_path / "first"), "Telmi", "Chapters")
+    assert page.rows.item(rows[0], "values") == (
+        "☒",
+        "pack.zip",
+        str(tmp_path / "first"),
+        "Telmi (.zip)",
+        "Chapters",
+    )
     app._open_jobs()
     assert len(page.rows.get_children()) == 2, "opening it twice does not draw the list twice"
 

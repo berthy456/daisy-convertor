@@ -17,6 +17,8 @@ import logging
 import os
 import secrets
 import shutil
+import string
+import sys
 import unicodedata
 import zipfile
 from pathlib import Path
@@ -166,6 +168,25 @@ def read_mdf(path: Path) -> Device:
         mdf[MDF_KEY_OFFSET : MDF_KEY_OFFSET + 16],
         mdf[MDF_IV_OFFSET : MDF_IV_OFFSET + 16],
     )
+
+
+def mount_roots() -> list[Path]:
+    """Every folder a card could be mounted under on this machine."""
+    if sys.platform == "win32":
+        return [Path(f"{letter}:\\") for letter in string.ascii_uppercase]
+    parents = [Path("/Volumes")] if sys.platform == "darwin" else [Path("/run/media"), Path("/media"), Path("/mnt")]
+    roots: list[Path] = []
+    for parent in parents:
+        try:
+            roots.extend(sorted(entry for entry in parent.iterdir() if entry.is_dir()))
+        except OSError:
+            continue
+    return roots
+
+
+def find_mounts() -> list[Path]:
+    """The cards mounted right now: the mount roots that carry a `.mdf`."""
+    return [root for root in mount_roots() if (root / MDF_FILE).is_file()]
 
 
 def _reserved(part: str) -> bool:

@@ -95,10 +95,10 @@ def test_our_ni_is_the_one_lunii_qt_writes(tmp_path, story) -> None:
     assert len(ours) == 0x200 + NODE_SIZE * 7
 
 
-def test_the_pack_is_named_as_the_published_ones_are(tmp_path, story) -> None:
+def test_the_pack_is_named_after_the_format_it_holds(tmp_path, story) -> None:
     pack = write_pack(story)
     uuid = UUID(str(read(story)[0]["uuid"]))
-    assert pack.name == f"Wesh la fée.{uuid.hex[24:].upper()}.plain.pk"
+    assert pack.name == f"Wesh la fée.lunii.{uuid.hex[24:].upper()}.plain.pk"
     assert pack.parent == story.parent
 
 

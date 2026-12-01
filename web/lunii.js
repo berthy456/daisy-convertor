@@ -251,10 +251,11 @@ function niBytes(story, ri, si, order) {
   return bytes;
 }
 
-/** `<Title>.<8 hex>.plain.pk`, the name the published packs use. */
+/** `<Title>.lunii.<8 hex>.plain.pk`, the published packs' name with the format it
+ * holds written in it. `.plain.pk` is the part the card reads, so the tag goes before it. */
 export function packName(title, uuid) {
   const clean = (title || "").replace(/[^\p{L}\p{N}_\- ]+/gu, "").trim();
-  return `${clean || "story"}.${uuid.replace(/-/g, "").slice(24).toUpperCase()}.plain.pk`;
+  return `${clean || "story"}.lunii.${uuid.replace(/-/g, "").slice(24).toUpperCase()}.plain.pk`;
 }
 
 /**

@@ -1106,7 +1106,7 @@ async function buildPack() {
     name = packName(story.metadata.title, story.metadata.uuid);
     bytes = await buildPlainPk(story, { picture: rle4Bitmap });
   } else if (format === "merlin") {
-    name = `${story.dirName}_merlin.zip`;
+    name = `${story.dirName}-merlin.zip`;
     bytes = await writeZip(await buildMerlinFiles(story, { picture: squareJpeg, titles: story.titles }));
     log(t("log_merlin_beta"));
   }

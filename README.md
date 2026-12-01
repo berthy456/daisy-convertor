@@ -87,6 +87,7 @@ The app can read the cards in a real voice. On the first conversion it offers to
 | Lunii (B/W) | the zip in Lunii STUdio; its cards are drawn in the sixteen greys that screen keeps |
 | Commercial PK | the `.pk` in Lunii.QT or open-story-teller, which writes it onto a story card. The same story in the layout the card keeps, and each picture brings its own sixteen colours |
 | Flam | the same Telmi import; the Flam's own screen sizes are already used |
+| Flam (.pk) | the `.plain.pk` onto the mounted Flam with `--install-flam /Volumes/FLAM`; its story folder lands in `str/`, its uuid joins `etc/library/list`, and the firmware's `usr/0/library.cache` is dropped so the menu rebuilds |
 | Merlin | the unzipped folder onto the micro-SD card; `IMPORT.txt` inside says which files to copy and which never to delete |
 | MP3 playlist | the unzipped folder onto any player's disk; it opens the folder and reads its playlist |
 | DAISY 2.02 | the unzipped folder onto a DAISY player; it reads the pack's outline |

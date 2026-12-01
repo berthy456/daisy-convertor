@@ -200,9 +200,9 @@ test("the .pk's cards are the bitmaps the device draws", async () => {
   }
 });
 
-test("the .pk is named and listed as the published packs are", async () => {
+test("the .pk is named after the format it holds", async () => {
   const book = await spoken();
-  assert.equal(packName(book.metadata.title, book.metadata.uuid), "ごんぎつね.143AE318.plain.pk");
+  assert.equal(packName(book.metadata.title, book.metadata.uuid), "ごんぎつね.lunii.143AE318.plain.pk");
 
   const entries = await packEntries(book);
   assert.equal(entries.get("uuid.bin").length, 16);

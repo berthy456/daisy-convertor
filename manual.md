@@ -37,8 +37,9 @@ No arguments opens the GUI, and `-v` alone opens it with its log frame carrying 
 | :--- | :--- | :--- |
 | `-v`, `--verbose` | | logs every ffmpeg call |
 | `-f`, `--force` | | writes into a non-empty output folder |
-| `--format` | `telmi` `lunii` `lunii-pk` `flam` `merlin` `mp3` `daisy2` `daisy3` | `telmi` |
+| `--format` | `telmi` `lunii` `lunii-pk` `flam` `flam-pk` `merlin` `mp3` `daisy2` `daisy3` | `telmi` |
 | `--merlin-merge` | a `playlist.bin` copied off a Merlin card | |
+| `--install-flam MOUNT` | the folder a mounted Flam is seen as | with `--format flam-pk` only: writes the story into the card's `str/`, adds its uuid to `etc/library/list` and drops `usr/0/library.cache` so the menu rebuilds. With any other format it exits 2 |
 | `--version` | | |
 
 Before converting:
@@ -100,12 +101,15 @@ Cards get a spoken number only when the cut is by chapter. At paragraph or sente
 | :--- | :--- | :--- |
 | `telmi` | `<story>-telmi.zip` | for Telmi Sync's **Import → zip** |
 | `lunii` | `<story>-lunii.zip` | Lunii STUdio; cards drawn in the screen's sixteen greys |
-| `lunii-pk` | `<Title>.<8 hex>.plain.pk` | the layout a Lunii story card keeps itself; Lunii.QT or open-story-teller writes it onto a card |
+| `lunii-pk` | `<Title>.lunii.<8 hex>.plain.pk` | the layout a Lunii story card keeps itself; Lunii.QT or open-story-teller writes it onto a card |
 | `flam` | `<story>-flam.zip` | the Telmi archive, at the Flam's own screen sizes (320×212 scene, 104×136 thumbnail) |
-| `merlin` | `<story>_merlin.zip` | beta |
+| `flam-pk` | `<Title>.flam.<8 hex>.plain.pk` | the layout the Flam launcher reads off its own card: Lua, LIF pictures and a seek table beside each sound |
+| `merlin` | `<story>-merlin.zip` | beta |
 | `mp3` | `<Book title>-mp3.zip` | one folder of MP3s and playlists, for a player that is not a story-teller |
 | `daisy2` | `<Book title>-daisy2.zip` | a DAISY 2.02 pack, for a DAISY player |
 | `daisy3` | `<Book title>-daisy3.zip` | a DAISY 3 pack (ANSI/NISO Z39.86-2005), for a DAISY player |
+
+Each archive carries the format it holds in its name. The two `.pk` archives keep the `.plain.pk` tail their card reads, so their tag sits before it.
 
 For the story formats the Telmi story folder is always written as well; the archive is made from it. The `mp3`, `daisy2` and `daisy3` packs have no story folder: what the tool writes is the archive.
 

@@ -232,9 +232,11 @@ def _ni(story: dict, ri: dict[str, int], si: dict[str, int], order: dict[str, tu
 
 
 def pack_name(title: str, story_uuid: UUID) -> str:
-    """`<Title>.<8 hex>.plain.pk`, the name the published packs use."""
+    """`<Title>.lunii.<8 hex>.plain.pk`, the published packs' name with the format
+    it holds written in it. The `.plain.pk` tail is the part the card reads, so the
+    tag goes before it."""
     clean = re.sub(r"[^\w\- ]+", "", title, flags=re.UNICODE).strip()
-    return f"{clean or 'story'}.{story_uuid.hex[24:].upper()}.plain.pk"
+    return f"{clean or 'story'}.lunii.{story_uuid.hex[24:].upper()}.plain.pk"
 
 
 def write_pack(

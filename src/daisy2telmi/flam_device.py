@@ -1,0 +1,372 @@
+"""Installing a converted story on the Flam.
+
+The device never opens a `.plain.pk`. A story lives in `str/<uuid>`, the folder
+named after its `uuid.bin` written as a dashed uuid, and it shows in the story
+list only when that uuid is a line of `etc/library/list` and the firmware's
+`usr/0/library.cache` is gone so the firmware rebuilds it.
+
+Inside the folder, `info` and every script are AES-128-CBC encrypted with the
+key and the IV the device carries in its `.mdf`, and a 32-byte `key` derived
+from the device serial tells the device the story was written for it. The
+pictures and the sounds are copied as they are.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+import shutil
+import unicodedata
+import zipfile
+from pathlib import Path
+
+from . import aes
+
+log = logging.getLogger(__name__)
+
+MDF_FILE = ".mdf"
+MDF_HEADER = b"\x01\x00"
+MDF_VERSION_START = 0x02
+MDF_SERIAL_OFFSET = 0x32
+MDF_SERIAL_FIELD_LEN = 24
+MDF_KEY_OFFSET = 0x4E
+MDF_IV_OFFSET = 0x5E
+MDF_MIN_LEN = MDF_IV_OFFSET + 16
+SERIAL_LEN = 7
+KEY_FILE = "key"
+KEY_FILE_LEN = 32
+KEY_FILE_GAP = 10
+KEY_FILE_TAIL = 8
+STORIES_DIR = "str"
+LIBRARY_DIR = "etc/library"
+LIBRARY_CACHE = "usr/0/library.cache"
+INDEX_FILE = "list"
+MAX_INDEX_BYTES = 1024 * 1024
+MAX_COMPONENT = 255
+FORBIDDEN = '<>:"|?*\\'
+RESERVED = {"CON", "PRN", "AUX", "NUL"}
+EXCLUDED = ("uuid.bin", "_metadata.json", "_thumbnail.png", "bt")
+REQUIRED = ("uuid.bin", "info.plain", "main.lua", "version")
+UUID_LEN = 36
+
+
+class FlamDeviceError(RuntimeError):
+    """The device, its `.mdf` or the pack cannot be installed."""
+
+
+def story_folder(raw: bytes) -> str:
+    """`uuid.bin` as the folder name the device reads: lowercase `8-4-4-4-12`."""
+    if len(raw) != 16:
+        raise FlamDeviceError(f"uuid.bin is {len(raw)} bytes, not 16")
+    text = raw.hex()
+    return "-".join((text[0:8], text[8:12], text[12:16], text[16:20], text[20:32]))
+
+
+def is_uuid(text: str) -> bool:
+    """A uuid in the `8-4-4-4-12` form, whatever its case."""
+    if len(text) != UUID_LEN:
+        return False
+    for position, char in enumerate(text):
+        if position in (8, 13, 18, 23):
+            if char != "-":
+                return False
+        elif char not in "0123456789abcdefABCDEF":
+            return False
+    return True
+
+
+def _firmware_main(mdf: bytes) -> str:
+    """The firmware version `.mdf` carries, with or without its `main:` prefix."""
+    text = mdf[MDF_VERSION_START:MDF_SERIAL_OFFSET].decode("utf-8", "replace")
+    at = text.find("main:")
+    rest = text[at + len("main:") :] if at >= 0 else text
+    rest = rest.lstrip()
+    end = 0
+    while end < len(rest) and (rest[end] == "." or rest[end] in "0123456789"):
+        end += 1
+    version = rest[:end]
+    following = rest[end : end + 1]
+    if version.endswith(".") and (not following or following.isspace() or following in "-\x00"):
+        version = version[:-1]
+    if not version or version[0] not in "0123456789":
+        raise FlamDeviceError("the firmware version in .mdf cannot be read")
+    return version
+
+
+def _firmware_family(version: str) -> str:
+    """`2` for a 2.x Flam; anything else is refused before a key is written."""
+    parts = version.split(".")
+    if not all(part and all(c in "0123456789" for c in part) for part in parts):
+        raise FlamDeviceError(f"firmware {version} cannot be read")
+    if parts[0] != "2":
+        raise FlamDeviceError(
+            f"firmware {version}: only a 2.x Flam keeps its story keys in .mdf"
+        )
+    return parts[0]
+
+
+def _serial(field: bytes) -> bytes:
+    """The serial field of `.mdf`: 14 hex characters then 10 zero bytes."""
+    if len(field) != MDF_SERIAL_FIELD_LEN:
+        raise FlamDeviceError("the serial field of .mdf has the wrong length")
+    digits, padding = field[: 2 * SERIAL_LEN], field[2 * SERIAL_LEN :]
+    if any(byte for byte in padding):
+        raise FlamDeviceError("the serial field of .mdf holds more than 14 characters")
+    try:
+        text = digits.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise FlamDeviceError("the serial field of .mdf is not ASCII") from exc
+    if any(c not in "0123456789abcdefABCDEF" for c in text):
+        raise FlamDeviceError(f"the serial field of .mdf reads {text!r}, not 14 hex characters")
+    return bytes.fromhex(text)
+
+
+class Device:
+    """The keys one Flam writes its stories with."""
+
+    def __init__(self, firmware: str, serial: bytes, key: bytes, iv: bytes) -> None:
+        self.firmware = firmware
+        self.serial = serial
+        self._key = key
+        self._iv = iv
+
+    @property
+    def serial_text(self) -> str:
+        return self.serial.hex()
+
+    @property
+    def key_file(self) -> bytes:
+        """The story's 32-byte `key`: the serial, 10 zero bytes, the serial's first 8 characters."""
+        text = self.serial.hex()
+        return (text + "\x00" * KEY_FILE_GAP + text[:KEY_FILE_TAIL]).encode("ascii")
+
+    def encrypt(self, plain: bytes) -> bytes:
+        return aes.cbc_encrypt(aes.pad(plain), self._key, self._iv)
+
+    def __repr__(self) -> str:
+        return f"Device(firmware={self.firmware}, serial={self.serial.hex()})"
+
+
+def read_mdf(path: Path) -> Device:
+    """The device keys, read from the `.mdf` at the root of a mounted Flam."""
+    try:
+        mdf = Path(path).read_bytes()
+    except OSError as exc:
+        raise FlamDeviceError(f"{path} cannot be read: {exc}") from exc
+    if len(mdf) < MDF_MIN_LEN:
+        raise FlamDeviceError(f"{MDF_FILE} is {len(mdf)} bytes, {MDF_MIN_LEN} needed")
+    if mdf[:2] != MDF_HEADER:
+        raise FlamDeviceError(f"{MDF_FILE} does not start with {MDF_HEADER!r}: it is not a Flam's")
+    firmware = _firmware_main(mdf)
+    _firmware_family(firmware)
+    return Device(
+        firmware,
+        _serial(mdf[MDF_SERIAL_OFFSET : MDF_SERIAL_OFFSET + MDF_SERIAL_FIELD_LEN]),
+        mdf[MDF_KEY_OFFSET : MDF_KEY_OFFSET + 16],
+        mdf[MDF_IV_OFFSET : MDF_IV_OFFSET + 16],
+    )
+
+
+def _reserved(part: str) -> bool:
+    stem = part.split(".")[0].upper()
+    if stem in RESERVED:
+        return True
+    return stem[:3] in ("COM", "LPT") and len(stem) == 4 and stem[3] in "0123456789"
+
+
+def _component(part: str) -> bool:
+    if not part or part in (".", ".."):
+        return False
+    if len(part.encode("utf-16-le")) // 2 > MAX_COMPONENT:
+        return False
+    if part.endswith(".") or part.endswith(" "):
+        return False
+    if _reserved(part):
+        return False
+    return all(unicodedata.category(c) != "Cc" and c not in FORBIDDEN for c in part)
+
+
+def _safe(name: str) -> bool:
+    return all(_component(part) for part in name.split("/"))
+
+
+def _plan(name: str) -> tuple[str, bool] | None:
+    """The name on the device and whether the entry is encrypted (`None`: ignored)."""
+    if name.lower() in {entry.lower() for entry in EXCLUDED}:
+        return None
+    if not _safe(name):
+        raise FlamDeviceError(f"entry name refused: {name!r}")
+    stem, plain = (name[:-6], True) if name.lower().endswith(".plain") else (name, False)
+    if stem.lower().endswith(".lua"):
+        target, encrypted = f"{stem[:-4]}.lsf", True
+    elif plain:
+        target, encrypted = stem, True
+    else:
+        target, encrypted = name, False
+    if not _safe(target) or target.lower() == KEY_FILE:
+        raise FlamDeviceError(f"entry name refused: {name!r}")
+    return target, encrypted
+
+
+def _plan_all(archive: zipfile.ZipFile) -> list[tuple[str, str, bool]]:
+    names = [info.filename for info in archive.infolist() if not info.is_dir()]
+    for required in REQUIRED:
+        if required not in names:
+            raise FlamDeviceError(f"{required} is missing from the pack")
+    planned: list[tuple[str, str, bool]] = []
+    seen: dict[str, str] = {}
+    for name in names:
+        entry = _plan(name)
+        if entry is None:
+            continue
+        target, encrypted = entry
+        folded = target.upper()
+        if folded in seen:
+            raise FlamDeviceError(f"{name} and {seen[folded]} both land on {target}")
+        seen[folded] = name
+        planned.append((name, target, encrypted))
+    return planned
+
+
+def install(pack_path: Path, device: Device, root: Path) -> Path:
+    """Write `pack_path` into `str/<uuid>` on the Flam mounted at `root`.
+
+    The folder is built whole under a `.partiel-` name and moved in at the end,
+    so the device never holds half a story. Its uuid then joins
+    `etc/library/list`, without which the story stays out of the story menu.
+    """
+    pack_path = Path(pack_path)
+    root = Path(root)
+    if not (root / MDF_FILE).is_file():
+        raise FlamDeviceError(f"{root} has no {MDF_FILE}: it is not a mounted Flam")
+    stories = root / STORIES_DIR
+    if not stories.is_dir():
+        raise FlamDeviceError(f"{root} has no {STORIES_DIR} folder: it is not a mounted Flam")
+    try:
+        archive = zipfile.ZipFile(pack_path)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise FlamDeviceError(f"{pack_path.name} cannot be read: {exc}") from exc
+    with archive:
+        planned = _plan_all(archive)
+        uuid = story_folder(archive.read("uuid.bin"))
+        staging = stories / f".partiel-{uuid}-{secrets.token_hex(4)}"
+        staging.mkdir(parents=True)
+        try:
+            for name, target, encrypted in planned:
+                data = archive.read(name)
+                if encrypted:
+                    data = device.encrypt(data)
+                out = staging / target
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(data)
+            (staging / KEY_FILE).write_bytes(device.key_file)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        final = stories / uuid
+        if final.is_dir():
+            retired = stories / f".remplace-{uuid}-{secrets.token_hex(4)}"
+            final.rename(retired)
+            staging.rename(final)
+            shutil.rmtree(retired, ignore_errors=True)
+        else:
+            staging.rename(final)
+    add_story(root, uuid)
+    log.info("installed %s in %s", pack_path.name, uuid)
+    return final
+
+
+def read_index(root: Path) -> list[str]:
+    """The uuids of `etc/library/list`, in order, lowercase, duplicates dropped."""
+    path = Path(root) / LIBRARY_DIR / INDEX_FILE
+    if not path.is_file():
+        return []
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise FlamDeviceError(f"{path} cannot be read: {exc}") from exc
+    if len(raw) > MAX_INDEX_BYTES:
+        raise FlamDeviceError(f"{INDEX_FILE} is over {MAX_INDEX_BYTES} bytes")
+    if b"\x00" in raw:
+        raise FlamDeviceError(f"{INDEX_FILE} holds a zero byte")
+    text = raw.decode("utf-8", "replace")
+    if text.startswith("﻿"):
+        text = text[1:]
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    entries: list[str] = []
+    seen: set[str] = set()
+    problems = 0
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        if not is_uuid(line):
+            problems += 1
+            continue
+        uuid = line.lower()
+        if uuid in seen:
+            continue
+        seen.add(uuid)
+        entries.append(uuid)
+    if text.strip() and not entries:
+        raise FlamDeviceError(f"{INDEX_FILE} holds no uuid the device can read")
+    if problems:
+        log.warning("%s: %d line(s) were not a uuid and were dropped", INDEX_FILE, problems)
+    return entries
+
+
+def _write_verified(path: Path, body: bytes) -> None:
+    with open(path, "wb") as handle:
+        handle.write(body)
+        handle.flush()
+        os.fsync(handle.fileno())
+    if path.read_bytes() != body:
+        raise FlamDeviceError(f"{path.name} was not written back as it was written")
+
+
+def _write_index(root: Path, entries: list[str]) -> bool:
+    """Replace `etc/library/list`, keeping a usable index on the device at every step."""
+    root = Path(root)
+    directory = root / LIBRARY_DIR
+    list_path = directory / INDEX_FILE
+    new = directory / f"{INDEX_FILE}.new"
+    backup = directory / f"{INDEX_FILE}.bak"
+    for leftover in (new, backup):
+        if leftover.exists():
+            raise FlamDeviceError(
+                f"{leftover.name} is left from an interrupted write: remove it first"
+            )
+    old = list_path.read_bytes() if list_path.is_file() else None
+    body = "".join(f"{uuid}\n" for uuid in entries).encode("ascii")
+    if old == body:
+        return False
+    directory.mkdir(parents=True, exist_ok=True)
+    _write_verified(new, body)
+    _write_verified(backup, old or b"")
+    os.replace(new, list_path)
+    if list_path.read_bytes() != body:
+        shutil.copyfile(backup, list_path)
+        backup.unlink(missing_ok=True)
+        raise FlamDeviceError(f"{INDEX_FILE} was not replaced as expected: the old list is back")
+    cache = root / LIBRARY_CACHE
+    if cache.is_file():
+        cache.unlink()
+    backup.unlink(missing_ok=True)
+    return True
+
+
+def add_story(root: Path, uuid: str) -> bool:
+    """Put `uuid` at the end of the story list and drop the firmware's cache.
+
+    `True` when the list changed. The cache is what makes the device reread the
+    list: without this the story stays out of the menu.
+    """
+    if not is_uuid(uuid):
+        raise FlamDeviceError(f"{uuid} is not a uuid the device can read")
+    uuid = uuid.lower()
+    entries = read_index(root)
+    if uuid in entries:
+        return False
+    entries.append(uuid)
+    return _write_index(root, entries)

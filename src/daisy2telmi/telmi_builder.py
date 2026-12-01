@@ -53,7 +53,7 @@ class StoryReport:
 
 # The two machines whose screen is big enough to read a sentence on. A Lunii's is
 # not, and a Merlin card has none at all.
-CAPTION_PLAYERS = ("telmi", "flam")
+CAPTION_PLAYERS = ("telmi", "flam", "flam-pk")
 
 
 # What a card can say about the part it introduces. The title patterns need a

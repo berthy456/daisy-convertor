@@ -16,6 +16,8 @@ from . import (
     chapters,
     covers,
     daisy_writer,
+    flam_device,
+    flam_pk,
     images,
     merlin,
     playlist,
@@ -26,6 +28,8 @@ from . import (
 from .chapters import ChapterError
 from .detector import DaisyPackError, StoryPack, open_pack
 from .extractor import CUT_LEVELS, extract
+from .flam_device import FlamDeviceError
+from .flam_pk import FlamError
 from .i18n import LANGUAGES, language
 from .lunii import LuniiError, write_studio_zip
 from .lunii_pk import write_pack
@@ -51,7 +55,7 @@ log = logging.getLogger(__name__)
 # The mp3 pack and the DAISY pack have no story graph and no pictures either: one is
 # for an ordinary audio player, the other for a DAISY player, which reads the book off
 # its own table of contents. They are the formats written without a card.
-FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "merlin", "mp3", "daisy2", "daisy3")
+FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "flam-pk", "merlin", "mp3", "daisy2", "daisy3")
 NO_CARDS = ("mp3", "daisy2", "daisy3")
 CARD_FORMATS = tuple(fmt for fmt in FORMATS if fmt not in NO_CARDS)
 PLAYER = {
@@ -59,6 +63,7 @@ PLAYER = {
     "lunii": "the Lunii",
     "lunii-pk": "a commercial Lunii card",
     "flam": "the Flam launcher",
+    "flam-pk": "the Flam launcher",
     "merlin": "the Merlin story-teller",
     "mp3": "an ordinary audio player",
     "daisy2": "a DAISY 2.02 player",
@@ -67,9 +72,12 @@ PLAYER = {
 # The two Lunii exports hold the same story; the archive and the pictures differ:
 # STUdio's zip with grey cards, or the layout the card keeps with colour ones.
 LUNII = ("lunii", "lunii-pk")
+# The two Flam exports hold the same story too: the Telmi archive drawn at the Flam's
+# sizes, or the `.plain.pk` the launcher reads off its own card.
+FLAM = ("flam", "flam-pk")
 # The formats whose screen is big enough to read a sentence on. A Lunii's is not, and
 # a Merlin card has no screen at all.
-CAPTION_FORMATS = ("telmi", "flam")
+CAPTION_FORMATS = ("telmi", "flam", "flam-pk")
 
 # The Merlin writes itself, with no official SDK and no way to try a card on the
 # machine that made the format, so it is offered but not promised.
@@ -325,7 +333,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         choices=FORMATS,
         help="which player the story is written for: Telmi (default), a Lunii, whose "
         "cards are redrawn in its sixteen greys, a commercial Lunii .pk, the same "
-        "story in the layout the card itself keeps, a Flam, a Merlin story-teller "
+        "story in the layout the card itself keeps, a Flam, whose pictures are drawn "
+        "at its screen sizes in the Telmi archive, a Flam .pk: the same story in the "
+        ".plain.pk the Flam launcher reads off its own card, a Merlin story-teller "
         "(beta), whose card holds flat files and a playlist.bin, an mp3 playlist "
         "pack: one mp3 per chapter, a spoken chapter name before each, the book's "
         "text and four playlists, a DAISY 2.02 pack: ncc.html, one .smil and one "
@@ -339,6 +349,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=Path,
         help="with --format merlin, add the story to this playlist.bin read off the card "
         "instead of writing one holding only the story",
+    )
+    parser.add_argument(
+        "--install-flam",
+        metavar="MOUNT",
+        type=Path,
+        help="with --format flam-pk, write the story onto the Flam mounted at MOUNT: its "
+        "folder goes in str/, its uuid joins etc/library/list and the firmware's "
+        "usr/0/library.cache is dropped so the story shows in the menu",
     )
     parser.add_argument(
         "--jobs",
@@ -634,6 +652,7 @@ def convert(
     merge: Path | None = None,
     negative: bool = False,
     captions: bool = False,
+    install: Path | None = None,
 ) -> int:
     """Convert one pack. Logs through this module's logger so a GUI can follow along."""
     announce = speech(announce)
@@ -642,6 +661,12 @@ def convert(
         audio.require_ffmpeg()
         if cover is not None and not cover.is_file():
             log.error("no such cover image: %s", cover)
+            return 2
+        if install is not None and fmt != "flam-pk":
+            log.error(
+                "only the Flam .pk export is written onto the card itself: pass --format flam-pk "
+                "with --install-flam"
+            )
             return 2
         if captions and fmt not in CAPTION_FORMATS:
             log.error(
@@ -745,17 +770,23 @@ def convert(
                     report = build_story(book, target, announce, cover, cut, crop, player=player, view=view, captions=captions)
                     if fmt == "lunii-pk":
                         archive = write_pack(target)
+                    elif fmt == "flam-pk":
+                        archive = flam_pk.write_pack(target)
                     elif fmt == "merlin":
                         log.warning(
                             "the Merlin export is beta: its card format is undocumented, "
                             "so nothing here has been read back off a real device"
                         )
-                        card = target.parent / f"{target.name}_merlin"
+                        card = target.parent / f"{target.name}-merlin"
                         names = merlin.export(target, card, [part_title(c.title, announce.language) for c in book.chapters], merge)
                         archive = shutil.make_archive(str(card), "zip", card)
                         log.info("wrote %d card file(s) and a %s to %s", len(names), merlin.PLAYLIST, card)
                     else:
                         archive = write_story_zip(target, target.parent, fmt)
+            if install is not None:
+                device = flam_device.read_mdf(install / flam_device.MDF_FILE)
+                log.info("Flam at %s: firmware %s, serial %s", install, device.firmware, device.serial_text)
+                log.info("installed on the card: %s", flam_device.install(archive, device, install))
     except ChapterError as exc:
         log.error("%s", exc)
         return 2
@@ -765,6 +796,12 @@ def convert(
         return 1
     except LuniiError as exc:
         log.error("the Telmi story is written, but the Lunii one is not: %s", exc)
+        return 1
+    except FlamError as exc:
+        log.error("the story folder is written, but the Flam .pk is not: %s", exc)
+        return 1
+    except FlamDeviceError as exc:
+        log.error("the Flam .pk is written, but nothing was written on the card: %s", exc)
         return 1
     except OSError as exc:
         # A file the machine would not give up — read-only, open in another program, a
@@ -880,6 +917,7 @@ def main(argv: list[str] | None = None) -> int:
         merge=args.merlin_merge,
         negative=card_negative(args),
         captions=captions(args),
+        install=args.install_flam,
     )
 
 

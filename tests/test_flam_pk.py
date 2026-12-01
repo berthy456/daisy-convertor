@@ -1,0 +1,413 @@
+"""The Flam `.plain.pk`: the same story in the layout the launcher loads off its card."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import struct
+import zipfile
+import zlib
+from pathlib import Path
+
+import pytest
+
+from daisy2telmi import flam_pk, images, lif, mp3map
+from daisy2telmi.extractor import AudioSegment, Book, Chapter
+from daisy2telmi.telmi_builder import build_metadata, build_nodes
+
+FRAME = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)
+MP3 = FRAME * 6
+CHAPTERS = 3
+
+
+def _png(width: int, height: int, rows: list[bytes], depth: int = 8, colour: int = 2) -> bytes:
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+    data = b"".join(b"\x00" + row for row in rows)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, colour, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(data))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _png16(values: list[list[int]]) -> bytes:
+    height = len(values)
+    width = len(values[0])
+    rows = [b"".join(struct.pack(">H", value) for value in row) for row in values]
+    return _png(width, height, rows, depth=16, colour=0)
+
+
+def _pack_of(pk_path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(pk_path) as archive:
+        return {info.filename: archive.read(info.filename) for info in archive.infolist()}
+
+
+def _graph(pk_path: Path) -> str:
+    return _body(_pack_of(pk_path))
+
+
+def _body(files: dict[str, bytes]) -> str:
+    return files["script/nodes.lua"].decode("utf-8")
+
+
+@pytest.fixture()
+def story(tmp_path: Path) -> Path:
+    """A converted Telmi folder: three chapters, their media, and the two JSON files.
+
+    The pictures are real, because the pack draws every one of them again; the
+    sound is a run of whole frames, so its seek table has something to walk.
+    """
+    directory = tmp_path / "story"
+    (directory / "audios").mkdir(parents=True)
+    (directory / "images").mkdir(parents=True)
+    card = images.placeholder_png(320, 240)
+    (directory / "title.mp3").write_bytes(MP3)
+    (directory / "title.png").write_bytes(card)
+    (directory / "cover.png").write_bytes(card)
+    for k in range(CHAPTERS):
+        (directory / "audios" / f"s{k}.mp3").write_bytes(MP3)
+        (directory / "audios" / f"c{k}.mp3").write_bytes(MP3)
+        (directory / "images" / f"m{k}.png").write_bytes(card)
+
+    book = Book(
+        title="Wesh la fée",
+        chapters=tuple(Chapter(f"Partie {k}", (AudioSegment(directory / "audios" / f"s{k}.mp3"),)) for k in range(CHAPTERS)),
+    )
+    (directory / "metadata.json").write_text(json.dumps(build_metadata(book)), encoding="utf-8")
+    nodes = build_nodes([f"s{k}" for k in range(CHAPTERS)], [f"c{k}.mp3" for k in range(CHAPTERS)])
+    (directory / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+    return directory
+
+
+def _rewrite(story: Path, name: str, body: dict) -> None:
+    (story / name).write_text(json.dumps(body), encoding="utf-8")
+
+
+# The pack itself.
+
+
+def test_the_pack_holds_the_files_the_launcher_reads(tmp_path, story) -> None:
+    names = set(_pack_of(flam_pk.write_pack(story)))
+
+    assert {"info.plain", "version", "uuid.bin", "main.lua", "script/nodes.lua", "script/story.lua"} <= names
+    assert {"img/empty.lif", "img/title.lif", "img/thumbnail.lif"} <= names
+    assert {"sounds/silent.mp3", "sounds/silent.mp3map", "sounds/title.mp3", "sounds/title.mp3map"} <= names
+    assert {f"img/m{k}.lif" for k in range(CHAPTERS)} <= names
+    for k in range(CHAPTERS):
+        assert {f"sounds/s{k}.mp3", f"sounds/s{k}.mp3map"} <= names
+        assert {f"sounds/c{k}.mp3", f"sounds/c{k}.mp3map"} <= names
+
+
+def test_the_entries_are_stored_and_in_the_launchers_order(tmp_path, story) -> None:
+    pack = flam_pk.write_pack(story)
+    with zipfile.ZipFile(pack) as archive:
+        infos = archive.infolist()
+
+    assert [info.compress_type for info in infos] == [zipfile.ZIP_STORED] * len(infos)
+    assert [info.filename for info in infos[:4]] == ["info.plain", "version", "main.lua", "script/nodes.lua"]
+    assert infos[-1].filename == "uuid.bin"
+
+
+def test_the_pack_is_named_after_its_title_and_its_id(tmp_path, story) -> None:
+    pack = flam_pk.write_pack(story)
+    assert pack.parent == tmp_path
+    assert pack.name == flam_pk.pack_name("Wesh la fée", _pack_of(pack)["uuid.bin"])
+    assert pack.name.startswith("Wesh_la_f_e.flam.")
+    assert pack.name.endswith(".plain.pk")
+
+
+def test_the_pack_can_be_written_where_the_caller_asks(tmp_path, story) -> None:
+    wanted = tmp_path / "elsewhere" / "story.plain.pk"
+    assert flam_pk.write_pack(story, wanted) == wanted
+    assert wanted.is_file()
+
+
+def test_the_runtime_the_story_runs_on_is_inside_the_pack(tmp_path, story) -> None:
+    files = _pack_of(flam_pk.write_pack(story))
+    shipped = flam_pk._runtime()
+
+    assert set(files) & set(shipped) == set(shipped)
+    assert all(files[name] == body for name, body in shipped.items())
+    assert files["main.lua"] == (flam_pk.RUNTIME / "engine" / "main.lua").read_bytes()
+
+
+# What the launcher lists the story under.
+
+
+def test_info_plain_is_the_four_lines_the_launcher_reads(tmp_path, story) -> None:
+    lines = _pack_of(flam_pk.write_pack(story))["info.plain"].decode("utf-8").split("\n")
+    assert lines == ["Wesh la fée", "Wesh la fée", flam_pk.INFO_ID, "Wesh la fée"]
+
+
+def test_a_category_becomes_the_second_line(tmp_path, story) -> None:
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    metadata["category"] = "Aventure"
+    _rewrite(story, "metadata.json", metadata)
+    lines = _pack_of(flam_pk.write_pack(story))["info.plain"].decode("utf-8").split("\n")
+    assert lines[1] == "Aventure"
+
+
+def test_version_is_the_container_the_launcher_opens(tmp_path, story) -> None:
+    assert _pack_of(flam_pk.write_pack(story))["version"] == flam_pk.VERSION == b"1"
+
+
+def test_uuid_bin_is_the_story_uuid_as_sixteen_bytes(tmp_path, story) -> None:
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    digest = _pack_of(flam_pk.write_pack(story))["uuid.bin"]
+    assert len(digest) == 16
+    assert digest == hashlib.md5(metadata["uuid"].encode("utf-8")).digest()
+
+
+def test_the_id_is_the_same_for_the_same_story_and_another_for_another(tmp_path, story) -> None:
+    first = _pack_of(flam_pk.write_pack(story))["uuid.bin"]
+    second = _pack_of(flam_pk.write_pack(story))
+    assert first == second["uuid.bin"]
+
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    metadata["uuid"] = "00000000-0000-0000-0000-000000000000"
+    _rewrite(story, "metadata.json", metadata)
+    assert _pack_of(flam_pk.write_pack(story))["uuid.bin"] != first
+
+
+def test_a_story_that_says_no_uuid_still_gets_a_stable_one(tmp_path, story, caplog) -> None:
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    metadata.pop("uuid")
+    _rewrite(story, "metadata.json", metadata)
+    with caplog.at_level("WARNING"):
+        first = _pack_of(flam_pk.write_pack(story))["uuid.bin"]
+        second = _pack_of(flam_pk.write_pack(story))["uuid.bin"]
+    assert first == second
+    assert len(first) == 16
+    assert "no uuid" in caplog.text
+
+
+# The story graph, as Lua.
+
+
+def test_the_graph_is_one_lua_table_the_launcher_returns(tmp_path, story) -> None:
+    body = _graph(flam_pk.write_pack(story))
+    assert body.startswith(flam_pk.NODES_LUA_HEADER + "{\n")
+    assert body.endswith("\n")
+    for key in ("meta = {", "totalChapters = ", "start = {", "stages = {", "actions = {", 'selector = "carousel"'):
+        assert key in body
+    assert '": ' not in body
+
+
+def test_the_chapters_are_counted_along_the_longest_run(tmp_path, story) -> None:
+    assert "totalChapters = 3" in _graph(flam_pk.write_pack(story))
+
+
+def test_a_stage_name_lua_cannot_read_is_written_as_a_key(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["end"] = dict(nodes["stages"]["m0"], image=None, audio=None)
+    nodes["actions"]["m"].append({"stage": "end"})
+    _rewrite(story, "nodes.json", nodes)
+    body = _graph(flam_pk.write_pack(story))
+    assert '["end"] = {' in body
+    assert "\nend = {" not in body
+
+
+def test_a_number_a_table_or_a_string_that_lua_cannot_hold_is_refused(tmp_path, story) -> None:
+    with pytest.raises(flam_pk.FlamError):
+        flam_pk._lua(float("inf"))
+    with pytest.raises(flam_pk.FlamError):
+        flam_pk._lua(object())
+    assert flam_pk._lua({"end": 1, "a-b": 2}) == '{\n  ["end"] = 1,\n  ["a-b"] = 2\n}'
+    assert flam_pk._lua([1, "two", True, None]) == "{\n  1,\n  \"two\",\n  true,\n  nil\n}"
+
+
+def test_a_title_the_launchers_fonts_do_not_carry_is_replaced(tmp_path, story, caplog) -> None:
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    metadata["title"] = "のね"
+    _rewrite(story, "metadata.json", metadata)
+    with caplog.at_level("WARNING"):
+        pack = flam_pk.write_pack(story)
+    assert _pack_of(pack)["info.plain"].decode("utf-8").split("\n")[0] == "??"
+    assert "fonts do not carry" in caplog.text
+
+
+def test_a_quote_or_a_backslash_survives_the_lua_string(tmp_path, story) -> None:
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    metadata["title"] = 'a "quoted" \\ title'
+    _rewrite(story, "metadata.json", metadata)
+    assert 'meta = {\n    title = "a \\"quoted\\" \\\\ title",' in _graph(flam_pk.write_pack(story))
+
+
+# The pictures.
+
+
+def test_a_scene_is_drawn_at_the_flams_screen(tmp_path, story) -> None:
+    files = _pack_of(flam_pk.write_pack(story))
+    for k in range(CHAPTERS):
+        assert lif.decode(files[f"img/m{k}.lif"]).size == flam_pk.SCENE == (320, 212)
+
+
+def test_the_story_card_and_the_empty_picture_have_their_own_sizes(tmp_path, story) -> None:
+    files = _pack_of(flam_pk.write_pack(story))
+    assert lif.decode(files["img/thumbnail.lif"]).size == flam_pk.THUMBNAIL
+    assert lif.decode(files["img/empty.lif"]).size == (flam_pk.EMPTY_SIDE, flam_pk.EMPTY_SIDE)
+    width, height = lif.decode(files["img/title.lif"]).size
+    assert width <= flam_pk.TITLE_SLOT[0] and height <= flam_pk.TITLE_SLOT[1]
+
+
+@pytest.mark.parametrize("fit", ("bandes", "rogner", "flou"))
+def test_each_card_fit_draws_the_card_at_the_same_size(tmp_path, story, fit: str) -> None:
+    files = _pack_of(flam_pk.write_pack(story, thumb_fit=fit))
+    assert lif.decode(files["img/thumbnail.lif"]).size == flam_pk.THUMBNAIL
+
+
+def test_a_story_without_a_cover_keeps_its_chapter_pictures(tmp_path, story) -> None:
+    (story / "cover.png").unlink()
+    (story / "title.png").unlink()
+    files = _pack_of(flam_pk.write_pack(story))
+    assert "img/title.lif" not in files
+    assert "img/thumbnail.lif" not in files
+    body = _body(files)
+    assert 'image = "title.lif"' not in body
+    assert 'title = {\n    audio = "title.mp3"\n  }' in body
+    assert {f"img/m{k}.lif" for k in range(CHAPTERS)} <= set(files)
+
+
+def test_a_16_bit_grey_picture_keeps_its_high_byte(tmp_path) -> None:
+    """Pillow saturates a 16-bit grey image at 255; the launcher keeps its high byte."""
+    path = tmp_path / "grey.png"
+    path.write_bytes(_png16([[0, 32768], [65535, 255]]))
+    image = flam_pk._open(path)
+    assert image.mode == "RGBA"
+    assert image.tobytes() == b"".join(bytes((value, value, value, 255)) for value in (0, 128, 255, 0))
+
+
+# The sounds and their seek tables.
+
+
+def test_every_sound_comes_with_the_table_the_flam_jumps_with(tmp_path, story) -> None:
+    files = _pack_of(flam_pk.write_pack(story))
+    sounds = sorted(name for name in files if name.endswith(".mp3"))
+    assert sounds
+    for name in sounds:
+        assert f"{name}map" in files
+        assert mp3map.build(files[name])[0] == files[f"{name}map"]
+
+
+def test_a_stage_with_no_sound_and_no_picture_uses_the_launchers_own(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["quiet"] = {"ok": None, "home": None, "control": {}}
+    nodes["actions"]["m"].append({"stage": "quiet"})
+    _rewrite(story, "nodes.json", nodes)
+    files = _pack_of(flam_pk.write_pack(story))
+    body = _body(files)
+    assert "quiet = {\n      ctrl = {" in body
+    assert 'image = "empty.lif"' not in body
+
+
+# The inventory.
+
+
+def test_the_inventory_comes_across_with_its_icons(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["inventory"] = [{"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "m0.png"}]
+    nodes["stages"]["s0"]["items"] = [{"type": 1, "item": 0, "number": 2}]
+    nodes["stages"]["s1"]["inventoryReset"] = True
+    _rewrite(story, "nodes.json", nodes)
+    files = _pack_of(flam_pk.write_pack(story))
+    body = files["script/nodes.lua"].decode("utf-8")
+
+    assert 'name = "Épée"' in body
+    assert "init = 1" in body and "max = 3" in body and "display = 1" in body
+    assert "type = 1" in body and "item = 0" in body and "number = 2" in body
+    assert "reset = true" in body
+    icons = [name for name in files if name.endswith("_inv.lif")]
+    assert len(icons) == 1
+    width, height = lif.decode(files[icons[0]]).size
+    assert width <= flam_pk.INVENTORY[0] and height <= flam_pk.INVENTORY[1]
+
+
+def test_an_inventory_that_is_not_a_list_is_refused(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["inventory"] = {"name": "Épée"}
+    _rewrite(story, "nodes.json", nodes)
+    with pytest.raises(flam_pk.FlamError):
+        flam_pk.write_pack(story)
+
+
+def test_an_inventory_operation_that_is_not_one_is_refused(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["s0"]["items"] = ["give the sword"]
+    _rewrite(story, "nodes.json", nodes)
+    with pytest.raises(flam_pk.FlamError):
+        flam_pk.write_pack(story)
+
+
+# The names the pack hands out.
+
+
+def test_the_launchers_own_names_are_left_free(tmp_path, story) -> None:
+    (story / "images" / "title.png").write_bytes(images.placeholder_png(64, 64))
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["extra"] = {"image": "title.png", "ok": None, "home": None, "control": {}}
+    nodes["actions"]["m"].append({"stage": "extra"})
+    _rewrite(story, "nodes.json", nodes)
+    files = _pack_of(flam_pk.write_pack(story))
+    assert "img/title_2.lif" in files
+    assert files["img/title_2.lif"] != files["img/title.lif"]
+
+
+def test_a_name_a_card_cannot_hold_is_renamed(tmp_path, story) -> None:
+    (story / "images" / "con.png").write_bytes(images.placeholder_png(64, 64))
+    (story / "images" / "é.png").write_bytes(images.placeholder_png(64, 64))
+    (story / "images" / "è.png").write_bytes(images.placeholder_png(64, 64))
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    for name in ("con", "é", "è"):
+        nodes["stages"][name] = {"image": f"{name}.png", "ok": None, "home": None, "control": {}}
+        nodes["actions"]["m"].append({"stage": name})
+    _rewrite(story, "nodes.json", nodes)
+    names = set(_pack_of(flam_pk.write_pack(story)))
+    assert "img/con_2.lif" in names
+    assert {"img/asset.lif", "img/asset_2.lif"} <= names
+
+
+def test_a_picture_the_story_names_but_does_not_have_is_refused(tmp_path, story) -> None:
+    (story / "images" / "m0.png").unlink()
+    with pytest.raises(flam_pk.FlamError, match="m0.png"):
+        flam_pk.write_pack(story)
+
+
+# What is refused before anything is written.
+
+
+def test_a_folder_that_is_not_a_story_is_refused(tmp_path) -> None:
+    with pytest.raises(flam_pk.FlamError):
+        flam_pk.write_pack(tmp_path)
+
+
+def test_a_story_with_no_start_action_is_refused(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes.pop("startAction")
+    _rewrite(story, "nodes.json", nodes)
+    with pytest.raises(flam_pk.FlamError, match="startAction"):
+        flam_pk.write_pack(story)
+
+
+def test_a_stage_that_is_not_a_stage_is_refused(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["m0"] = "a card"
+    _rewrite(story, "nodes.json", nodes)
+    with pytest.raises(flam_pk.FlamError, match="stage m0"):
+        flam_pk.write_pack(story)
+
+
+def test_an_action_with_no_stage_to_reach_is_refused(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["actions"]["m"] = [{"index": 1}]
+    _rewrite(story, "nodes.json", nodes)
+    with pytest.raises(flam_pk.FlamError, match="no stage"):
+        flam_pk.write_pack(story)
+
+
+def test_a_mac_sidecar_is_never_a_picture(tmp_path, story) -> None:
+    (story / "images" / "._m0.png").write_bytes(b"metadata")
+    files = _pack_of(flam_pk.write_pack(story))
+    assert not [name for name in files if "._" in name]

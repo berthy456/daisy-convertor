@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import audio, cli, images, merlin, settings, story_reader
+from daisy2telmi import audio, cli, flam_device, images, merlin, settings, story_reader
 from daisy2telmi.cli import CARD_FORMATS, main
 from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import extract
@@ -592,12 +592,12 @@ def _png_size(path: Path) -> tuple[int, int]:
 
 def _story(out: Path) -> Path:
     """The story folder a run wrote, whichever way round the folder listing came."""
-    return next(entry for entry in out.iterdir() if entry.is_dir() and not entry.name.endswith("_merlin"))
+    return next(entry for entry in out.iterdir() if entry.is_dir() and not entry.name.endswith("-merlin"))
 
 
 def _card(out: Path) -> Path:
     """The Merlin card folder, which a `--format merlin` run leaves beside the story."""
-    return next(entry for entry in out.iterdir() if entry.is_dir() and entry.name.endswith("_merlin"))
+    return next(entry for entry in out.iterdir() if entry.is_dir() and entry.name.endswith("-merlin"))
 
 
 @requires_pack
@@ -621,28 +621,84 @@ def test_no_lunii_archive_is_written_unless_asked(tmp_path, monkeypatch) -> None
     assert not list(out.glob("*-lunii.zip"))
 
 
-# The name each format writes its archive under, as manual.md's table says.
+# The name each format writes its archive under, as manual.md's table says. The two
+# `.pk` carry their tag before the `.plain.pk` tail their card reads.
 ARCHIVE_SUFFIX = {
     "telmi": "-telmi.zip",
     "lunii": "-lunii.zip",
-    "lunii-pk": ".plain.pk",
+    "lunii-pk": ".lunii.",
     "flam": "-flam.zip",
-    "merlin": "_merlin.zip",
+    "flam-pk": ".flam.",
+    "merlin": "-merlin.zip",
     "mp3": "-mp3.zip",
+    "daisy2": "-daisy2.zip",
+    "daisy3": "-daisy3.zip",
 }
 
 
 @requires_pack
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_each_archive_is_named_after_the_format_it_holds(tmp_path, monkeypatch) -> None:
-    """A download folder holding six books in six formats has to say which is which."""
+    """A download folder holding a book in every format has to say which is which."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    for fmt, suffix in ARCHIVE_SUFFIX.items():
+    for fmt, tag in ARCHIVE_SUFFIX.items():
         out = tmp_path / f"out-{fmt}"
         assert main([str(PACK), str(out), "--format", fmt]) == 0
         packed = sorted(entry.name for entry in out.iterdir() if entry.suffix in (".zip", ".pk"))
         assert len(packed) == 1, f"{fmt}: {packed}"
-        assert packed[0].endswith(suffix), f"{fmt} wrote {packed[0]}"
+        assert tag in packed[0], f"{fmt} wrote {packed[0]}"
+        assert packed[0].endswith(".plain.pk" if fmt.endswith("-pk") else ".zip"), f"{fmt} wrote {packed[0]}"
+
+
+FLAM_SERIAL = "0123456789abcd"
+
+
+def _flam(tmp_path: Path) -> Path:
+    """A mounted Flam: its `.mdf`, its story folder, its story list and its cache."""
+    root = tmp_path / "FLAM"
+    (root / "str").mkdir(parents=True)
+    (root / "etc" / "library").mkdir(parents=True)
+    (root / "usr" / "0").mkdir(parents=True)
+    field = bytearray(126)
+    field[0:2] = b"\x01\x00"
+    field[2 : flam_device.MDF_SERIAL_OFFSET] = b"main: 2.4.2-1199".ljust(48, b"\x00")
+    field[0x32 : 0x32 + 24] = FLAM_SERIAL.encode("ascii").ljust(24, b"\x00")
+    field[0x4E : 0x4E + 16] = bytes(range(16))
+    field[0x5E : 0x5E + 16] = bytes(range(16, 32))
+    (root / ".mdf").write_bytes(bytes(field))
+    (root / "usr" / "0" / "library.cache").write_bytes(b"the firmware's cache")
+    return root
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_install_flam_writes_the_story_onto_the_card(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    out = tmp_path / "out"
+    card = _flam(tmp_path)
+    assert main([str(PACK), str(out), "--format", "flam-pk", "--install-flam", str(card)]) == 0
+
+    assert [entry.name for entry in out.iterdir() if entry.suffix == ".pk"]
+    stories = list((card / "str").iterdir())
+    assert len(stories) == 1, stories
+    assert flam_device.is_uuid(stories[0].name)
+    made = {p.relative_to(stories[0]).as_posix() for p in stories[0].rglob("*") if p.is_file()}
+    assert {"info", "key", "main.lsf", "script/nodes.lsf", "version"} <= made
+    assert any(name.startswith("img/") and name.endswith(".lif") for name in made)
+    assert any(name.startswith("sounds/") and name.endswith(".mp3map") for name in made)
+    assert "uuid.bin" not in made
+    assert (card / "etc" / "library" / "list").read_text() == f"{stories[0].name}\n"
+    assert not (card / "usr" / "0" / "library.cache").exists()
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_install_flam_needs_the_flam_pk_format(tmp_path, monkeypatch, caplog) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    card = _flam(tmp_path)
+    assert main([str(PACK), str(tmp_path / "out"), "--install-flam", str(card)]) == 2
+    assert "flam-pk" in caplog.text
+    assert not list((card / "str").iterdir())
 
 
 CHAPTER_TITLES = ["一", "二", "三", "四", "五", "六"]

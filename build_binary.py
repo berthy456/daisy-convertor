@@ -247,14 +247,14 @@ def _asset_options() -> list[str]:
     PyInstaller takes .icns on macOS and .ico on Windows only; on Linux the icon
     belongs to the AppImage's desktop file instead. None of these are Python data,
     so PyInstaller leaves them behind unless they are named: the window looks for
-    them next to its own module, which is where this unpacks them. Every PNG in the
-    folder travels: the window asks for one per size it draws, and a size that is
+    them next to its own module, which is where this unpacks them. Every file in the
+    folder travels: the window asks for one PNG per size it draws, and a size that is
     missing draws nothing. The caption font's licence travels with the font.
     """
-    icon = {"darwin": "icon.icns", "win32": "icon.ico"}.get(sys.platform)
     assets = ROOT / "src" / "daisy2telmi" / "assets"
+    icon = {"darwin": ROOT / "assets" / "icon.icns", "win32": assets / "icon.ico"}.get(sys.platform)
     return [
-        *(["--icon", str(ROOT / "assets" / icon)] if icon else []),
+        *(["--icon", str(icon)] if icon else []),
         *(
             option
             for name in sorted(p.name for p in assets.iterdir())

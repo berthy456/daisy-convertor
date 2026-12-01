@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+import sys
 import threading
 import time
 import types
@@ -48,11 +49,39 @@ def test_the_window_builds(app: gui.App) -> None:
 
 
 def test_the_window_is_given_the_app_icon(app: gui.App) -> None:
-    """The PNG is committed as package data and unpacked next to the module in a
-    frozen binary, so the window can always draw it."""
+    """The PNG and the .ico are committed as package data and unpacked next to the
+    module in a frozen binary, so the window can always draw them."""
     assert gui.ICON.is_file()
     assert gui.ICON.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    assert app.root._icon is not None
+    assert gui.ICO.is_file()
+    assert gui.ICO.read_bytes()[:4] == b"\x00\x00\x01\x00", "not an icon file"
+    if sys.platform == "win32":
+        assert not hasattr(app.root, "_icon"), "Windows takes the .ico, not a photo"
+    else:
+        assert app.root._icon is not None
+
+
+def _bar_mark(window: tk.Misc) -> int:
+    """The mark Windows keeps for the left of a window's own bar, or 0 for none."""
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    for name in ("FindWindowW", "SendMessageW", "GetClassLongPtrW"):
+        getattr(user32, name).restype = ctypes.c_void_p
+    hwnd = user32.FindWindowW(None, window.wm_title())
+    if not hwnd:
+        raise AssertionError(f"no window on the desktop is titled {window.wm_title()!r}")
+    WM_GETICON, ICON_SMALL, GCLP_HICONSM = 0x007F, 0, -34
+    return user32.SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) or user32.GetClassLongPtrW(hwnd, GCLP_HICONSM)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows draws the bar the mark goes in")
+def test_the_bar_mark_is_the_app_icon(app: gui.App) -> None:
+    """Windows 10 left the corner at the left of the bar empty while the window was
+    given a photo image; the bar draws its mark out of an icon file."""
+    app.root.title("daisy-convertor bar probe")
+    app.root.update()
+    assert _bar_mark(app.root), "Windows has no mark for the window's bar"
 
 
 def test_the_work_and_the_picked_row_share_one_blue(app: gui.App) -> None:

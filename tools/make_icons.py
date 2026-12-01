@@ -6,7 +6,7 @@ Writes the PNGs the window draws — `icon.png` for the window itself, `icon-112
 for its bar, `icon-64.png` for the AppImage and `icon-16.png` for its status line —
 into
 `src/daisy2telmi/assets`, where they travel inside the binaries, plus
-`assets/icon.icns` and `assets/icon.ico` for PyInstaller. They are committed,
+`assets/icon.icns` for PyInstaller. They are committed,
 because the build machines — and CI in particular — have no SVG rasteriser; run
 this once after changing the SVG. Tk draws a photo image at its own size and has
 no way to shrink one, so each size the window asks for is its own file.
@@ -30,9 +30,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SVG = ROOT / "assets" / "icon.svg"
-# The PNGs live inside the package, so a pip install carries them and a frozen
-# binary unpacks them next to the module that reads them; the two container formats
-# are only ever read by PyInstaller, so they stay at the top.
+# The PNGs and the .ico live inside the package, so a pip install carries them and a
+# frozen binary unpacks them next to the module that reads them; the .icns is only
+# ever read by PyInstaller, so it stays at the top.
 ASSETS = ROOT / "src" / "daisy2telmi" / "assets"
 PNGS = (("icon.png", 128), ("icon-112.png", 112), ("icon-64.png", 64), ("icon-16.png", 16))
 # The mark each pick button carries: the book, a folder of packs, the export folder,
@@ -185,7 +185,7 @@ def main() -> int:
             png = ASSETS / f"{name}-{side}.png"
             png.write_bytes(rasterise(side, OUT / f"{name}.svg"))
             print(f"wrote {png} ({side} px)")
-    write_ico(OUT / "icon.ico")
+    write_ico(ASSETS / "icon.ico")
     write_icns(OUT / "icon.icns")
     return 0
 

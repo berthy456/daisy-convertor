@@ -236,6 +236,9 @@ def theme(root: tk.Misc) -> None:
 # binary unpacks the PNG next to this module, which is the same place `__file__`
 # points from, so one path covers the checkout, the wheel and the binary.
 ICON = Path(__file__).resolve().parent / "assets" / "icon.png"
+# The same drawing as an icon file, which is the only form that carries several
+# sizes in one file.
+ICO = Path(__file__).resolve().parent / "assets" / "icon.ico"
 
 
 def set_icon(root: tk.Misc) -> None:
@@ -245,6 +248,12 @@ def set_icon(root: tk.Misc) -> None:
     what `--icon` sets there. The image has to stay referenced: Tkinter deletes the
     Tcl image when the Python object goes away.
     """
+    if sys.platform == "win32" and ICO.is_file():
+        # Windows draws the bar's own mark, and it drew none for the single 128 px
+        # photo `iconphoto` was given. The .ico holds the 16 px mark the bar asks
+        # for, and `-default` hands it to the windows the app opens after this one.
+        root.iconbitmap(default=str(ICO))
+        return
     if not ICON.is_file():
         return
     # The image belongs to the interpreter that draws it: a second window made from

@@ -40,6 +40,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .[dev]
+      # The mark at the left of the bar is the one part of the window Windows draws
+      # itself, which no Linux or macOS run can see: this asks Windows what it holds.
+      - name: Check the bar's icon
+        run: python -m pytest tests/test_gui.py -q -k bar_mark
       - name: Download a static ffmpeg
         run: |
           curl.exe -fL --retry 3 -o ffmpeg.zip `
@@ -65,6 +69,9 @@ jobs:
           if ($LASTEXITCODE) { Write-Error "the setup failed"; exit 1 }
           if (-not (Test-Path $exe)) { Write-Error "the app did not land in the user's own folder"; exit 1 }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Daisy Convertor.lnk")) { Write-Error "no Start Menu entry"; exit 1 }
+          # The bar's mark comes from this file, which is not Python data: a build
+          # that left it out draws a window with an empty corner and no complaint.
+          if (-not (Test-Path "$env:LOCALAPPDATA\daisy2telmi\app\_internal\daisy2telmi\assets\icon.ico")) { Write-Error "the app carries no icon file for its bar"; exit 1 }
           # The Python the setup offers, in the folder the app searches for one.
           if (-not (Get-ChildItem "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe" -ErrorAction SilentlyContinue)) { Write-Error "no Python to build a speech engine in"; exit 1 }
       # `--version` alone never ran ffmpeg, which is how a build whose bundled

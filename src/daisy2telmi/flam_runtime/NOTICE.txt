@@ -1,0 +1,20 @@
+engine/ and runtime/ are copies of scarlaty/flam-player
+https://github.com/scarlaty/flam-player
+commit 42aedfbc95241b54465e8b3289cb4db37760b7c4 (2026-11-20)
+licence GPL-3.0-only, its text in flam-player-GPL-3.0.txt
+
+62 files, each byte-identical to its copy in that repository:
+  engine/main.lua          1
+  engine/story.lua         1
+  runtime/script/*.lua    34
+  runtime/img/script/*.lif 25
+  runtime/manifest.txt     1
+
+runtime/manifest.txt lists the 34 .lua and the 25 .lif, and marks with "!" the
+ones a story needs before it can start. It is not an entry of a story package.
+
+What each file becomes inside a .plain.pk:
+  engine/main.lua           main.lua
+  engine/story.lua          script/story.lua
+  runtime/script/x.lua      script/x.lua
+  runtime/img/script/x.lif  img/script/x.lif

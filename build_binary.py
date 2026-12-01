@@ -263,6 +263,17 @@ def _asset_options() -> list[str]:
     ]
 
 
+def _story_runtime_options() -> list[str]:
+    """The Lua and the pictures a Flam story runs on.
+
+    None of it is Python data, so PyInstaller leaves it behind unless it is named.
+    The whole folder travels, manifest and licence included, to where the story
+    writer reads it from.
+    """
+    runtime = ROOT / "src" / "daisy2telmi" / "flam_runtime"
+    return ["--add-data", f"{runtime}{os.pathsep}daisy2telmi/flam_runtime"]
+
+
 def _version() -> str:
     """The version the binary reports, which is the version the download is named for."""
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
@@ -388,6 +399,7 @@ def main() -> int:
         *_speech_options(),
         *_gui_options(),
         *_asset_options(),
+        *_story_runtime_options(),
         str(ROOT / "launcher.py"),
     ]
     print(" ".join(command))

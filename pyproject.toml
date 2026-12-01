@@ -24,7 +24,19 @@ where = ["src"]
 [tool.setuptools.package-data]
 # The window draws the icons and the caption font; PyInstaller unpacks the same
 # files next to the module. The font's own licence travels with it.
-daisy2telmi = ["assets/*.png", "assets/*.ttf", "assets/*.otf", "assets/*.txt"]
+# flam_runtime is the Lua and the pictures a Flam story runs on, with the notice
+# and the licence naming where the copy came from.
+daisy2telmi = [
+    "assets/*.png",
+    "assets/*.ttf",
+    "assets/*.otf",
+    "assets/*.txt",
+    "flam_runtime/*.txt",
+    "flam_runtime/engine/*.lua",
+    "flam_runtime/runtime/*.txt",
+    "flam_runtime/runtime/script/*.lua",
+    "flam_runtime/runtime/img/script/*.lif",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -356,6 +356,10 @@ BAR_HEIGHT = 96
 BAR_NAME_FONT = 15
 BAR_VERSION_FONT = 12
 BAR_HEADLINE_FONT = 11
+# How far below the card's top edge the name's first line starts: the name and the
+# description together are 50 pixels, the card's inside is 76, so 14 leaves 14 above
+# and 12 below - the two lines sit level with the 64-pixel mark beside them.
+BAR_TITLE_DROP = 14
 BAR_BUTTON = 26
 BAR_BUTTON_RADIUS = 8
 BAR_GAP = 6
@@ -427,6 +431,10 @@ class TitleBar(tk.Canvas):
         )
         self.app = app
         self.mark = app._mark_photo(BAR_MARK)
+        # The version is drawn in its own font so its baseline can be read: the two words
+        # are one line, and a smaller word anchored at the same top sits above the other's.
+        self.name_font = tkfont.Font(family="TkDefaultFont", size=BAR_NAME_FONT, weight="bold")
+        self.version_font = tkfont.Font(family="TkDefaultFont", size=BAR_VERSION_FONT)
         self.headline = app._label(
             self,
             "app_headline",
@@ -439,6 +447,7 @@ class TitleBar(tk.Canvas):
         self._boxes: dict[str, int] = {}
         self._words: dict[str, int] = {}
         self._title_y = 0
+        self._version_y = 0
         self._press: tuple[int, int] | None = None
         self._dragged = False
         # A canvas item has no cursor of its own, so the words ask the card for one.
@@ -469,25 +478,26 @@ class TitleBar(tk.Canvas):
         room = width - left - BAR_INSET - BAR_RADIUS - len(self.app.bar_controls()) * (
             BAR_BUTTON + BAR_GAP
         )
-        self._title_y = BAR_INSET + 10
+        self._title_y = BAR_INSET + BAR_TITLE_DROP
         self._words["title"] = self.create_text(
             left,
             self._title_y,
             anchor="nw",
             text=self.app.t("app_title"),
             fill=INK,
-            font=("TkDefaultFont", BAR_NAME_FONT, "bold"),
+            font=self.name_font,
             underline=True,
             tags="link",
         )
         title = self.bbox(self._words["title"])
+        self._version_y = self._title_y + self.name_font.metrics("ascent") - self.version_font.metrics("ascent")
         self._words["version"] = self.create_text(
             title[2] + 10,
-            self._title_y,
+            self._version_y,
             anchor="nw",
             text=__version__,
             fill=MUTED,
-            font=("TkDefaultFont", BAR_VERSION_FONT),
+            font=self.version_font,
             tags="link",
         )
         # The description is the block's second line, and the only part of it that can
@@ -506,7 +516,7 @@ class TitleBar(tk.Canvas):
         self.itemconfigure(self._words["title"], text=self.app.t("app_title"))
         title = self.bbox(self._words["title"])
         if title:
-            self.coords(self._words["version"], title[2] + 10, self._title_y)
+            self.coords(self._words["version"], title[2] + 10, self._version_y)
 
     def _controls(self, width: int, height: int) -> None:
         keys = self.app.bar_controls()

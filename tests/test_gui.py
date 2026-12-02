@@ -202,14 +202,36 @@ def test_the_bar_card_holds_its_mark(app: gui.App) -> None:
     assert card_top <= top and bottom <= card_bottom, "the mark stands inside the card"
 
 
-def test_the_version_sits_beside_the_name_it_versions(app: gui.App) -> None:
+def test_the_version_is_the_smaller_word_of_the_name_s_own_line(app: gui.App) -> None:
+    """The name is bold, the version beside it is smaller and not bold, and the two are
+    one line: their letters stand on the same baseline, not their tops."""
     app.root.update()
     bar = app.bar
+    assert bar.name_font.actual("weight") == "bold"
+    assert bar.version_font.actual("weight") == "normal"
+    assert bar.version_font.actual("size") < bar.name_font.actual("size")
+
     items = {bar.itemcget(item, "text"): item for item in _bar_items(app, "text")}
-    name = bar.coords(items[app.t("app_title")])
-    version = bar.coords(items[gui.__version__])
+    name = bar.bbox(items[app.t("app_title")])
+    version = bar.bbox(items[gui.__version__])
     assert version[0] > name[0], "the version follows the name"
-    assert version[1] == name[1], "on the name's own line"
+    assert version[1] + bar.version_font.metrics("ascent") == name[1] + bar.name_font.metrics(
+        "ascent"
+    ), "the two words share a baseline"
+
+
+def test_the_two_title_lines_stand_level_with_the_mark(app: gui.App) -> None:
+    """The name and the description are the block's two lines: they are centred against
+    the mark beside them, not crowded under the card's top edge."""
+    app.root.update()
+    bar = app.bar
+    card = next(item for item in _bar_items(app, "polygon") if not bar.gettags(item))
+    _, card_top, _, card_bottom = bar.bbox(card)
+    name = bar.bbox(bar._words["title"])
+    above = name[1] - card_top
+    below = card_bottom - (bar.headline.winfo_y() + bar.headline.winfo_height())
+    assert above >= gui.BAR_TITLE_DROP, "the two lines start below the card's edge"
+    assert abs(above - below) <= 4, "with as much room under them as over"
 
 
 def test_the_banner_is_a_link_to_the_release_it_versions(app: gui.App, monkeypatch) -> None:

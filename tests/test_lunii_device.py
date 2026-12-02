@@ -51,7 +51,9 @@ def _block(size: int, seed: int) -> bytes:
 def _pack(path: Path, entries: list[tuple[str, bytes]]) -> Path:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
         for name, data in entries:
-            archive.writestr(name, data)
+            # A ZipInfo keeps writestr from reading the name's last character, which
+            # a 3.11 answers with an IndexError of its own when the name is empty.
+            archive.writestr(zipfile.ZipInfo(name), data)
     return path
 
 

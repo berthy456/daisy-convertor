@@ -219,6 +219,25 @@ def test_find_story_ignores_a_pack_missing_a_marker(tmp_path: Path) -> None:
     assert find_story(tmp_path) is None
 
 
+def write_flam_story(root: Path) -> Path:
+    story = root / "story"
+    for name in ("info.plain", "version", "script/nodes.lua"):
+        (story / name).parent.mkdir(parents=True, exist_ok=True)
+        (story / name).write_bytes(b"x")
+    return story
+
+
+def test_find_story_recognises_a_flam_pack_folder(tmp_path: Path) -> None:
+    story = write_flam_story(tmp_path)
+    assert find_story(tmp_path) == (story, "plain")
+
+
+def test_find_story_ignores_a_flam_folder_without_its_graph(tmp_path: Path) -> None:
+    write_flam_story(tmp_path)
+    (tmp_path / "story" / "script" / "nodes.lua").unlink()
+    assert find_story(tmp_path) is None
+
+
 def test_a_story_folder_is_read_as_a_story(tmp_path: Path) -> None:
     story = write_telmi_story(tmp_path)
     with open_pack(tmp_path / "story") as pack:
@@ -236,6 +255,25 @@ def test_a_story_archive_is_read_as_a_story(tmp_path: Path) -> None:
     with open_pack(archive) as pack:
         assert isinstance(pack, StoryPack)
         assert pack.layout == "telmi"
+
+
+def test_a_flam_archive_is_read_as_a_story(tmp_path: Path) -> None:
+    archive = tmp_path / "story.pk"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name in ("info.plain", "version", "script/nodes.lua"):
+            zf.writestr(f"story/{name}", "x")
+    with open_pack(archive) as pack:
+        assert isinstance(pack, StoryPack)
+        assert pack.layout == "plain"
+        assert pack.folder == "story"
+
+
+def test_a_cover_that_cannot_be_redrawn_is_dropped(tmp_path: Path) -> None:
+    story = write_flam_story(tmp_path)
+    (story / "img").mkdir()
+    (story / "img" / "thumbnail.lif").write_bytes(b"not a picture")
+    with open_pack(story) as pack:
+        assert pack.cover is None
 
 
 def test_the_cover_a_story_names_is_the_one_it_is_read_with(tmp_path: Path) -> None:

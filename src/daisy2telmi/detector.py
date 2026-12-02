@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterator
 
+from . import lif
+
 _MAX_SEARCH_DEPTH = 4
 
 
@@ -41,9 +43,9 @@ class DaisyPack:
 class StoryPack(DaisyPack):
     """A story this tool already wrote, read back in.
 
-    `layout` is which of the two story layouts the folder uses — Telmi's own, or the
-    STUdio archive a Lunii takes — and `cover` the picture it carries, which its cards
-    were drawn over.
+    `layout` is which of the three story layouts the folder uses — Telmi's own, the
+    STUdio archive a Lunii takes, or the `.plain.pk` a Flam reads — and `cover` the
+    picture it carries, which its cards were drawn over.
     """
 
     layout: str = "telmi"
@@ -92,15 +94,20 @@ def detect(path: Path) -> DaisyPack | None:
 _TELMI_MARKERS = ("metadata.json", "nodes.json", "title.mp3", "title.png")
 # STUdio's own archive: one JSON graph, and the assets it names.
 _STUDIO_MARKER = "story.json"
+# The Flam launcher's pack: what it lists the story under, and the Lua graph it runs.
+_PLAIN_MARKERS = ("info.plain", "version")
+_PLAIN_GRAPH = "script/nodes.lua"
 
 
 def _story_layout(directory: Path) -> str | None:
-    """Which story layout this folder holds: "telmi", "studio", or None for neither."""
+    """Which story layout this folder holds: "telmi", "studio", "plain", or None."""
     names = {p.name.lower() for p in directory.iterdir() if p.is_file()}
     if _STUDIO_MARKER in names:
         return "studio"
     if all(marker in names for marker in _TELMI_MARKERS):
         return "telmi"
+    if all(marker in names for marker in _PLAIN_MARKERS) and (directory / _PLAIN_GRAPH).is_file():
+        return "plain"
     return None
 
 
@@ -110,6 +117,14 @@ def _story_cover(root: Path, layout: str) -> Path | None:
     metadata.json names it; a story written by hand does not always, so the two names
     this tool writes are tried after it.
     """
+    if layout == "plain":
+        # The pack holds the cover only as the two cards it was drawn into; the story's
+        # own card is the bigger of them.
+        for name in ("img/thumbnail.lif", "img/title.lif"):
+            found = root / name
+            if found.is_file():
+                return found
+        return None
     if layout == "studio":
         return child_ci(root, "thumbnail.png")
     named: str | None = None
@@ -172,8 +187,30 @@ def _folder_name(root: Path, base: Path) -> str | None:
     return inner.name
 
 
-def _story_pack(root: Path, layout: str, folder: str | None = None) -> StoryPack:
-    return StoryPack(root=root, layout=layout, cover=_story_cover(root, layout), folder=folder)
+def _lif_picture(source: Path, into: Path | None) -> Path | None:
+    """The pack's cover, redrawn from the launcher's own picture format into a PNG.
+
+    `into` is a folder this tool owns: a story read off a card is not ours to write into.
+    """
+    if into is None:
+        return None
+    try:
+        image = lif.decode(source.read_bytes())
+    except (OSError, lif.LifError):
+        return None
+    target = into / "cover.png"
+    image.save(target)
+    return target
+
+
+def _story_pack(
+    root: Path, layout: str, folder: str | None = None, cover_dir: Path | None = None
+) -> StoryPack:
+    cover = _story_cover(root, layout)
+    if cover is not None and cover.suffix.lower() == ".lif":
+        # ffmpeg and the crop tools read a PNG, not a `.lif`.
+        cover = _lif_picture(cover, cover_dir)
+    return StoryPack(root=root, layout=layout, cover=cover, folder=folder)
 
 
 @contextmanager
@@ -187,12 +224,19 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                 raise DaisyPackError(
                     f"no table of contents (ncc.html or *.ncx) found under {path}"
                 )
-            yield _story_pack(*story, folder=story[0].name)
+            root, layout = story
+            if layout != "plain":
+                yield _story_pack(root, layout, folder=root.name)
+                return
+            # The folder is the user's own, so the PNG its `.lif` cover redraws into
+            # goes somewhere else.
+            with tempfile.TemporaryDirectory(prefix="daisy2telmi-") as tmp:
+                yield _story_pack(root, layout, folder=root.name, cover_dir=Path(tmp))
             return
         yield pack
         return
 
-    if path.is_file() and path.suffix.lower() in {".zip", ".epub"}:
+    if path.is_file() and path.suffix.lower() in {".zip", ".epub", ".pk"}:
         with tempfile.TemporaryDirectory(prefix="daisy2telmi-") as tmp:
             try:
                 with zipfile.ZipFile(path) as archive:
@@ -206,9 +250,9 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                     raise DaisyPackError(
                         f"no table of contents (ncc.html or *.ncx) found inside {path}"
                     )
-                yield _story_pack(*story, folder=_folder_name(story[0], Path(tmp)))
+                yield _story_pack(*story, folder=_folder_name(story[0], Path(tmp)), cover_dir=Path(tmp))
                 return
             yield replace(pack, folder=_folder_name(pack.root, Path(tmp)))
         return
 
-    raise DaisyPackError(f"input is neither a folder nor a .zip or .epub archive: {path}")
+    raise DaisyPackError(f"input is neither a folder nor a .zip, .epub or .pk archive: {path}")

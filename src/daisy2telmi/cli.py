@@ -106,7 +106,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         description="Convert a DAISY or EPUB audio book pack into a Telmi story folder.",
     )
     parser.add_argument(
-        "input", nargs="?", type=Path, help="path to a DAISY pack (.zip, .epub or already extracted folder)"
+        "input", nargs="?", type=Path, help="path to a book or story pack (.zip, .epub, .pk or already extracted folder)"
     )
     parser.add_argument(
         "output",

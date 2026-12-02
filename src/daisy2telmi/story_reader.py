@@ -1,8 +1,9 @@
-"""Read a story pack back in: Telmi's layout, or the STUdio archive a Lunii takes.
+"""Read a story pack back in: Telmi's layout, the STUdio archive a Lunii takes, or the
+`.plain.pk` a Flam reads.
 
-A Telmi story and a Lunii story are one thing written two ways — a cover, a card
-before each part, and the part's own audio — so either one reads back into the same
-part list a DAISY pack gives, and the same conversion runs over it.
+A Telmi story, a Lunii story and a Flam story are one thing written three ways — a
+cover, a card before each part, and the part's own audio — so any one of them reads
+back into the same part list a DAISY pack gives, and the same conversion runs over it.
 """
 
 from __future__ import annotations
@@ -14,9 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import images
+from . import images, lua_table
 from .detector import DaisyPackError, StoryPack, child_ci
 from .extractor import AudioSegment, Book, Chapter, Span
+from .flam_device import story_folder
 
 _LISTED_PART = re.compile(r"^- (.+) \(\d+/\d+\)$", re.M)
 _STAGE_NAME = re.compile(r"^[ms]\d+$")
@@ -67,6 +69,17 @@ def _read_json(path: Path | None) -> dict:
     except (OSError, ValueError) as exc:
         raise DaisyPackError(f"could not read {path.name}: {exc}") from exc
     return data if isinstance(data, dict) else {}
+
+
+def _read_lua(path: Path) -> dict:
+    """The story graph a Flam pack keeps as one Lua table."""
+    try:
+        graph = lua_table.parse(path.read_text(encoding="utf-8"))
+    except (OSError, lua_table.LuaTableError) as exc:
+        raise DaisyPackError(f"could not read {path.name}: {exc}") from exc
+    if not isinstance(graph, dict):
+        raise DaisyPackError(f"{path.name} holds no story table")
+    return graph
 
 
 def _credits(description: object) -> dict[str, str]:
@@ -159,9 +172,8 @@ def _follow(
         move = stage[1].get("ok") or stage[1].get("okTransition")
 
 
-def _telmi_order(nodes: dict) -> list[tuple[str, dict]]:
-    stages = nodes.get("stages")
-    actions = nodes.get("actions")
+def _graph_order(stages: object, actions: object, start: object) -> list[tuple[str, dict]]:
+    """The stages a graph of stages and actions reaches from its start."""
     stages = stages if isinstance(stages, dict) else {}
     actions = actions if isinstance(actions, dict) else {}
 
@@ -176,7 +188,11 @@ def _telmi_order(nodes: dict) -> list[tuple[str, dict]]:
         stage = stages.get(key)
         return (key, stage) if isinstance(stage, dict) else None
 
-    return _follow(land, nodes.get("startAction"))
+    return _follow(land, start)
+
+
+def _telmi_order(nodes: dict) -> list[tuple[str, dict]]:
+    return _graph_order(nodes.get("stages"), nodes.get("actions"), nodes.get("startAction"))
 
 
 def _studio_order(story: dict) -> list[tuple[str, dict]]:
@@ -269,6 +285,40 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
     )
 
 
+def _pack_uuid(root: Path) -> str | None:
+    """`uuid.bin` as the dashed uuid the launcher names the story folder by."""
+    try:
+        raw = (root / "uuid.bin").read_bytes()
+    except OSError:
+        return None
+    return story_folder(raw) if len(raw) == 16 else None
+
+
+def _plain_story(root: Path, folder: str | None) -> _Story:
+    graph = _read_lua(root / "script" / "nodes.lua")
+    meta = graph.get("meta") if isinstance(graph.get("meta"), dict) else {}
+    title = graph.get("title") if isinstance(graph.get("title"), dict) else {}
+    parts = [
+        _Part(
+            title=_text(stage.get("text")) or "",
+            audio=_asset(root, "sounds", stage.get("audio")),
+            lines=_part_text(root, stage.get("audio")),
+        )
+        for _, stage in _story_stages(_graph_order(graph.get("stages"), graph.get("actions"), graph.get("start")))
+    ]
+    # The pack carries no credits of its own: only the id its launcher lists it under.
+    return _Story(
+        title=_text(meta.get("title")) or folder or "Untitled",
+        identifier=_pack_uuid(root),
+        author=None,
+        narrator=None,
+        publisher=None,
+        language=None,
+        cover_audio=_asset(root, "sounds", title.get("audio")),
+        parts=tuple(parts),
+    )
+
+
 def read_story(pack: StoryPack, level: str = "chapter") -> Book:
     """The story's parts, as the part list a DAISY pack would give.
 
@@ -276,7 +326,12 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
     at the timings of the text the story carries beside its audio; `paragraph` finds
     nothing finer than the parts themselves.
     """
-    story = _telmi_story(pack.root, pack.folder) if pack.layout == "telmi" else _studio_story(pack.root, pack.folder)
+    if pack.layout == "telmi":
+        story = _telmi_story(pack.root, pack.folder)
+    elif pack.layout == "plain":
+        story = _plain_story(pack.root, pack.folder)
+    else:
+        story = _studio_story(pack.root, pack.folder)
     chapters: list[Chapter] = []
     for index, part in enumerate(story.parts, start=1):
         spans = (
@@ -332,10 +387,13 @@ def player_of(pack: StoryPack) -> str:
     """Which player the story's own pictures were drawn for.
 
     The story says it itself: each player's cards are the size of its screen. Only a
-    Telmi-layout story has to be measured — the STUdio archive is a Lunii's own format.
+    Telmi-layout story has to be measured — the STUdio archive is a Lunii's own format,
+    and the `.plain.pk` a Flam's.
     """
     if pack.layout == "studio":
         return "lunii"
+    if pack.layout == "plain":
+        return "flam"
     for name in ("title.png", "cover.png"):
         size = png_size(child_ci(pack.root, name))
         if size is None:

@@ -2,7 +2,7 @@
 
 How to use the tool: the command line, every flag, the files each format writes, the tests, and how to build the binaries. For the app and the web page as a listener meets them, see [README.md](README.md).
 
-Inputs: **DAISY 2.02, DAISY 3, text-only DAISY, EPUB**, and a **Telmi, Lunii or Flam story pack** read back in — a `.zip`, an `.epub` or an extracted folder.
+Inputs: **DAISY 2.02, DAISY 3, text-only DAISY, EPUB**, and a **Telmi, Lunii or Flam story pack** read back in — a `.zip`, an `.epub`, a Flam `.plain.pk` or an extracted folder.
 Outputs: **Telmi** story folder, **Lunii** STUdio zip, **Commercial PK** (`.plain.pk`), **Flam** pictures, **Merlin** card (beta), **MP3 playlist** folder, **DAISY 2.02** pack, **DAISY 3** pack.
 
 `berthy456/daisy2telmi` is this tool under its old name, left at v3.0.1.
@@ -362,7 +362,7 @@ pytest
 node --test tests/web/*.test.mjs
 ```
 
-416 Python tests, 124 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
+1120 Python tests, 243 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
 
 ## Build a binary
 

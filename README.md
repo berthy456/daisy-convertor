@@ -29,7 +29,7 @@ The settings stand in three cards — **Audio**, **Display** and **Chapters** �
 
 ### 1. Open the book
 
-Press **Open a pack** and pick the book from the file list, or drop it on the window: a `.zip`, an `.epub` or an unzipped folder — a DAISY audiobook pack, or a Telmi, Lunii or Flam story this converter wrote, which opens again and is cut differently. **Options** holds the folder the file lists open in. The web page has **Open a pack** and **Choose a folder**, and takes a book dropped onto the page.
+Press **Open a pack** and pick the book from the file list, or drop it on the window: a `.zip`, an `.epub`, a Flam `.plain.pk` or an unzipped folder — a DAISY audiobook pack, or a Telmi, Lunii or Flam story this converter wrote, which opens again and is cut differently. **Options** holds the folder the file lists open in. The web page has **Open a pack** and **Choose a folder**, and takes a book dropped onto the page.
 
 **Story language**, beside the **Open a pack** button, reads the book's language from the pack (**Auto**) or forces one, which decides the words the cards say and show.
 

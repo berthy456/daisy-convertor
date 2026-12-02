@@ -11,8 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import flam_pk, images, lif, mp3map
+from daisy2telmi import detector, flam_pk, images, lif, mp3map, story_reader
+from daisy2telmi.detector import DaisyPackError
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
+from daisy2telmi.flam_device import story_folder
 from daisy2telmi.telmi_builder import build_metadata, build_nodes
 
 FRAME = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)
@@ -411,3 +413,63 @@ def test_a_mac_sidecar_is_never_a_picture(tmp_path, story) -> None:
     (story / "images" / "._m0.png").write_bytes(b"metadata")
     files = _pack_of(flam_pk.write_pack(story))
     assert not [name for name in files if "._" in name]
+
+
+# Reading the pack back in.
+
+
+def test_the_pack_is_read_as_a_flam_story(tmp_path, story) -> None:
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        assert pack.layout == "plain"
+        assert story_reader.player_of(pack) == "flam"
+
+
+def test_the_pack_gives_back_the_parts_it_was_written_from(tmp_path, story) -> None:
+    _rewrite(story, "notes.json", {f"s{k}": {"title": f"Partie {k}", "notes": ""} for k in range(CHAPTERS)})
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        book = story_reader.read_story(pack)
+
+    assert book.title == "Wesh la fée"
+    assert [chapter.title for chapter in book.chapters] == [f"Partie {k}" for k in range(CHAPTERS)]
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == [f"s{k}.mp3" for k in range(CHAPTERS)]
+    assert [chapter.segments[0].src.parent.name for chapter in book.chapters] == ["sounds"] * CHAPTERS
+    assert [segment.src.name for segment in book.front_matter] == ["title.mp3"]
+
+
+def test_the_pack_gives_back_the_id_its_launcher_lists_it_under(tmp_path, story) -> None:
+    pack = flam_pk.write_pack(story)
+    with detector.open_pack(pack) as read:
+        book = story_reader.read_story(read)
+
+    assert book.identifier == story_folder(_pack_of(pack)["uuid.bin"])
+
+
+def test_the_cover_comes_back_as_a_png_the_crop_tools_can_read(tmp_path, story) -> None:
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        assert pack.cover is not None
+        assert pack.cover.name == "cover.png"
+        assert story_reader.png_size(pack.cover) == flam_pk.THUMBNAIL
+
+
+def test_a_pack_folder_on_a_card_is_read_without_being_written_into(tmp_path, story) -> None:
+    archive = flam_pk.write_pack(story)
+    folder = tmp_path / "str" / story_folder(_pack_of(archive)["uuid.bin"])
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(archive) as zip_archive:
+        zip_archive.extractall(folder)
+    written = sorted(p.name for p in folder.iterdir())
+
+    with detector.open_pack(folder) as pack:
+        assert pack.layout == "plain"
+        assert pack.root == folder
+        assert pack.cover is not None and not pack.cover.is_relative_to(folder)
+        assert sorted(p.name for p in folder.iterdir()) == written
+
+
+def test_a_pk_holding_nothing_the_launcher_reads_is_refused(tmp_path) -> None:
+    archive = tmp_path / "other.pk"
+    with zipfile.ZipFile(archive, "w") as zip_archive:
+        zip_archive.writestr("story.bin", b"x")
+    with pytest.raises(DaisyPackError, match="no table of contents"):
+        with detector.open_pack(archive):
+            pass

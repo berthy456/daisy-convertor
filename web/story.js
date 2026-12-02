@@ -121,40 +121,52 @@ function timedLines(text) {
   return stamps.map((stamp, index) => ({ ...stamp, end: stamps[index + 1]?.start ?? null }));
 }
 
-/** Every stage the graph reaches from `move`, in the order the player plays them. */
-function follow(land, move) {
+/** Every stage the graph reaches from `move`, in the order the player reaches them. */
+function follow(land, move, known = []) {
   const order = [];
-  const seen = new Set();
-  for (;;) {
-    const stage = land(move);
-    if (!stage || seen.has(stage[0])) return order;
-    seen.add(stage[0]);
-    order.push(stage);
-    move = stage[1].ok || stage[1].okTransition;
+  const seen = new Set(known);
+  const queue = [move];
+  while (queue.length) {
+    for (const [key, stage] of land(queue.shift())) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      order.push([key, stage]);
+      queue.push(stage.ok || stage.okTransition);
+    }
   }
+  return order;
 }
 
-function telmiOrder(nodes) {
+const actionName = (move) => (move && typeof move === "object" ? move.action ?? move.actionNode : null);
+
+/** Which option of the action a move lands on. The player starts there, and the
+ *  wheel it cannot name is what a choice is made of. */
+function optionIndex(move) {
+  if (!move || typeof move !== "object") return 0;
+  for (const field of ["index", "optionIndex"]) {
+    const value = move[field];
+    if (Number.isInteger(value) && value >= 0) return value;
+  }
+  return 0;
+}
+
+function telmiLand(nodes) {
   const stages = nodes.stages && typeof nodes.stages === "object" ? nodes.stages : {};
   const actions = nodes.actions && typeof nodes.actions === "object" ? nodes.actions : {};
 
-  const land = (move) => {
-    if (!move || typeof move !== "object") return null;
-    const options = actions[move.action] || [];
-    let key;
-    try {
-      key = options[Number.parseInt(move.index ?? 0, 10)].stage;
-    } catch {
-      return null;
+  return (move) => {
+    if (!move || typeof move !== "object") return [];
+    const found = [];
+    for (const [position, option] of (actions[move.action] || []).entries()) {
+      const key = option && typeof option === "object" ? option.stage : null;
+      const stage = typeof key === "string" ? stages[key] : null;
+      if (stage && typeof stage === "object") found.push([key, stage, position]);
     }
-    const stage = stages[key];
-    return stage && typeof stage === "object" ? [key, stage] : null;
+    return found;
   };
-
-  return follow(land, nodes.startAction);
 }
 
-function studioOrder(story) {
+function studioLand(story) {
   const nodes = (story.stageNodes || []).filter((node) => node && typeof node === "object");
   const options = new Map(
     (story.actionNodes || [])
@@ -162,22 +174,124 @@ function studioOrder(story) {
       .map((action) => [action.id, action.options || []]),
   );
 
-  const land = (move) => {
-    if (!move || typeof move !== "object") return null;
-    const targets = options.get(move.actionNode) || [];
-    let uuid;
-    try {
-      uuid = targets[Number.parseInt(move.optionIndex ?? 0, 10)];
-    } catch {
-      return null;
+  return (move) => {
+    if (!move || typeof move !== "object") return [];
+    const found = [];
+    for (const [position, uuid] of (options.get(move.actionNode) || []).entries()) {
+      const node = nodes.find((candidate) => candidate.uuid === uuid);
+      if (node) found.push([uuid, node, position]);
     }
-    const node = nodes.find((candidate) => candidate.uuid === uuid);
-    return node ? [uuid, node] : null;
+    return found;
+  };
+}
+
+/**
+ * The actions a player chooses between.
+ *
+ * A move lands on one option of an action. An action whose every option is the one
+ * some stage's own move lands on is the chain the story walks along by itself; an
+ * option nobody lands on is only reached by scrolling the wheel onto it.
+ *
+ * `opening`, the move the story starts on, names its chapter menu: the player
+ * already scrolls that list from the title screen, so a part running back to it is
+ * not a choice the story makes.
+ */
+function choiceActions(moves, land, opening) {
+  const landed = new Map();
+  const width = new Map();
+  for (const move of moves) {
+    const found = land(move);
+    if (!found.length) continue;
+    const name = actionName(move);
+    width.set(name, Math.max(width.get(name) ?? 0, found.length));
+    if (!landed.has(name)) landed.set(name, new Set());
+    landed.get(name).add(optionIndex(move));
+  }
+  const menu = actionName(opening);
+  const choices = new Set();
+  for (const [name, count] of width) {
+    if (count > 1 && landed.get(name).size < count && name !== menu) choices.add(name);
+  }
+  return choices;
+}
+
+/**
+ * Where each part's OK press leads, as the numbers of the parts it can land on.
+ *
+ * null means the part that follows it, which is what a story without a choice does;
+ * an empty list means the story ends there. A card is not a part, so a move that
+ * lands on one is followed on to the part it introduces.
+ */
+function partTargets(order, land, choices) {
+  const at = new Map(storyStages(order).map(([key], number) => [key, number]));
+
+  const reached = (move, walked) => {
+    const options = land(move);
+    const index = optionIndex(move);
+    const landed = choices.has(actionName(move))
+      ? options
+      : index < options.length
+        ? [options[index]]
+        : options.slice(0, 1);
+    const found = [];
+    for (const [key, stage] of landed) {
+      if (walked.has(key)) continue;
+      walked.add(key);
+      if (at.has(key)) {
+        found.push(at.get(key));
+      } else {
+        found.push(...reached(stage.ok || stage.okTransition, walked));
+      }
+    }
+    return [...new Set(found)].sort((a, b) => a - b);
   };
 
-  const cover = nodes.find((node) => node.type === "cover");
-  if (!cover) return [];
-  return [[cover.uuid, cover], ...follow(land, cover.okTransition)];
+  const targets = new Map();
+  for (const [number, [key, stage]] of storyStages(order).entries()) {
+    const move = stage.ok || stage.okTransition;
+    if (!move || typeof move !== "object") {
+      targets.set(key, []);
+      continue;
+    }
+    const found = reached(move, new Set([key]));
+    targets.set(key, found.length === 1 && found[0] === number + 1 ? null : found);
+  }
+  return targets;
+}
+
+/** Every move the story's stages make, and the one it starts on. */
+function walkedMoves(order, start) {
+  return [start, ...order.map(([, stage]) => stage.ok || stage.okTransition)];
+}
+
+/**
+ * `chapters` without those positions, with each part's `next` moved to the numbers
+ * its targets now have.
+ *
+ * A part whose targets were all dropped leads on to the part that follows it, so
+ * dropping one does not end the story there.
+ */
+export function renumberTargets(chapters, kept) {
+  const at = new Map(kept.map((position, number) => [position, number]));
+  const out = [];
+  for (const [position, chapter] of chapters.entries()) {
+    const number = at.get(position);
+    if (number === undefined) continue;
+    const targets = chapter.next;
+    let lead;
+    if (targets === null || targets === undefined) {
+      lead = null;
+    } else if (!targets.length) {
+      lead = [];
+    } else {
+      const moved = [...new Set(targets.filter((target) => at.has(target)).map((target) => at.get(target)))].sort(
+        (a, b) => a - b,
+      );
+      lead = !moved.length || (moved.length === 1 && moved[0] === number + 1) ? null : moved;
+    }
+    out.push({ ...chapter, next: lead });
+  }
+  return out;
 }
 
 /**
@@ -279,7 +393,9 @@ function telmiStory(reader) {
   const nodes = reader.json("nodes.json");
   const notes = reader.json("notes.json");
   const own = credits(metadata.description);
-  const order = telmiOrder(nodes);
+  const land = telmiLand(nodes);
+  const order = follow(land, nodes.startAction);
+  const targets = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
   const operations = stageOps(order, "inventoryReset");
   const parts = storyStages(order).map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
@@ -289,6 +405,7 @@ function telmiStory(reader) {
       lines: reader.text(stage.audio),
       items: changed.items,
       inventoryReset: changed.reset,
+      next: targets.get(key) ?? null,
     };
   });
   return {
@@ -304,16 +421,26 @@ function telmiStory(reader) {
 function studioStory(reader) {
   const story = reader.json("story.json");
   const own = credits(story.description);
-  const order = studioOrder(story);
+  const land = studioLand(story);
+  const cover = (story.stageNodes || []).find((node) => node && typeof node === "object" && node.type === "cover");
+  const opening = cover?.okTransition;
+  const order = cover ? [[cover.uuid, cover], ...follow(land, opening, [cover.uuid])] : [];
+  const targets = partTargets(order, land, choiceActions(walkedMoves(order, opening), land, opening));
   const stages = storyStages(order);
   const listed = [...(story.description ?? "").matchAll(LISTED_PART)].map((part) => part[1]);
-  const cover = order.find(([, stage]) => stage.type === "cover")?.[1];
-  const parts = stages.map(([, stage], index) => {
+  const parts = stages.map(([key, stage], index) => {
     const name = kept(stage.name) ?? "";
     // The part list under the credits is the only text a Lunii archive carries;
     // its own stage names are the graph's, not the part's title.
     const title = listed.length === stages.length ? listed[index] : STAGE_NAME.test(name) ? "" : name;
-    return { title, audio: reader.asset("assets", stage.audio), lines: [], items: [], inventoryReset: false };
+    return {
+      title,
+      audio: reader.asset("assets", stage.audio),
+      lines: [],
+      items: [],
+      inventoryReset: false,
+      next: targets.get(key) ?? null,
+    };
   });
   return {
     title: kept(story.title) ?? "",
@@ -338,6 +465,7 @@ export function readStory(entries, level = "chapter") {
   const reader = storyReader(entries, story.root);
   const read = story.layout === "telmi" ? telmiStory(reader) : studioStory(reader);
   const chapters = [];
+  const keptAt = [];
   read.parts.forEach((part, index) => {
     const spans = part.audio ? part.lines.map((line) => ({ text: line.text, src: part.audio.name, begin: line.start, end: line.end })) : [];
     const segments = !part.audio
@@ -345,7 +473,7 @@ export function readStory(entries, level = "chapter") {
       : level === "sentence" && part.lines.length > 1
         ? part.lines.map((line) => ({ src: part.audio.name, begin: line.start, end: line.end }))
         : [{ src: part.audio.name }];
-    if (!segments.length && !part.lines.length) return;
+    if (segments.length || part.lines.length) keptAt.push(chapters.length);
     chapters.push({
       title: part.title || `Part ${index + 1}`,
       text: part.lines[0]?.text ?? "",
@@ -354,6 +482,7 @@ export function readStory(entries, level = "chapter") {
       segments,
       items: part.items,
       inventoryReset: part.inventoryReset,
+      next: part.next ?? null,
     });
   });
   return {
@@ -367,7 +496,7 @@ export function readStory(entries, level = "chapter") {
     totalTime: null,
     // The folder the story lives in: the name its player already shows.
     storyDir: story.root.split("/").pop() || null,
-    chapters,
+    chapters: renumberTargets(chapters, keptAt),
     inventory: read.inventory,
     frontMatter: read.coverAudio ? [{ src: read.coverAudio.name }] : [],
   };

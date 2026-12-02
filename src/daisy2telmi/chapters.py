@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Sequence
 
 from . import audio
-from .extractor import Book, Chapter
+from .extractor import Book, Chapter, renumber_targets
 from .proc import NO_WINDOW
 
 log = logging.getLogger(__name__)
@@ -117,10 +117,10 @@ def drop_chapters(book: Book, numbers: Sequence[int]) -> Book:
             f"{book.title} has {len(book.chapters)} chapter(s), so there is no chapter "
             f"{', '.join(str(n) for n in unknown)}"
         )
-    kept = tuple(chapter for number, chapter in enumerate(book.chapters, start=1) if number not in dropped)
+    kept = tuple(index for index in range(len(book.chapters)) if index + 1 not in dropped)
     if not kept:
         raise ChapterError("dropping those chapters leaves nothing to convert")
-    return replace(book, chapters=kept)
+    return replace(book, chapters=renumber_targets(book.chapters, kept))
 
 
 def preview_name(info: ChapterInfo) -> str:

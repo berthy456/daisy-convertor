@@ -363,6 +363,22 @@ def _write_inventory_images(inventory: Sequence[Item], target: Path) -> None:
             (target / "images" / f"i{index}.png").write_bytes(_icon_png(item.image))
 
 
+def _next_move(k: int, targets: Sequence[int] | None, count: int, actions: dict[str, list[dict]]) -> dict | None:
+    """Where chapter k's OK press leads, as the move the player takes.
+
+    Several targets become an action of their own: the player lands on the first and
+    scrolls the wheel to reach the others.
+    """
+    if targets is None:
+        return {"action": "m", "index": k + 1} if k + 1 < count else None
+    if not targets:
+        return None
+    if len(targets) == 1:
+        return {"action": "m", "index": targets[0]}
+    actions[f"c{k}"] = [{"stage": f"m{target}"} for target in targets]
+    return {"action": f"c{k}", "index": 0}
+
+
 def build_nodes(
     chapter_names: Sequence[str],
     card_audio: Sequence[str | None] | None = None,
@@ -371,6 +387,7 @@ def build_nodes(
     inventory: Sequence[Item] = (),
     chapter_items: Sequence[Sequence[ItemOp]] | None = None,
     chapter_resets: Sequence[bool] | None = None,
+    chapter_next: Sequence[Sequence[int] | None] | None = None,
 ) -> dict:
     """Chapter-menu `nodes.json`, mirroring Telmi-Sync's own audio-list generator.
 
@@ -391,6 +408,10 @@ def build_nodes(
     A story that had an inventory of its own keeps it: `inventory` is its list,
     `chapter_items` the operations each chapter's stage performs on it, and
     `chapter_resets` the chapters that empty it first.
+
+    `chapter_next` is where each chapter's OK press leads: nothing for the chapter
+    that follows it, an empty list for the end of the story, one chapter number to
+    jump to, or several, which becomes a choice the player scrolls through.
     """
     if not chapter_names:
         raise StoryError("no chapters to build a story from")
@@ -405,6 +426,12 @@ def build_nodes(
         chapter_items = [()] * len(chapter_names)
     if chapter_resets is None:
         chapter_resets = [False] * len(chapter_names)
+    if chapter_next is None:
+        chapter_next = [None] * len(chapter_names)
+
+    # A card one of several branches begins on is reached by scrolling the wheel onto
+    # it, which only works while that card is waiting for OK.
+    chosen = {target for targets in chapter_next if targets and len(targets) > 1 for target in targets}
 
     stages: dict[str, dict] = {}
     actions: dict[str, list[dict]] = {"m": [{"stage": f"m{k}"} for k in range(len(chapter_names))]}
@@ -415,12 +442,12 @@ def build_nodes(
             "audio": card_audio[k],
             "ok": {"action": f"s{k}", "index": 0},
             "home": None,
-            "control": {"ok": True, "home": True, "autoplay": card_autoplay[k]},
+            "control": {"ok": True, "home": True, "autoplay": card_autoplay[k] and k not in chosen},
         }
         stage = {
             "image": chapter_images[k],
             "audio": f"{chapter_names[k]}.mp3",
-            "ok": None if k == len(chapter_names) - 1 else {"action": "m", "index": k + 1},
+            "ok": _next_move(k, chapter_next[k], len(chapter_names), actions),
             "home": {"action": "m", "index": k},
             "control": {"ok": False, "home": True, "autoplay": True},
         }
@@ -788,6 +815,7 @@ def build_story(
                 book.inventory,
                 [chapter.items for chapter in book.chapters],
                 [chapter.inventory_reset for chapter in book.chapters],
+                [chapter.next for chapter in book.chapters],
             ),
             ensure_ascii=False,
             indent=2,

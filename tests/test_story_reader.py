@@ -11,7 +11,7 @@ from PIL import Image
 from daisy2telmi import story_reader
 from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import CUT_LEVELS, Item, ItemOp, extract
-from daisy2telmi.telmi_builder import story_uuid
+from daisy2telmi.telmi_builder import build_nodes, story_uuid
 
 UUID = "fe3ea2d2-4b0d-55eb-b18a-9a4d143ae318"
 DESCRIPTION = (
@@ -115,6 +115,12 @@ def test_a_telmi_story_reads_back_as_its_parts(tmp_path: Path) -> None:
     assert [chapter.segments[0].src.name for chapter in book.chapters] == ["s0.mp3", "s1.mp3"]
     assert all(len(chapter.segments) == 1 for chapter in book.chapters)
     assert book.front_matter[0].src.name == "title.mp3"
+
+
+def test_a_story_without_a_choice_leads_from_each_part_to_the_next(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path)))
+
+    assert [chapter.next for chapter in book.chapters] == [None, ()]
 
 
 def test_a_story_with_no_title_of_its_own_is_named_after_the_folder_it_lives_in(
@@ -249,6 +255,22 @@ def test_a_story_with_a_choice_keeps_the_parts_sitting_on_each_branch(tmp_path: 
         "q2.mp3",
         "q3.mp3",
     ]
+
+
+def test_a_choice_says_which_parts_it_offers(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path, nodes=BRANCHING, notes=BRANCH_NOTES)))
+
+    # 0-based part numbers: part 0 offers the three branches, and the first of them
+    # runs on into the last.
+    assert [chapter.next for chapter in book.chapters] == [(1, 2, 3), (3,), (), ()]
+
+
+def test_a_choice_the_converter_wrote_reads_back_as_it_was(tmp_path: Path) -> None:
+    nodes = build_nodes(["s0", "s1", "s2"], ["c0.mp3", "c1.mp3", "c2.mp3"], chapter_next=[(1, 2), (2,), ()])
+    notes = {name: {"title": name, "notes": ""} for name in nodes["stages"] if name.startswith("s")}
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes=notes)))
+
+    assert [chapter.next for chapter in book.chapters] == [(1, 2), None, ()]
 
 
 def test_a_branch_running_back_into_the_story_is_read_once(tmp_path: Path) -> None:
@@ -441,6 +463,14 @@ def test_a_studio_archive_with_a_choice_keeps_the_parts_on_each_branch(tmp_path:
         "F0.mp3",
         "G0.mp3",
     ]
+
+
+def test_a_studio_choice_says_which_parts_it_offers(tmp_path: Path) -> None:
+    book = extract(pack_of(write_branching_archive(tmp_path, "F0.mp3", "G0.mp3"), "studio"))
+
+    # The choice replaces the way on to `E0.mp3`, so it offers the two parts added
+    # beside it and nothing else.
+    assert [chapter.next for chapter in book.chapters] == [(2, 3), (), (), ()]
 
 
 def test_a_branch_running_back_to_the_cover_does_not_read_it_twice(tmp_path: Path) -> None:

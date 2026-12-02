@@ -469,6 +469,23 @@ def test_the_inventory_comes_back_from_the_pack_with_its_icon(tmp_path, story) -
     assert book.chapters[1].inventory_reset is True
 
 
+def test_a_choice_survives_the_trip_onto_the_card_and_back(tmp_path, story) -> None:
+    _rewrite(
+        story,
+        "nodes.json",
+        build_nodes(
+            [f"s{k}" for k in range(CHAPTERS)],
+            [f"c{k}.mp3" for k in range(CHAPTERS)],
+            chapter_next=[(1, 2), (2,), ()],
+        ),
+    )
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        book = story_reader.read_story(pack)
+
+    # The second part leads on to the one after it, which is what `None` means.
+    assert [chapter.next for chapter in book.chapters] == [(1, 2), None, ()]
+
+
 def test_a_pack_folder_on_a_card_is_read_without_being_written_into(tmp_path, story) -> None:
     archive = flam_pk.write_pack(story)
     folder = tmp_path / "str" / story_folder(_pack_of(archive)["uuid.bin"])

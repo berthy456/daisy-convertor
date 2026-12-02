@@ -331,6 +331,38 @@ def test_a_card_that_runs_on_does_not_wait_for_ok() -> None:
     assert [nodes["stages"][f"m{k}"]["control"]["autoplay"] for k in range(3)] == [False, True, True]
 
 
+def test_a_choice_becomes_an_action_of_its_own() -> None:
+    nodes = build_nodes(SAMPLE, chapter_next=[(1, 2), (2,), ()])
+    assert validate_nodes(nodes) == []
+    assert nodes["actions"]["c0"] == [{"stage": "m1"}, {"stage": "m2"}]
+    assert nodes["stages"]["s0"]["ok"] == {"action": "c0", "index": 0}
+    assert nodes["stages"]["s1"]["ok"] == {"action": "m", "index": 2}
+    assert nodes["stages"]["s2"]["ok"] is None
+
+
+def test_a_part_leading_to_one_other_part_needs_no_action_of_its_own() -> None:
+    nodes = build_nodes(SAMPLE, chapter_next=[(2,), None, ()])
+    assert validate_nodes(nodes) == []
+    assert nodes["stages"]["s0"]["ok"] == {"action": "m", "index": 2}
+    assert nodes["stages"]["s1"]["ok"] == {"action": "m", "index": 2}
+    assert "c1" not in nodes["actions"]
+
+
+def test_a_part_that_ends_the_story_has_no_way_on() -> None:
+    nodes = build_nodes(SAMPLE, chapter_next=[None, None, ()])
+    assert validate_nodes(nodes) == []
+    assert nodes["stages"]["s2"]["ok"] is None
+
+
+def test_a_card_the_player_reaches_by_choosing_never_runs_on() -> None:
+    """Scrolling the wheel onto a branch only works while its card waits for OK."""
+    nodes = build_nodes(
+        SAMPLE, ["c0.mp3", "c1.mp3", "c2.mp3"], card_autoplay=True, chapter_next=[(1, 2), (2,), ()]
+    )
+    assert validate_nodes(nodes) == []
+    assert [nodes["stages"][f"m{k}"]["control"]["autoplay"] for k in range(3)] == [True, False, False]
+
+
 def test_a_card_snippet_is_the_opening_seconds_of_its_part(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio
     from daisy2telmi.extractor import AudioSegment, Chapter

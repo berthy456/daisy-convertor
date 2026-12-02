@@ -93,6 +93,14 @@ function inventoryEntry(item, index) {
   return entry;
 }
 
+function nextMove(k, targets, count, actions) {
+  if (targets === null || targets === undefined) return k + 1 < count ? { action: "m", index: k + 1 } : null;
+  if (!targets.length) return null;
+  if (targets.length === 1) return { action: "m", index: targets[0] };
+  actions[`c${k}`] = targets.map((target) => ({ stage: `m${target}` }));
+  return { action: `c${k}`, index: 0 };
+}
+
 /**
  * `cardAudio[k]` is the file each menu card says, or null for a silent card.
  * `chapterImages[k]` is the picture a chapter shows while its audio plays, or null
@@ -103,6 +111,10 @@ function inventoryEntry(item, index) {
  * A story that had an inventory of its own keeps it: `inventory` is its list,
  * `chapterItems` the operations each chapter's stage performs on it, and
  * `chapterResets` the chapters that empty it first.
+ *
+ * `chapterNext` is where each chapter's OK press leads: nothing for the chapter
+ * that follows it, an empty list for the end of the story, one chapter number to
+ * jump to, or several, which becomes a choice the player scrolls through.
  */
 export function buildNodes(
   chapterNames,
@@ -112,6 +124,7 @@ export function buildNodes(
   inventory = [],
   chapterItems = null,
   chapterResets = null,
+  chapterNext = null,
 ) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
@@ -120,7 +133,10 @@ export function buildNodes(
   const resets = chapterResets ?? chapterNames.map(() => false);
   const stages = {};
   const actions = { m: chapterNames.map((_, k) => ({ stage: `m${k}` })) };
-  const last = chapterNames.length - 1;
+  const leads = chapterNext ?? chapterNames.map(() => null);
+  const branches = new Set(
+    leads.flatMap((targets) => (targets && targets.length > 1 ? targets : [])),
+  );
 
   chapterNames.forEach((_, k) => {
     stages[`m${k}`] = {
@@ -128,12 +144,12 @@ export function buildNodes(
       audio: cardAudio[k] ?? null,
       ok: { action: `s${k}`, index: 0 },
       home: null,
-      control: { ok: true, home: true, autoplay: Boolean(runs[k]) },
+      control: { ok: true, home: true, autoplay: Boolean(runs[k]) && !branches.has(k) },
     };
     const stage = {
       image: chapterImages[k] ?? null,
       audio: `s${k}.mp3`,
-      ok: k === last ? null : { action: "m", index: k + 1 },
+      ok: nextMove(k, leads[k], chapterNames.length, actions),
       home: { action: "m", index: k },
       control: { ok: false, home: true, autoplay: true },
     };

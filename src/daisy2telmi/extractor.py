@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -100,6 +100,10 @@ class Chapter:
     # first. Only a story pack read back in has an inventory to change.
     items: tuple[ItemOp, ...] = ()
     inventory_reset: bool = False
+    # Where the part's OK press leads, as part numbers: only a story pack read back in
+    # can lead somewhere other than the part that follows it. None is that part, an
+    # empty tuple is the end of the story, and several numbers are a choice.
+    next: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,30 @@ class Book:
     identifier: str | None = None
     source: str | None = None
     inventory: tuple[Item, ...] = ()
+
+
+def renumber_targets(chapters: Sequence[Chapter], kept: Sequence[int]) -> tuple[Chapter, ...]:
+    """`chapters` without those positions, with each part's `next` moved to the numbers
+    its targets now have.
+
+    A part whose targets were all dropped leads on to the part that follows it, so
+    dropping one does not end the story there.
+    """
+    at = {position: number for number, position in enumerate(kept)}
+    out: list[Chapter] = []
+    for position, chapter in enumerate(chapters):
+        number = at.get(position)
+        if number is None:
+            continue
+        if chapter.next is None:
+            lead: tuple[int, ...] | None = None
+        elif not chapter.next:
+            lead = ()
+        else:
+            moved = sorted({at[target] for target in chapter.next if target in at})
+            lead = None if not moved or moved == [number + 1] else tuple(moved)
+        out.append(replace(chapter, next=lead))
+    return tuple(out)
 
 
 def language_sample(book: Book, limit: int = 4000) -> str:

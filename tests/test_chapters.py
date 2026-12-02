@@ -72,6 +72,28 @@ def test_dropping_renumbers_the_rest(measured) -> None:
     assert kept.title == "Test book"
 
 
+def branching_book() -> Book:
+    def chapter(title: str, lead: tuple[int, ...] | None) -> Chapter:
+        return Chapter(title, (AudioSegment(Path("a.mp3")),), next=lead)
+
+    # One offers Two and Four; Two leads on to Four; Three is reached from nowhere.
+    return Book(
+        title="Test book",
+        chapters=(chapter("One", (1, 3)), chapter("Two", (3,)), chapter("Three", ()), chapter("Four", ())),
+    )
+
+
+def test_dropping_a_chapter_moves_the_choices_onto_the_ones_left(measured) -> None:
+    kept = chapters.drop_chapters(branching_book(), [3])
+    assert [c.title for c in kept.chapters] == ["One", "Two", "Four"]
+    assert [c.next for c in kept.chapters] == [(1, 2), None, ()]
+
+
+def test_a_choice_left_with_one_way_on_stops_being_one(measured) -> None:
+    kept = chapters.drop_chapters(branching_book(), [4])
+    assert [c.next for c in kept.chapters] == [None, None, ()]
+
+
 def test_a_number_outside_the_book_is_refused(measured) -> None:
     with pytest.raises(chapters.ChapterError, match="has 3 chapter"):
         chapters.drop_chapters(book(), [3, 4])

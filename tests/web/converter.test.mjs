@@ -239,6 +239,29 @@ test("a card that runs on does not wait for ok", () => {
   );
 });
 
+test("a choice becomes an action of its own", () => {
+  const nodes = buildNodes(["s0", "s1", "s2"], [], [], false, [], null, null, [[1, 2], [2], []]);
+  assert.deepEqual(nodes.actions.c0, [{ stage: "m1" }, { stage: "m2" }]);
+  assert.deepEqual(nodes.stages.s0.ok, { action: "c0", index: 0 });
+  assert.deepEqual(nodes.stages.s1.ok, { action: "m", index: 2 });
+  assert.equal(nodes.stages.s2.ok, null);
+});
+
+test("a part leading to one other part needs no action of its own", () => {
+  const nodes = buildNodes(["s0", "s1", "s2"], [], [], false, [], null, null, [[2], null, []]);
+  assert.deepEqual(nodes.stages.s0.ok, { action: "m", index: 2 });
+  assert.deepEqual(nodes.stages.s1.ok, { action: "m", index: 2 });
+  assert.equal(nodes.actions.c1, undefined);
+});
+
+test("a card the player reaches by choosing never runs on", () => {
+  const nodes = buildNodes(["s0", "s1", "s2"], [], [], true, [], null, null, [[1, 2], [2], []]);
+  assert.deepEqual(
+    ["m0", "m1", "m2"].map((name) => nodes.stages[name].control.autoplay),
+    [true, false, false],
+  );
+});
+
 test("where a story stops for ok follows its cut and the pause asked for", () => {
   const parts = [0, 0, 1, 2, 2].map((group) => ({ chapter: group }));
   assert.deepEqual(pausePoints(parts, "chapter", "paragraph"), [true, true, true, true, true]);
@@ -550,6 +573,71 @@ test("the inventory and its icons are written back into the story", async () => 
 
   const names = new Set((await readZip(again.zip)).map((entry) => entry.name.replace(`${again.dirName}/`, "")));
   assert.ok(names.has("images/i0.png"), "the inventory icon was left out of the story");
+});
+
+/** The story the page wrote, with its first part turned into a choice between two parts. */
+function branchingStory(story) {
+  const files = new Map(story.files.map((file) => [file.name, file]));
+  const nodes = story.nodes;
+  nodes.actions.c0 = [{ stage: "m1" }, { stage: "m2" }];
+  nodes.stages.s0.ok = { action: "c0", index: 0 };
+  nodes.stages.m1.control.autoplay = false;
+  nodes.stages.m2.control.autoplay = false;
+  const name = `${story.dirName}/nodes.json`;
+  files.set(name, { name, data: utf8(JSON.stringify(nodes)) });
+  return [...files.values()];
+}
+
+const silence = async () => new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+const gonStory = async (entries) => buildStoryZip(entries ?? (await pack("gon-ruby-mp3.zip")), await silence());
+
+test("a story that walks from part to part says nothing about it", async () => {
+  const book = extractBook((await gonStory()).files, "chapter");
+  assert.deepEqual(book.chapters.map((part) => part.next), [null, null, null, null, null, []]);
+});
+
+test("a story with a choice says which parts it offers", async () => {
+  const book = extractBook(branchingStory(await gonStory()), "chapter");
+  assert.deepEqual(book.chapters.map((part) => part.next), [[1, 2], null, null, null, null, []]);
+});
+
+test("the choice a story carries is written back into it", async () => {
+  const again = await gonStory(branchingStory(await gonStory()));
+  assert.deepEqual(again.nodes.actions.c0, [{ stage: "m1" }, { stage: "m2" }]);
+  assert.deepEqual(again.nodes.stages.s0.ok, { action: "c0", index: 0 });
+  assert.deepEqual(again.nodes.stages.s1.ok, { action: "m", index: 2 });
+  assert.equal(again.nodes.stages.s5.ok, null);
+});
+
+test("dropping a part a choice offers leaves the choice a plain way on", async () => {
+  const kept = await buildStoryFiles(branchingStory(await gonStory()), await silence(), () => {}, { drop: [3] });
+  assert.equal(kept.nodes.actions.c0, undefined);
+  assert.deepEqual(kept.nodes.stages.s0.ok, { action: "m", index: 1 });
+  assert.equal(kept.nodes.stages.s4.ok, null);
+});
+
+/** The Lunii archive above, with a choice hanging off its first part and a part on each branch. */
+function branchingStudio() {
+  const story = structuredClone(STUDIO);
+  story.stageNodes.push(
+    { uuid: "u4", type: "stage", name: "s2", image: null, audio: "F0.mp3", okTransition: null, homeTransition: { actionNode: "m", optionIndex: 0 } },
+    { uuid: "u5", type: "stage", name: "s3", image: null, audio: "G0.mp3", okTransition: null, homeTransition: { actionNode: "m", optionIndex: 0 } },
+  );
+  story.stageNodes.find((node) => node.uuid === "u1").okTransition = { actionNode: "choice", optionIndex: 0 };
+  story.actionNodes.push({ id: "choice", name: "choice", options: ["u4", "u5"] });
+
+  const entries = [{ name: "story.json", data: utf8(JSON.stringify(story)) }, { name: "thumbnail.png", data: utf8("x") }];
+  for (const node of story.stageNodes) {
+    for (const asset of [node.image, node.audio]) {
+      if (asset) entries.push({ name: `assets/${asset}`, data: utf8("x") });
+    }
+  }
+  return entries;
+}
+
+test("a Lunii archive with a choice says which parts it offers", () => {
+  const book = extractBook(branchingStudio(), "chapter");
+  assert.deepEqual(book.chapters.map((part) => part.next), [[2, 3], [], [], []]);
 });
 
 test("a Lunii archive with no text gives the same parts at every level", () => {

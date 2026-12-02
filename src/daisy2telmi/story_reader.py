@@ -17,7 +17,7 @@ from typing import Callable, Iterable, Sequence
 
 from . import images, lua_table
 from .detector import DaisyPackError, StoryPack, child_ci
-from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span
+from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span, renumber_targets
 from .flam_device import story_folder
 
 _LISTED_PART = re.compile(r"^- (.+) \(\d+/\d+\)$", re.M)
@@ -44,6 +44,7 @@ class _Part:
     lines: tuple[_Line, ...]
     items: tuple[ItemOp, ...] = ()
     reset: bool = False
+    next: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -160,8 +161,26 @@ def _part_text(root: Path, name: object) -> tuple[_Line, ...]:
     return ()
 
 
+def _action_name(move: object) -> object:
+    if not isinstance(move, dict):
+        return None
+    return move.get("action", move.get("actionNode"))
+
+
+def _option_index(move: object) -> int:
+    """Which option of the action a move lands on. The player starts there, and the
+    wheel it cannot name is what a choice is made of."""
+    if not isinstance(move, dict):
+        return 0
+    for field in ("index", "optionIndex"):
+        value = move.get(field)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return 0
+
+
 def _follow(
-    lands: Callable[[object], list[tuple[str, dict]]], move: object, known: Iterable[str] = ()
+    lands: Callable[[object], list[tuple[str, dict, int]]], move: object, known: Iterable[str] = ()
 ) -> list[tuple[str, dict]]:
     """Every stage the graph reaches from `move`, in the order the player reaches them.
 
@@ -172,7 +191,7 @@ def _follow(
     seen: set[str] = set(known)
     queue = [move]
     while queue:
-        for key, stage in lands(queue.pop(0)):
+        for key, stage, _ in lands(queue.pop(0)):
             if key in seen:
                 continue
             seen.add(key)
@@ -181,30 +200,26 @@ def _follow(
     return order
 
 
-def _graph_order(stages: object, actions: object, start: object) -> list[tuple[str, dict]]:
-    """The stages a graph of stages and actions reaches from its start."""
+def _graph_lands(stages: object, actions: object) -> Callable[[object], list[tuple[str, dict, int]]]:
+    """Every stage one move can land on, with where each sits in its action."""
     stages = stages if isinstance(stages, dict) else {}
     actions = actions if isinstance(actions, dict) else {}
 
-    def lands(move: object) -> list[tuple[str, dict]]:
+    def lands(move: object) -> list[tuple[str, dict, int]]:
         if not isinstance(move, dict):
             return []
-        found: list[tuple[str, dict]] = []
-        for option in actions.get(move.get("action")) or []:
+        found: list[tuple[str, dict, int]] = []
+        for position, option in enumerate(actions.get(move.get("action")) or []):
             key = option.get("stage") if isinstance(option, dict) else None
             stage = stages.get(key) if isinstance(key, str) else None
             if isinstance(stage, dict):
-                found.append((key, stage))
+                found.append((key, stage, position))
         return found
 
-    return _follow(lands, start)
+    return lands
 
 
-def _telmi_order(nodes: dict) -> list[tuple[str, dict]]:
-    return _graph_order(nodes.get("stages"), nodes.get("actions"), nodes.get("startAction"))
-
-
-def _studio_order(story: dict) -> list[tuple[str, dict]]:
+def _studio_lands(story: dict) -> Callable[[object], list[tuple[str, dict, int]]]:
     nodes = [node for node in story.get("stageNodes") or [] if isinstance(node, dict)]
     options = {
         action.get("id"): action.get("options") or []
@@ -212,20 +227,86 @@ def _studio_order(story: dict) -> list[tuple[str, dict]]:
         if isinstance(action, dict)
     }
 
-    def lands(move: object) -> list[tuple[str, dict]]:
+    def lands(move: object) -> list[tuple[str, dict, int]]:
         if not isinstance(move, dict):
             return []
-        found: list[tuple[str, dict]] = []
-        for uuid in options.get(move.get("actionNode")) or []:
+        found: list[tuple[str, dict, int]] = []
+        for position, uuid in enumerate(options.get(move.get("actionNode")) or []):
             node = next((n for n in nodes if n.get("uuid") == uuid), None)
             if isinstance(node, dict):
-                found.append((uuid, node))
+                found.append((uuid, node, position))
         return found
 
-    cover = next((n for n in nodes if n.get("type") == "cover"), None)
-    if cover is None:
-        return []
-    return [(cover.get("uuid"), cover)] + _follow(lands, cover.get("okTransition"), known=[cover.get("uuid")])
+    return lands
+
+
+def _choice_actions(
+    moves: Iterable[object], lands: Callable[[object], list[tuple[str, dict, int]]], opening: object
+) -> set[object]:
+    """The actions a player chooses between.
+
+    A move lands on one option of an action. An action whose every option is the one
+    some stage's own move lands on is the chain the story walks along by itself; an
+    option nobody lands on is only reached by scrolling the wheel onto it.
+
+    `opening`, the move the story starts on, names its chapter menu: the player
+    already scrolls that list from the title screen, so a part running back to it is
+    not a choice the story makes.
+    """
+    landed: dict[object, set[int]] = {}
+    width: dict[object, int] = {}
+    for move in moves:
+        found = lands(move)
+        if not found:
+            continue
+        name = _action_name(move)
+        width[name] = max(width.get(name, 0), len(found))
+        landed.setdefault(name, set()).add(_option_index(move))
+    menu = _action_name(opening)
+    return {name for name, count in width.items() if count > 1 and len(landed[name]) < count and name != menu}
+
+
+def _part_targets(
+    order: list[tuple[str, dict]],
+    lands: Callable[[object], list[tuple[str, dict, int]]],
+    choices: set[object],
+) -> dict[str, tuple[int, ...] | None]:
+    """Where each part's OK press leads, as the numbers of the parts it can land on.
+
+    None means the part that follows it, which is what a story without a choice does;
+    an empty tuple means the story ends there. A card is not a part, so a move that
+    lands on one is followed on to the part it introduces.
+    """
+    parts = _story_stages(order)
+    at = {key: number for number, (key, _) in enumerate(parts)}
+
+    def reached(move: object, walked: set[str]) -> list[int]:
+        options = lands(move)
+        if _action_name(move) in choices:
+            landed = options
+        else:
+            index = _option_index(move)
+            landed = options[index : index + 1] or options[:1]
+        found: list[int] = []
+        for key, stage, _ in landed:
+            if key in walked:
+                continue
+            walked.add(key)
+            if key in at:
+                found.append(at[key])
+            else:
+                found.extend(reached(stage.get("ok") or stage.get("okTransition"), walked))
+        return sorted(set(found))
+
+    found: dict[str, tuple[int, ...] | None] = {}
+    for number, (key, stage) in enumerate(parts):
+        move = stage.get("ok") or stage.get("okTransition")
+        if not move:
+            found[key] = ()
+            continue
+        targets = reached(move, {key})
+        found[key] = None if targets == [number + 1] else tuple(targets)
+    return found
 
 
 def _amount(value: object) -> int | float:
@@ -298,12 +379,20 @@ def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return parts or [(key, stage) for key, stage in order if stage.get("audio")]
 
 
+def _walked_moves(order: list[tuple[str, dict]], start: object) -> list[object]:
+    """Every move the story's stages make, and the one it starts on."""
+    return [start] + [stage.get("ok") or stage.get("okTransition") for _, stage in order]
+
+
 def _telmi_story(root: Path, folder: str | None) -> _Story:
     metadata = _read_json(child_ci(root, "metadata.json"))
     nodes = _read_json(child_ci(root, "nodes.json"))
     notes = _read_json(child_ci(root, "notes.json"))
     credits = _credits(metadata.get("description"))
-    order = _telmi_order(nodes)
+    lands = _graph_lands(nodes.get("stages"), nodes.get("actions"))
+    start = nodes.get("startAction")
+    order = _follow(lands, start)
+    targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "inventoryReset")
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
@@ -317,6 +406,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 lines=_part_text(root, stage.get("audio")),
                 items=ops,
                 reset=reset,
+                next=targets.get(key),
             )
         )
     return _Story(
@@ -335,17 +425,29 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
 def _studio_story(root: Path, folder: str | None) -> _Story:
     story = _read_json(child_ci(root, "story.json"))
     credits = _credits(story.get("description"))
-    order = _studio_order(story)
+    lands = _studio_lands(story)
+    cover = next(
+        (node for node in story.get("stageNodes") or [] if isinstance(node, dict) and node.get("type") == "cover"),
+        None,
+    )
+    opening = (cover or {}).get("okTransition")
+    order: list[tuple[str, dict]] = (
+        [(cover.get("uuid"), cover)] + _follow(lands, opening, known=[cover.get("uuid")])
+        if cover is not None
+        else []
+    )
+    targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, opening), lands, opening))
     stages = _story_stages(order)
     listed = [title for title in _LISTED_PART.findall(story.get("description") or "")]
-    cover = next((stage for _, stage in order if stage.get("type") == "cover"), None)
     parts: list[_Part] = []
-    for index, (_, stage) in enumerate(stages):
+    for index, (key, stage) in enumerate(stages):
         name = _text(stage.get("name")) or ""
         # The part list under the credits is the only text a Lunii archive carries;
         # its own stage names are the graph's, not the part's title.
         title = listed[index] if len(listed) == len(stages) else ("" if _STAGE_NAME.match(name) else name)
-        parts.append(_Part(title=title, audio=_asset(root, "assets", stage.get("audio")), lines=()))
+        parts.append(
+            _Part(title=title, audio=_asset(root, "assets", stage.get("audio")), lines=(), next=targets.get(key))
+        )
     return _Story(
         title=_text(story.get("title")) or folder or "Untitled",
         identifier=None,
@@ -371,7 +473,10 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
     graph = _read_lua(root / "script" / "nodes.lua")
     meta = graph.get("meta") if isinstance(graph.get("meta"), dict) else {}
     title = graph.get("title") if isinstance(graph.get("title"), dict) else {}
-    order = _graph_order(graph.get("stages"), graph.get("actions"), graph.get("start"))
+    lands = _graph_lands(graph.get("stages"), graph.get("actions"))
+    start = graph.get("start")
+    order = _follow(lands, start)
+    targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "reset")
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
@@ -383,6 +488,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
                 lines=_part_text(root, stage.get("audio")),
                 items=ops,
                 reset=reset,
+                next=targets.get(key),
             )
         )
     # The pack carries no credits of its own: only the id its launcher lists it under.
@@ -413,6 +519,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
     else:
         story = _studio_story(pack.root, pack.folder)
     chapters: list[Chapter] = []
+    kept: list[int] = []
     for index, part in enumerate(story.parts, start=1):
         spans = (
             tuple(Span(line.text, part.audio, line.start, line.end) for line in part.lines)
@@ -425,8 +532,8 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
             segments = (AudioSegment(part.audio),)
         else:
             segments = ()
-        if not segments and not part.lines:
-            continue
+        if segments or part.lines:
+            kept.append(len(chapters))
         chapters.append(
             Chapter(
                 title=part.title or f"Part {index}",
@@ -437,11 +544,12 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 group=index,
                 items=part.items,
                 inventory_reset=part.reset,
+                next=part.next,
             )
         )
     return Book(
         title=story.title,
-        chapters=tuple(chapters),
+        chapters=renumber_targets(chapters, kept),
         front_matter=(AudioSegment(story.cover_audio),) if story.cover_audio else (),
         author=story.author,
         language=story.language,

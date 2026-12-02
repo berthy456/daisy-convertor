@@ -13,6 +13,7 @@ import { extractBook, normalizePath } from "./daisy.js";
 import { concatSegments, mp3Duration } from "./mp3.js";
 import { placeholderPng } from "./png.js";
 import { bookText, lrc, srt, timings } from "./playlist.js";
+import { renumberTargets } from "./story.js";
 import { writeZip } from "./zip.js";
 import { buildMetadata, buildNotes, buildNodes, iconName, storyDirName, storyUuid } from "./telmi.js";
 
@@ -133,7 +134,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     );
   }
   const drop = new Set(options.drop ?? []);
-  if (drop.size) book.chapters = book.chapters.filter((_, k) => !drop.has(k + 1));
+  if (drop.size) {
+    const kept = book.chapters.map((_, k) => k).filter((k) => !drop.has(k + 1));
+    book.chapters = renumberTargets(book.chapters, kept);
+  }
 
   const uuid = await storyUuid(book);
   // A story folder already named after its story keeps that name, so re-converting one
@@ -278,6 +282,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     inventory,
     book.chapters.map((chapter) => chapter.items ?? []),
     book.chapters.map((chapter) => Boolean(chapter.inventoryReset)),
+    book.chapters.map((chapter) => chapter.next ?? null),
   );
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });
   files.push({ name: `${dirName}/nodes.json`, data: json(nodes) });

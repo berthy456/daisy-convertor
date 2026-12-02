@@ -13,7 +13,7 @@ import pytest
 
 from daisy2telmi import detector, flam_pk, images, lif, mp3map, story_reader
 from daisy2telmi.detector import DaisyPackError
-from daisy2telmi.extractor import AudioSegment, Book, Chapter
+from daisy2telmi.extractor import AudioSegment, Book, Chapter, ItemOp
 from daisy2telmi.flam_device import story_folder
 from daisy2telmi.telmi_builder import build_metadata, build_nodes
 
@@ -449,6 +449,24 @@ def test_the_cover_comes_back_as_a_png_the_crop_tools_can_read(tmp_path, story) 
         assert pack.cover is not None
         assert pack.cover.name == "cover.png"
         assert story_reader.png_size(pack.cover) == flam_pk.THUMBNAIL
+
+
+def test_the_inventory_comes_back_from_the_pack_with_its_icon(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["inventory"] = [{"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "m0.png"}]
+    nodes["stages"]["m0"]["items"] = [{"type": 1, "item": 0, "number": 2}]
+    nodes["stages"]["s1"]["inventoryReset"] = True
+    _rewrite(story, "nodes.json", nodes)
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        book = story_reader.read_story(pack)
+
+    assert [(item.name, item.initial_number, item.max_number, item.display) for item in book.inventory] == [
+        ("Épée", 1, 3, 1)
+    ]
+    assert book.inventory[0].image.suffix == ".lif"
+    # `m0` is a card: its operation moves onto the part it leads into.
+    assert book.chapters[0].items == (ItemOp(type=1, item=0, number=2),)
+    assert book.chapters[1].inventory_reset is True
 
 
 def test_a_pack_folder_on_a_card_is_read_without_being_written_into(tmp_path, story) -> None:

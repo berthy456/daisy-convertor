@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
@@ -12,8 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
-from . import audio, images, tts
-from .extractor import AudioSegment, Book, Chapter, language_sample
+from PIL import Image
+
+from . import audio, images, lif, tts
+from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, language_sample
 from .i18n import Language, language, story_language
 from .textfiles import book_text, synced_text
 
@@ -316,11 +319,58 @@ def pause_points(chapters: Sequence[Chapter], cut: str, pause: str) -> list[bool
     return [k == 0 or chapter.group != chapters[k - 1].group for k, chapter in enumerate(chapters)]
 
 
+def _operation(op: ItemOp) -> dict:
+    out: dict = {"type": op.type, "item": op.item}
+    if op.playing_time:
+        out["playingTime"] = True
+    elif op.assign_item is not None:
+        out["assignItem"] = op.assign_item
+    else:
+        out["number"] = 0 if op.number is None else op.number
+    return out
+
+
+def _inventory_entry(item: Item, index: int) -> dict:
+    entry: dict = {
+        "name": item.name,
+        "initialNumber": item.initial_number,
+        "maxNumber": item.max_number,
+        "display": item.display,
+    }
+    if item.image is not None:
+        entry["image"] = f"i{index}.png"
+    return entry
+
+
+def _icon_png(path: Path) -> bytes:
+    """The icon as a PNG, whatever the story that carried it wrote it as."""
+    if path.suffix.lower() == ".png":
+        return path.read_bytes()
+    picture = lif.decode(path.read_bytes()) if path.suffix.lower() == ".lif" else Image.open(path)
+    with picture:
+        buffer = io.BytesIO()
+        picture.save(buffer, "PNG", optimize=True)
+        return buffer.getvalue()
+
+
+def _write_inventory_images(inventory: Sequence[Item], target: Path) -> None:
+    """Each icon beside the story that keeps it, named as its `nodes.json` says."""
+    if not inventory:
+        return
+    (target / "images").mkdir(parents=True, exist_ok=True)
+    for index, item in enumerate(inventory):
+        if item.image is not None:
+            (target / "images" / f"i{index}.png").write_bytes(_icon_png(item.image))
+
+
 def build_nodes(
     chapter_names: Sequence[str],
     card_audio: Sequence[str | None] | None = None,
     card_autoplay: bool | Sequence[bool] = False,
     chapter_images: Sequence[str | None] | None = None,
+    inventory: Sequence[Item] = (),
+    chapter_items: Sequence[Sequence[ItemOp]] | None = None,
+    chapter_resets: Sequence[bool] | None = None,
 ) -> dict:
     """Chapter-menu `nodes.json`, mirroring Telmi-Sync's own audio-list generator.
 
@@ -337,6 +387,10 @@ def build_nodes(
 
     `card_autoplay` is one answer for every card or one per card, for a story that
     runs the parts inside a chapter on their own and stops at its end.
+
+    A story that had an inventory of its own keeps it: `inventory` is its list,
+    `chapter_items` the operations each chapter's stage performs on it, and
+    `chapter_resets` the chapters that empty it first.
     """
     if not chapter_names:
         raise StoryError("no chapters to build a story from")
@@ -347,6 +401,10 @@ def build_nodes(
         card_audio = [None] * len(chapter_names)
     if chapter_images is None:
         chapter_images = [None] * len(chapter_names)
+    if chapter_items is None:
+        chapter_items = [()] * len(chapter_names)
+    if chapter_resets is None:
+        chapter_resets = [False] * len(chapter_names)
 
     stages: dict[str, dict] = {}
     actions: dict[str, list[dict]] = {"m": [{"stage": f"m{k}"} for k in range(len(chapter_names))]}
@@ -359,16 +417,28 @@ def build_nodes(
             "home": None,
             "control": {"ok": True, "home": True, "autoplay": card_autoplay[k]},
         }
-        stages[f"s{k}"] = {
+        stage = {
             "image": chapter_images[k],
             "audio": f"{chapter_names[k]}.mp3",
             "ok": None if k == len(chapter_names) - 1 else {"action": "m", "index": k + 1},
             "home": {"action": "m", "index": k},
             "control": {"ok": False, "home": True, "autoplay": True},
         }
+        if chapter_items[k]:
+            stage["items"] = [_operation(op) for op in chapter_items[k]]
+        if chapter_resets[k]:
+            stage["inventoryReset"] = True
+        stages[f"s{k}"] = stage
         actions[f"s{k}"] = [{"stage": f"s{k}"}]
 
-    return {"startAction": {"action": "m", "index": 0}, "stages": stages, "actions": actions}
+    nodes: dict = {
+        "startAction": {"action": "m", "index": 0},
+        "stages": stages,
+        "actions": actions,
+    }
+    if inventory:
+        nodes["inventory"] = [_inventory_entry(item, k) for k, item in enumerate(inventory)]
+    return nodes
 
 
 def build_notes(book: Book) -> dict:
@@ -715,6 +785,9 @@ def build_story(
                 cards,
                 [not stop for stop in pauses],
                 [f"s{k}.png" if shown else None for k, shown in enumerate(captioned)],
+                book.inventory,
+                [chapter.items for chapter in book.chapters],
+                [chapter.inventory_reset for chapter in book.chapters],
             ),
             ensure_ascii=False,
             indent=2,
@@ -722,6 +795,13 @@ def build_story(
         + "\n",
         encoding="utf-8",
     )
+    if book.inventory:
+        log.info(
+            "keeping the story's %d inventory item(s) and their %d picture(s)",
+            len(book.inventory),
+            sum(1 for item in book.inventory if item.image is not None),
+        )
+        _write_inventory_images(book.inventory, out_dir)
     (out_dir / "notes.json").write_text(
         json.dumps(build_notes(book), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )

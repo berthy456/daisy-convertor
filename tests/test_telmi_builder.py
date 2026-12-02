@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import struct
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
-from daisy2telmi import tts
+from daisy2telmi import lif, tts
 from daisy2telmi.images import card_png, placeholder_png
-from daisy2telmi.extractor import Book, Chapter
+from daisy2telmi.extractor import AudioSegment, Book, Chapter, Item, ItemOp
 from daisy2telmi.telmi_builder import (
     Announce,
     StoryError,
@@ -130,6 +132,56 @@ def test_a_chapter_can_carry_its_own_picture() -> None:
     assert nodes["stages"]["s0"]["image"] == "s0.png"
     assert nodes["stages"]["s1"]["image"] is None
     assert validate_nodes(nodes) == []
+
+
+def test_a_story_with_no_inventory_says_nothing_about_one() -> None:
+    nodes = build_nodes(SAMPLE)
+    assert "inventory" not in nodes
+    assert all("items" not in stage and "inventoryReset" not in stage for stage in nodes["stages"].values())
+
+
+def test_an_inventory_is_written_out_with_its_icons_and_its_operations() -> None:
+    nodes = build_nodes(
+        SAMPLE,
+        inventory=[Item("Épée", 1, 3, 1, Path("i0.png")), Item("Clé")],
+        chapter_items=[(ItemOp(type=1, item=0, number=2),), (), (ItemOp(type=4, item=1, playing_time=True),)],
+        chapter_resets=[False, True, False],
+    )
+    assert validate_nodes(nodes) == []
+    assert nodes["inventory"] == [
+        {"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "i0.png"},
+        {"name": "Clé", "initialNumber": 0, "maxNumber": 0, "display": 0},
+    ]
+    assert nodes["stages"]["s0"]["items"] == [{"type": 1, "item": 0, "number": 2}]
+    assert nodes["stages"]["s2"]["items"] == [{"type": 4, "item": 1, "playingTime": True}]
+    assert nodes["stages"]["s1"]["inventoryReset"] is True
+
+
+def test_the_inventory_and_its_icons_survive_a_conversion(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    png = tmp_path / "sword.png"
+    Image.new("RGB", (40, 40), "red").save(png)
+    lif_path = tmp_path / "key.lif"
+    lif_path.write_bytes(lif.encode(Image.new("L", (20, 30), 128)))
+    book = make_book(
+        chapters=(
+            Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), items=(ItemOp(type=1, item=0, number=2),)),
+            Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), inventory_reset=True),
+        ),
+        inventory=(Item("Épée", 1, 3, 1, png), Item("Clé", 0, 2, 0, lif_path)),
+    )
+    out = tmp_path / "story"
+    build_story(book, out)
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert [entry["image"] for entry in nodes["inventory"]] == ["i0.png", "i1.png"]
+    assert nodes["stages"]["s0"]["items"] == [{"type": 1, "item": 0, "number": 2}]
+    assert nodes["stages"]["s1"]["inventoryReset"] is True
+    assert Image.open(out / "images" / "i0.png").size == (40, 40)
+    assert Image.open(out / "images" / "i1.png").size == (20, 30)
 
 
 def test_the_sentence_pictures_ask_for_the_cut_and_the_screen_they_need() -> None:

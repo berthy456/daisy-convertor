@@ -192,6 +192,63 @@ function storyStages(order) {
   return parts.length ? parts : order.filter(([, stage]) => stage.audio);
 }
 
+const amount = (value) => (typeof value === "number" ? value : 0);
+
+function operation(value) {
+  return {
+    type: Number.isInteger(value.type) ? value.type : 0,
+    item: Number.isInteger(value.item) ? value.item : 0,
+    number: typeof value.number === "number" ? value.number : null,
+    assignItem: typeof value.assignItem === "number" ? value.assignItem : null,
+    playingTime: Boolean(value.playingTime),
+  };
+}
+
+/**
+ * The inventory operations each part stage performs, with those written on the stages
+ * that lead into it.
+ *
+ * A stage that is not a part is a card or a choice the rebuilt story has no stage of
+ * its own for, so the operations it performs move onto the part that follows: the
+ * story still changes its inventory once, when that part plays.
+ */
+function stageOps(order, resetKey) {
+  const names = new Set(storyStages(order).map(([key]) => key));
+  const found = new Map();
+  let carried = [];
+  let reset = false;
+  for (const [key, stage] of order) {
+    const own = (Array.isArray(stage.items) ? stage.items : [])
+      .filter((value) => value && typeof value === "object")
+      .map(operation);
+    const ownReset = Boolean(stage[resetKey]);
+    if (names.has(key)) {
+      found.set(key, { items: [...carried, ...own], reset: reset || ownReset });
+      carried = [];
+      reset = false;
+    } else {
+      carried = [...carried, ...own];
+      reset = reset || ownReset;
+    }
+  }
+  return found;
+}
+
+/** The story's own inventory list, each entry's icon resolved to the file that carries it. */
+function inventoryOf(reader, raw, folder, numbers) {
+  if (!Array.isArray(raw)) return [];
+  const [initial, maximum] = numbers;
+  return raw
+    .filter((entry) => entry && typeof entry === "object")
+    .map((entry) => ({
+      name: kept(entry.name) ?? "",
+      initialNumber: amount(entry[initial]),
+      maxNumber: amount(entry[maximum]),
+      display: Number.isInteger(entry.display) ? entry.display : 0,
+      image: reader.asset(folder, entry.image),
+    }));
+}
+
 /** Reading one story folder: its JSON, the assets its graph names, the text beside them. */
 function storyReader(entries, root) {
   const { files } = storyFiles(entries);
@@ -219,19 +276,28 @@ function storyReader(entries, root) {
 
 function telmiStory(reader) {
   const metadata = reader.json("metadata.json");
+  const nodes = reader.json("nodes.json");
   const notes = reader.json("notes.json");
   const own = credits(metadata.description);
-  const parts = storyStages(telmiOrder(reader.json("nodes.json"))).map(([key, stage]) => ({
-    title: reader.title(notes[key]) ?? "",
-    audio: reader.asset("audios", stage.audio),
-    lines: reader.text(stage.audio),
-  }));
+  const order = telmiOrder(nodes);
+  const operations = stageOps(order, "inventoryReset");
+  const parts = storyStages(order).map(([key, stage]) => {
+    const changed = operations.get(key) ?? { items: [], reset: false };
+    return {
+      title: reader.title(notes[key]) ?? "",
+      audio: reader.asset("audios", stage.audio),
+      lines: reader.text(stage.audio),
+      items: changed.items,
+      inventoryReset: changed.reset,
+    };
+  });
   return {
     title: kept(metadata.title) ?? "",
     identifier: kept(metadata.uuid),
     ...own,
     coverAudio: reader.child(reader.root, "title.mp3"),
     parts,
+    inventory: inventoryOf(reader, nodes.inventory, "images", ["initialNumber", "maxNumber"]),
   };
 }
 
@@ -247,7 +313,7 @@ function studioStory(reader) {
     // The part list under the credits is the only text a Lunii archive carries;
     // its own stage names are the graph's, not the part's title.
     const title = listed.length === stages.length ? listed[index] : STAGE_NAME.test(name) ? "" : name;
-    return { title, audio: reader.asset("assets", stage.audio), lines: [] };
+    return { title, audio: reader.asset("assets", stage.audio), lines: [], items: [], inventoryReset: false };
   });
   return {
     title: kept(story.title) ?? "",
@@ -255,6 +321,7 @@ function studioStory(reader) {
     ...own,
     coverAudio: reader.asset("assets", cover?.audio),
     parts,
+    inventory: [],
   };
 }
 
@@ -285,6 +352,8 @@ export function readStory(entries, level = "chapter") {
       body: part.lines.map((line) => line.text).join(" "),
       spans,
       segments,
+      items: part.items,
+      inventoryReset: part.inventoryReset,
     });
   });
   return {
@@ -299,6 +368,7 @@ export function readStory(entries, level = "chapter") {
     // The folder the story lives in: the name its player already shows.
     storyDir: story.root.split("/").pop() || null,
     chapters,
+    inventory: read.inventory,
     frontMatter: read.coverAudio ? [{ src: read.coverAudio.name }] : [],
   };
 }

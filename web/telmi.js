@@ -68,17 +68,56 @@ export async function storyUuid(book) {
   return uuid5(UUID_NAMESPACE, seed);
 }
 
+/** The name an inventory icon is written under, keeping the format the story wrote it in. */
+export function iconName(item, index) {
+  const suffix = typeof item.image?.name === "string" ? item.image.name.match(/\.[^.]*$/u)?.[0] : null;
+  return `i${index}${suffix ?? ".png"}`;
+}
+
+function operation(op) {
+  const entry = { type: op.type, item: op.item };
+  if (op.playingTime) entry.playingTime = true;
+  else if (typeof op.assignItem === "number") entry.assignItem = op.assignItem;
+  else entry.number = typeof op.number === "number" ? op.number : 0;
+  return entry;
+}
+
+function inventoryEntry(item, index) {
+  const entry = {
+    name: item.name,
+    initialNumber: item.initialNumber,
+    maxNumber: item.maxNumber,
+    display: item.display,
+  };
+  if (item.image) entry.image = iconName(item, index);
+  return entry;
+}
+
 /**
  * `cardAudio[k]` is the file each menu card says, or null for a silent card.
  * `chapterImages[k]` is the picture a chapter shows while its audio plays, or null
  * to keep showing the card it was read from.
  * `cardAutoplay` is one answer for every card, or one per card: where it is true the
  * story runs on when the card's audio ends, instead of waiting for OK.
+ *
+ * A story that had an inventory of its own keeps it: `inventory` is its list,
+ * `chapterItems` the operations each chapter's stage performs on it, and
+ * `chapterResets` the chapters that empty it first.
  */
-export function buildNodes(chapterNames, cardAudio = [], chapterImages = [], cardAutoplay = false) {
+export function buildNodes(
+  chapterNames,
+  cardAudio = [],
+  chapterImages = [],
+  cardAutoplay = false,
+  inventory = [],
+  chapterItems = null,
+  chapterResets = null,
+) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
   const runs = Array.isArray(cardAutoplay) ? cardAutoplay : chapterNames.map(() => cardAutoplay);
+  const changes = chapterItems ?? chapterNames.map(() => []);
+  const resets = chapterResets ?? chapterNames.map(() => false);
   const stages = {};
   const actions = { m: chapterNames.map((_, k) => ({ stage: `m${k}` })) };
   const last = chapterNames.length - 1;
@@ -91,17 +130,22 @@ export function buildNodes(chapterNames, cardAudio = [], chapterImages = [], car
       home: null,
       control: { ok: true, home: true, autoplay: Boolean(runs[k]) },
     };
-    stages[`s${k}`] = {
+    const stage = {
       image: chapterImages[k] ?? null,
       audio: `s${k}.mp3`,
       ok: k === last ? null : { action: "m", index: k + 1 },
       home: { action: "m", index: k },
       control: { ok: false, home: true, autoplay: true },
     };
+    if (changes[k]?.length) stage.items = changes[k].map(operation);
+    if (resets[k]) stage.inventoryReset = true;
+    stages[`s${k}`] = stage;
     actions[`s${k}`] = [{ stage: `s${k}` }];
   });
 
-  return { startAction: { action: "m", index: 0 }, stages, actions };
+  const nodes = { startAction: { action: "m", index: 0 }, stages, actions };
+  if (inventory.length) nodes.inventory = inventory.map(inventoryEntry);
+  return nodes;
 }
 
 // A book cut to the sentence level has hundreds of parts; Telmi-Sync shows this

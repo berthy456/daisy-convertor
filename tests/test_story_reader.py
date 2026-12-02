@@ -10,7 +10,7 @@ from PIL import Image
 
 from daisy2telmi import story_reader
 from daisy2telmi.detector import StoryPack, open_pack
-from daisy2telmi.extractor import CUT_LEVELS, extract
+from daisy2telmi.extractor import CUT_LEVELS, Item, ItemOp, extract
 from daisy2telmi.telmi_builder import story_uuid
 
 UUID = "fe3ea2d2-4b0d-55eb-b18a-9a4d143ae318"
@@ -89,6 +89,9 @@ def write_story(root: Path, nodes: dict = NODES, notes: dict = NOTES) -> Path:
             (root / "audios" / stage["audio"]).write_bytes(b"x")
         if stage["image"]:
             (root / "images" / stage["image"]).write_bytes(b"x")
+    for entry in nodes.get("inventory", []):
+        if entry.get("image"):
+            (root / "images" / entry["image"]).write_bytes(b"x")
     (root / "text" / "s0.srt").write_text(SRT, encoding="utf-8")
     (root / "text" / "s0.lrc").write_text(LRC, encoding="utf-8")
     return root
@@ -262,6 +265,43 @@ def test_a_branch_running_back_into_the_story_is_read_once(tmp_path: Path) -> No
         "q2.mp3",
         "q3.mp3",
     ]
+
+
+INVENTORY_NODES = json.loads(json.dumps(NODES))
+INVENTORY_NODES["inventory"] = [
+    {"name": "Renard", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "i0.png"},
+    {"name": "Clé", "initialNumber": 0, "maxNumber": 0, "display": 0},
+]
+INVENTORY_NODES["stages"]["m0"]["items"] = [{"type": 1, "item": 0, "number": 2}]
+INVENTORY_NODES["stages"]["s1"]["items"] = [{"type": 3, "item": 1, "assignItem": 0}]
+INVENTORY_NODES["stages"]["s1"]["inventoryReset"] = True
+
+
+def test_the_inventory_a_story_carries_reads_back_with_it(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path, nodes=INVENTORY_NODES)))
+
+    assert [
+        (item.name, item.initial_number, item.max_number, item.display) for item in book.inventory
+    ] == [("Renard", 1, 3, 1), ("Clé", 0, 0, 0)]
+    assert book.inventory[0].image.name == "i0.png"
+    assert book.inventory[1].image is None
+
+
+def test_the_operations_a_story_performs_stay_on_the_part_that_plays(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path, nodes=INVENTORY_NODES)))
+
+    # `m0` is a card the rebuilt story has no stage of its own for, so the operation
+    # it performs moves onto the part it leads into.
+    assert book.chapters[0].items == (ItemOp(type=1, item=0, number=2),)
+    assert book.chapters[1].items == (ItemOp(type=3, item=1, assign_item=0),)
+    assert book.chapters[1].inventory_reset is True
+
+
+def test_a_story_with_no_inventory_carries_none(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path)))
+
+    assert book.inventory == ()
+    assert all(chapter.items == () and not chapter.inventory_reset for chapter in book.chapters)
 
 
 STORY_JSON = {

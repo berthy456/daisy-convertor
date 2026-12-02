@@ -44,6 +44,39 @@ class Span:
 
 
 @dataclass(frozen=True)
+class Item:
+    """One entry of the inventory a story keeps.
+
+    Only a story pack read back in carries one: `name` is what the player is told,
+    `initial_number` how many the story starts with, `max_number` the most it can
+    hold, `display` how the player shows it, and `image` the picture file the pack
+    carries for it.
+    """
+
+    name: str
+    initial_number: int | float = 0
+    max_number: int | float = 0
+    display: int = 0
+    image: Path | None = None
+
+
+@dataclass(frozen=True)
+class ItemOp:
+    """One inventory operation a stage performs on `item`.
+
+    `type` is the engine's own code for what happens to the amount. `number` is the
+    amount it uses, `assign_item` the other item whose amount it takes instead, and
+    `playing_time` the flag that makes the part's own playing time the amount.
+    """
+
+    type: int = 0
+    item: int = 0
+    number: int | float | None = None
+    assign_item: int | None = None
+    playing_time: bool = False
+
+
+@dataclass(frozen=True)
 class Chapter:
     """One part of the book at the chosen cut level.
 
@@ -63,6 +96,10 @@ class Chapter:
     # contents: at a chapter cut a part is its own chapter, and its number is its
     # own.
     group: int = 0
+    # What the part's stage does to the story's inventory, and whether it empties it
+    # first. Only a story pack read back in has an inventory to change.
+    items: tuple[ItemOp, ...] = ()
+    inventory_reset: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,6 +113,7 @@ class Book:
     narrator: str | None = None
     identifier: str | None = None
     source: str | None = None
+    inventory: tuple[Item, ...] = ()
 
 
 def language_sample(book: Book, limit: int = 4000) -> str:

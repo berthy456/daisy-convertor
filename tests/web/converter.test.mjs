@@ -472,6 +472,84 @@ test("a Lunii archive reads back as the same story", () => {
   assert.deepEqual(book.chapters.map((part) => part.title), ["一", "二"]);
   assert.deepEqual(book.chapters.map((part) => part.segments[0].src), ["assets/C0.mp3", "assets/E0.mp3"]);
   assert.equal(book.frontMatter[0].src, "assets/A0.mp3");
+  assert.deepEqual(book.inventory, []);
+});
+
+const INVENTORY = [
+  { name: "Renard", initialNumber: 1, maxNumber: 3, display: 1, image: "i0.png" },
+  { name: "Clé", initialNumber: 0, maxNumber: 0, display: 0 },
+];
+
+/** The story the page wrote, with an inventory written onto it the way a Telmi pack carries one. */
+function inventoryStory(story) {
+  const files = new Map(story.files.map((file) => [file.name, file]));
+  const nodes = JSON.parse(new TextDecoder().decode(files.get(`${story.dirName}/nodes.json`).data));
+  nodes.inventory = INVENTORY;
+  nodes.stages.m0.items = [{ type: 1, item: 0, number: 2 }];
+  nodes.stages.s1.items = [{ type: 3, item: 1, assignItem: 0 }];
+  nodes.stages.s1.inventoryReset = true;
+  files.set(`${story.dirName}/nodes.json`, { name: `${story.dirName}/nodes.json`, data: utf8(JSON.stringify(nodes)) });
+  files.set(`${story.dirName}/images/i0.png`, { name: `${story.dirName}/images/i0.png`, data: utf8("x") });
+  return [...files.values()];
+}
+
+const nodesOf = (story) => JSON.parse(new TextDecoder().decode(story.files.find((file) => file.name.endsWith("nodes.json")).data));
+
+test("a pack with no inventory says nothing about one", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const nodes = nodesOf(story);
+
+  assert.equal(nodes.inventory, undefined);
+  for (const stage of Object.values(nodes.stages)) {
+    assert.equal(stage.items, undefined);
+    assert.equal(stage.inventoryReset, undefined);
+  }
+});
+
+test("the inventory a story carries reads back with its parts", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const book = extractBook(inventoryStory(story), "chapter");
+
+  assert.deepEqual(
+    book.inventory.map((item) => [item.name, item.initialNumber, item.maxNumber, item.display]),
+    [
+      ["Renard", 1, 3, 1],
+      ["Clé", 0, 0, 0],
+    ],
+  );
+  assert.equal(book.inventory[0].image.name, `${story.dirName}/images/i0.png`);
+  assert.equal(book.inventory[1].image, null);
+  assert.deepEqual(book.chapters[0].items, [{ type: 1, item: 0, number: 2, assignItem: null, playingTime: false }]);
+  assert.deepEqual(book.chapters[1].items, [{ type: 3, item: 1, number: null, assignItem: 0, playingTime: false }]);
+  assert.equal(book.chapters[1].inventoryReset, true);
+  assert.equal(book.chapters[0].inventoryReset, false);
+});
+
+test("the operations written on a card move onto the part that plays", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const book = extractBook(inventoryStory(story), "chapter");
+
+  assert.ok(book.chapters[0].segments[0].src.endsWith("/audios/s0.mp3"));
+  assert.deepEqual(book.chapters.slice(2).map((part) => part.items), [[], [], [], []]);
+});
+
+test("the inventory and its icons are written back into the story", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const story = await buildStoryZip(await pack("gon-ruby-mp3.zip"), silent);
+  const again = await buildStoryZip(inventoryStory(story), silent);
+  const nodes = nodesOf(again);
+
+  assert.deepEqual(nodes.inventory, INVENTORY);
+  assert.deepEqual(nodes.stages.s0.items, [{ type: 1, item: 0, number: 2 }]);
+  assert.deepEqual(nodes.stages.s1.items, [{ type: 3, item: 1, assignItem: 0 }]);
+  assert.equal(nodes.stages.s1.inventoryReset, true);
+  assert.equal(nodes.stages.s0.inventoryReset, undefined);
+
+  const names = new Set((await readZip(again.zip)).map((entry) => entry.name.replace(`${again.dirName}/`, "")));
+  assert.ok(names.has("images/i0.png"), "the inventory icon was left out of the story");
 });
 
 test("a Lunii archive with no text gives the same parts at every level", () => {

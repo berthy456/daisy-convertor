@@ -17,7 +17,7 @@ from typing import Callable, Iterable, Sequence
 
 from . import images, lua_table
 from .detector import DaisyPackError, StoryPack, child_ci
-from .extractor import AudioSegment, Book, Chapter, Span
+from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span
 from .flam_device import story_folder
 
 _LISTED_PART = re.compile(r"^- (.+) \(\d+/\d+\)$", re.M)
@@ -42,6 +42,8 @@ class _Part:
     title: str
     audio: Path | None
     lines: tuple[_Line, ...]
+    items: tuple[ItemOp, ...] = ()
+    reset: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,7 @@ class _Story:
     language: str | None
     cover_audio: Path | None
     parts: tuple[_Part, ...]
+    inventory: tuple[Item, ...] = ()
 
 
 def _text(value: object) -> str | None:
@@ -225,6 +228,65 @@ def _studio_order(story: dict) -> list[tuple[str, dict]]:
     return [(cover.get("uuid"), cover)] + _follow(lands, cover.get("okTransition"), known=[cover.get("uuid")])
 
 
+def _amount(value: object) -> int | float:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def _operation(value: dict) -> ItemOp:
+    return ItemOp(
+        type=value["type"] if isinstance(value.get("type"), int) else 0,
+        item=value["item"] if isinstance(value.get("item"), int) else 0,
+        number=value["number"] if isinstance(value.get("number"), (int, float)) else None,
+        assign_item=value["assignItem"] if isinstance(value.get("assignItem"), (int, float)) else None,
+        playing_time=bool(value.get("playingTime")),
+    )
+
+
+def _stage_ops(order: list[tuple[str, dict]], reset_key: str) -> dict[str, tuple[tuple[ItemOp, ...], bool]]:
+    """The inventory operations each part stage performs, with those written on the
+    stages that lead into it.
+
+    A stage that is not a part is a card or a choice the rebuilt story has no stage
+    of its own for, so the operations it performs move onto the part that follows:
+    the story still changes its inventory once, when that part plays.
+    """
+    parts = [(key, stage) for key, stage in order if stage.get("home") or stage.get("homeTransition")]
+    if not parts:
+        parts = [(key, stage) for key, stage in order if stage.get("audio")]
+    found: dict[str, tuple[tuple[ItemOp, ...], bool]] = {}
+    carried: tuple[ItemOp, ...] = ()
+    reset = False
+    for key, stage in order:
+        raw = stage.get("items")
+        operations = tuple(_operation(value) for value in raw if isinstance(value, dict)) if isinstance(raw, list) else ()
+        stage_reset = bool(stage.get(reset_key))
+        if key in {name for name, _ in parts}:
+            found[key] = (carried + operations, reset or stage_reset)
+            carried, reset = (), False
+        else:
+            carried += operations
+            reset = reset or stage_reset
+    return found
+
+
+def _inventory(root: Path, raw: object, folder: str, numbers: tuple[str, str]) -> tuple[Item, ...]:
+    """The story's own inventory list, each entry's icon resolved to the file that carries it."""
+    if not isinstance(raw, list):
+        return ()
+    initial, maximum = numbers
+    return tuple(
+        Item(
+            name=_text(entry.get("name")) or "",
+            initial_number=_amount(entry.get(initial)),
+            max_number=_amount(entry.get(maximum)),
+            display=entry["display"] if isinstance(entry.get("display"), int) else 0,
+            image=_asset(root, folder, entry.get("image")),
+        )
+        for entry in raw
+        if isinstance(entry, dict)
+    )
+
+
 def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     """The stages that are a part's own audio, not the card that introduces it.
 
@@ -241,15 +303,20 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     nodes = _read_json(child_ci(root, "nodes.json"))
     notes = _read_json(child_ci(root, "notes.json"))
     credits = _credits(metadata.get("description"))
+    order = _telmi_order(nodes)
+    operations = _stage_ops(order, "inventoryReset")
     parts: list[_Part] = []
-    for key, stage in _story_stages(_telmi_order(nodes)):
+    for key, stage in _story_stages(order):
         note = notes.get(key)
         title = _text(note.get("title")) if isinstance(note, dict) else None
+        ops, reset = operations.get(key, ((), False))
         parts.append(
             _Part(
                 title=title or "",
                 audio=_asset(root, "audios", stage.get("audio")),
                 lines=_part_text(root, stage.get("audio")),
+                items=ops,
+                reset=reset,
             )
         )
     return _Story(
@@ -261,6 +328,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
         language=credits.get("language"),
         cover_audio=child_ci(root, "title.mp3"),
         parts=tuple(parts),
+        inventory=_inventory(root, nodes.get("inventory"), "images", ("initialNumber", "maxNumber")),
     )
 
 
@@ -303,14 +371,20 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
     graph = _read_lua(root / "script" / "nodes.lua")
     meta = graph.get("meta") if isinstance(graph.get("meta"), dict) else {}
     title = graph.get("title") if isinstance(graph.get("title"), dict) else {}
-    parts = [
-        _Part(
-            title=_text(stage.get("text")) or "",
-            audio=_asset(root, "sounds", stage.get("audio")),
-            lines=_part_text(root, stage.get("audio")),
+    order = _graph_order(graph.get("stages"), graph.get("actions"), graph.get("start"))
+    operations = _stage_ops(order, "reset")
+    parts: list[_Part] = []
+    for key, stage in _story_stages(order):
+        ops, reset = operations.get(key, ((), False))
+        parts.append(
+            _Part(
+                title=_text(stage.get("text")) or "",
+                audio=_asset(root, "sounds", stage.get("audio")),
+                lines=_part_text(root, stage.get("audio")),
+                items=ops,
+                reset=reset,
+            )
         )
-        for _, stage in _story_stages(_graph_order(graph.get("stages"), graph.get("actions"), graph.get("start")))
-    ]
     # The pack carries no credits of its own: only the id its launcher lists it under.
     return _Story(
         title=_text(meta.get("title")) or folder or "Untitled",
@@ -321,6 +395,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
         language=None,
         cover_audio=_asset(root, "sounds", title.get("audio")),
         parts=tuple(parts),
+        inventory=_inventory(root, graph.get("inventory"), "img", ("init", "max")),
     )
 
 
@@ -360,6 +435,8 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 body=" ".join(line.text for line in part.lines),
                 spans=spans,
                 group=index,
+                items=part.items,
+                inventory_reset=part.reset,
             )
         )
     return Book(
@@ -371,6 +448,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
         publisher=story.publisher,
         narrator=story.narrator,
         identifier=story.identifier,
+        inventory=story.inventory,
     )
 
 

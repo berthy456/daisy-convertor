@@ -14,7 +14,7 @@ import { concatSegments, mp3Duration } from "./mp3.js";
 import { placeholderPng } from "./png.js";
 import { bookText, lrc, srt, timings } from "./playlist.js";
 import { writeZip } from "./zip.js";
-import { buildMetadata, buildNotes, buildNodes, storyDirName, storyUuid } from "./telmi.js";
+import { buildMetadata, buildNotes, buildNodes, iconName, storyDirName, storyUuid } from "./telmi.js";
 
 const json = (value) => new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
 const utf8 = (value) => new TextEncoder().encode(value);
@@ -269,11 +269,27 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   step(say("prog_title_images"));
 
   const metadata = buildMetadata(book, uuid);
-  const nodes = buildNodes(book.chapters.map((_, k) => `s${k}`), cards, scenes, pauses.map((stop) => !stop));
+  const inventory = book.inventory ?? [];
+  const nodes = buildNodes(
+    book.chapters.map((_, k) => `s${k}`),
+    cards,
+    scenes,
+    pauses.map((stop) => !stop),
+    inventory,
+    book.chapters.map((chapter) => chapter.items ?? []),
+    book.chapters.map((chapter) => Boolean(chapter.inventoryReset)),
+  );
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });
   files.push({ name: `${dirName}/nodes.json`, data: json(nodes) });
   files.push({ name: `${dirName}/notes.json`, data: json(buildNotes(book)) });
   step(say("prog_metadata"));
+
+  if (inventory.length) {
+    inventory.forEach((item, k) => {
+      if (item.image) files.push({ name: `${dirName}/images/${iconName(item, k)}`, data: item.image.data });
+    });
+    step(say("prog_inventory"));
+  }
 
   return { dirName, uuid, book, files, metadata, nodes, titles };
 }

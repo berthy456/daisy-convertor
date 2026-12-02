@@ -71,10 +71,10 @@ Builds from runs of the `build` workflow, before they are a release. Each build 
 
 | File in `beta12` | Size |
 | :--- | :--- |
-| `daisy-convertor-0.0.0-dev-6be725f-x86_64.AppImage` | 138900672 bytes |
+| `daisy-convertor-0.0.0-dev-6be725f-x86_64.AppImage` | 138900672 bytes, in two parts |
 | `daisy-convertor-0.0.0-dev-6be725f-macos-arm64.dmg` | 63674314 bytes |
 
-`beta8` and `beta9` hold the Linux AppImage only: each was built on this machine instead of by the workflow, so the other three builds of those commits were not made. `beta10`'s AppImage was built the same way; its Windows setup and its two macOS images are the artifacts of the run named beside it. `beta12` was built entirely on this machine, and neither file is in parts.
+`beta8` and `beta9` hold the Linux AppImage only: each was built on this machine instead of by the workflow, so the other three builds of those commits were not made. `beta10`'s AppImage was built the same way; its Windows setup and its two macOS images are the artifacts of the run named beside it. `beta12` was built entirely on this machine.
 
 The `beta12` AppImage was packed on Debian 12, so it needs glibc 2.36 or newer: Debian 13 and Ubuntu 24.04 have it, Ubuntu 22.04 does not. The workflow's AppImage is packed on Ubuntu 22.04 and needs only glibc 2.35.
 

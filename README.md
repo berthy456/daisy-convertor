@@ -39,7 +39,7 @@ The story is written next to the book, so you find it where the book already is.
 
 **Output format**, on the line under the cards: Telmi, Lunii, Flam, Merlin (beta), MP3 playlist or DAISY. A second box appears beside it where the machine reads more than one archive: Lunii (B/W) or Commercial PK; Flam (.zip), Flam (.pk) or **Send to the Flam**; DAISY 2.02 or DAISY 3. Choose this before the cover: it decides the shape of every screen the pictures have to fit, and the pictures are drawn to match. The MP3 playlist and the two DAISY packs draw no pictures at all: they are the book itself, for a player that is not a story-teller.
 
-**Send to the Flam** is the one choice that writes onto the device instead of into a file: the Save button takes its name, and the window says **No Flam mounted** when the Flam is not plugged in. The two Flam archives are files, and a file beside a plugged-in Flam is not a story on it — the device never opens one.
+**Send to the Flam** is the one choice that writes onto the device instead of into a file: the Save button takes its name, and the window says **No Flam mounted** when the Flam is not plugged in. On a machine that mounts its disks somewhere the window cannot search, **Options → Flam folder** holds the folder it is mounted under, and is used only when that folder carries the Flam's own `.mdf`. The two Flam archives are files, and a file beside a plugged-in Flam is not a story on it — the device never opens one.
 
 Only the plain Lunii's screen has no colour, so only next to it does a **B&W inversion (negative)** tick appear, under the **Author** and **Title** fields beside the preview: it turns the picture inside out, as an old film's negative reads.
 

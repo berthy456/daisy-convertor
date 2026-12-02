@@ -43,7 +43,7 @@ from .cli import (
     convert,
 )
 from .detector import DaisyPackError, StoryPack, open_pack
-from .flam_device import FlamDeviceError, find_mounts
+from .flam_device import FlamDeviceError, find_mounts, named_mount
 from .extractor import CUT_LEVELS, extract
 from .i18n import LANGUAGES, Language, text
 from .proc import NO_WINDOW
@@ -2841,6 +2841,11 @@ class App:
         """
         wanted = self.format_var.get() == "flam-pk" and self._send_flam
         mounts = find_mounts() if wanted else []
+        if wanted and not mounts:
+            # A machine that mounts its disks somewhere the app cannot walk is given
+            # the folder once, in Options; the folder is only taken when it carries a `.mdf`.
+            named = named_mount(self.options.get("flam_mount"))
+            mounts = [named] if named is not None else []
         self._flam_mount = mounts[0] if mounts else None
         self.save_button.configure(text=self.t("fmt_send_flam") if wanted else self.t("save"))
         hint = "" if not wanted or mounts else self.t("flam_not_mounted")
@@ -4312,9 +4317,17 @@ class Options(Settings):
         # to make: a machine it has never run on has none, and nothing here makes one.
         self.telmi_button = ttk.Button(folders, text=app.t("browse_stories"), command=self._telmi_stories)
         self.telmi_button.grid(row=2, column=1, sticky="e", pady=(6, 0))
+        # A machine that mounts its disks somewhere the app cannot walk - a folder two
+        # deep, a mount point of its own - is given the Flam's folder once here. It is
+        # only ever used when a `.mdf` sits at its root, so a wrong folder cannot send
+        # a story to the wrong disk.
+        self.flam_box = self._folder(folders, "opt_flam_mount", 3, app.options["flam_mount"])
+        ttk.Label(folders, text=app.t("opt_flam_hint"), style="Brand.TLabel", wraplength=380).grid(
+            row=4, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
         asked = "opt_input_hint" if app.options.get("input_dir") else "opt_input_unset"
         self.folders_hint = ttk.Label(folders, text=app.t(asked), style="Brand.TLabel")
-        self.folders_hint.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.folders_hint.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
             row=3, column=0, columnspan=2, sticky="e", pady=(12, 0)
@@ -4426,6 +4439,7 @@ class Options(Settings):
                 "python": self.python_box.get().strip() or None,
                 "input_dir": input_dir,
                 "output_dir": output_dir,
+                "flam_mount": self.flam_box.get().strip() or None,
             }
         )
         if moved_input:

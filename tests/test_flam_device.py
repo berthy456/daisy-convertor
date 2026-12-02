@@ -445,3 +445,14 @@ def test_a_folder_holding_the_keys_is_a_flam(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(flam_device, "mount_roots", lambda: [card, other, tmp_path / "gone"])
     assert flam_device.find_mounts() == [card]
     assert flam_device.mount_report() == [(card, True), (other, False)]
+
+
+def test_a_folder_named_by_hand_is_taken_only_when_it_holds_the_keys(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    (tmp_path / "OTHER").mkdir()
+    assert flam_device.named_mount(str(card)) == card
+    assert flam_device.named_mount(card) == card
+    assert flam_device.named_mount(str(tmp_path / "OTHER")) is None
+    assert flam_device.named_mount(str(tmp_path / "gone")) is None
+    assert flam_device.named_mount(None) is None
+    assert flam_device.named_mount("") is None

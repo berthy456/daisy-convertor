@@ -219,6 +219,14 @@ def find_mounts() -> list[Path]:
     return [root for root in mount_roots() if (root / MDF_FILE).is_file()]
 
 
+def named_mount(raw: str | Path | None) -> Path | None:
+    """A folder someone named as the Flam's, when a `.mdf` really sits at its root."""
+    if not raw:
+        return None
+    root = Path(raw).expanduser()
+    return root if (root / MDF_FILE).is_file() else None
+
+
 def mount_report() -> list[tuple[Path, bool]]:
     """Each folder a disk is mounted under, and whether a Flam's `.mdf` sits at its root."""
     return [(root, (root / MDF_FILE).is_file()) for root in mount_roots() if root.is_dir()]

@@ -2993,6 +2993,72 @@ def test_a_flam_plugged_in_after_the_window_opened_is_still_found(app: gui.App, 
     assert seen[0][1]["install"] == tmp_path / "FLAM"
 
 
+def test_the_options_page_keeps_the_folder_the_flam_is_mounted_under(app: gui.App, tmp_path) -> None:
+    """A machine that mounts its disks where the app cannot walk is asked once."""
+    app.options["flam_mount"] = str(tmp_path / "media" / "fred" / "FLAM")
+    page = gui.Options(app)
+    try:
+        assert page.flam_box.get() == str(tmp_path / "media" / "fred" / "FLAM")
+        page.flam_box.delete(0, "end")
+        page.flam_box.insert(0, str(tmp_path / "run" / "media" / "FLAM"))
+        page._close()
+    finally:
+        with contextlib.suppress(tk.TclError):
+            page.top.destroy()
+    assert app.options["flam_mount"] == str(tmp_path / "run" / "media" / "FLAM")
+    saved = json.loads(settings.config_path().read_text(encoding="utf-8"))
+    assert saved["flam_mount"] == str(tmp_path / "run" / "media" / "FLAM")
+
+
+def test_a_flam_folder_named_in_options_is_used_when_the_machine_finds_none(
+    app: gui.App, monkeypatch, tmp_path
+) -> None:
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
+    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+    card = tmp_path / "media" / "fred" / "FLAM"
+    card.mkdir(parents=True)
+    (card / ".mdf").write_bytes(b"\x01\x00")
+    app.options["flam_mount"] = str(card)
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("flam-pk")
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
+    assert app._flam_mount == card, "the folder typed in Options answers for the machine"
+
+    app._start()
+    app._drain()
+    assert seen and seen[0][1]["install"] == card
+
+
+def test_a_folder_named_in_options_that_holds_no_keys_is_not_sent_to(
+    app: gui.App, monkeypatch, tmp_path
+) -> None:
+    """A wrong folder is not a Flam: writing a story into it is the failure the box is here to avoid."""
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
+    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+    (tmp_path / "OTHER").mkdir()
+    app.options["flam_mount"] = str(tmp_path / "OTHER")
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("flam-pk")
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
+    app._start()
+    app._drain()
+
+    assert not seen, "nothing was run"
+    assert not (tmp_path / "out").exists(), "the pack was not written beside the folder either"
+    assert app._report_line.cget("text") == app.t("flam_not_mounted")
+    assert str(app._report_line.cget("foreground")) == gui.ALERT
+
+
 def test_an_mp3_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:
     """A plain player is given no cards, so the window has nothing to draw, nothing to
     preview, no cover to place and no card to letter."""

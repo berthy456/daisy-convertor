@@ -15,6 +15,7 @@ Builds from runs of the `build` workflow, before they are a release. Each build 
 | `beta9` | `a0dfbe0` | built on this machine, not a workflow run | 121541824 bytes |
 | `beta10` | `7606b98` | [46236342209](https://github.com/berthy456/daisy-convertor/actions/runs/46236342209), except its AppImage | 148954378 bytes |
 | `beta11` | `d555dc5` | [46289077945](https://github.com/berthy456/daisy-convertor/actions/runs/46289077945) | 149061721 bytes |
+| `beta12` | `6be725f` | built on this machine, not a workflow run | 138900672 bytes |
 
 `beta1` to `beta3` hold the Windows build only; the other builds of those commits (macOS, .deb, AppImage) are the artifacts of the run named beside it. `beta4` to `beta7` hold four builds each:
 
@@ -68,7 +69,14 @@ Builds from runs of the `build` workflow, before they are a release. Each build 
 | `daisy-convertor-0.0.0-dev-d555dc5-macos-arm64.dmg` | 61142539 bytes |
 | `daisy-convertor-0.0.0-dev-d555dc5-macos-x86_64.dmg` | 63532771 bytes |
 
-`beta8` and `beta9` hold the Linux AppImage only: each was built on this machine instead of by the workflow, so the other three builds of those commits were not made. `beta10`'s AppImage was built the same way; its Windows setup and its two macOS images are the artifacts of the run named beside it.
+| File in `beta12` | Size |
+| :--- | :--- |
+| `daisy-convertor-0.0.0-dev-6be725f-x86_64.AppImage` | 138900672 bytes |
+| `daisy-convertor-0.0.0-dev-6be725f-macos-arm64.dmg` | 63674314 bytes |
+
+`beta8` and `beta9` hold the Linux AppImage only: each was built on this machine instead of by the workflow, so the other three builds of those commits were not made. `beta10`'s AppImage was built the same way; its Windows setup and its two macOS images are the artifacts of the run named beside it. `beta12` was built entirely on this machine, and neither file is in parts.
+
+The `beta12` AppImage was packed on Debian 12, so it needs glibc 2.36 or newer: Debian 13 and Ubuntu 24.04 have it, Ubuntu 22.04 does not. The workflow's AppImage is packed on Ubuntu 22.04 and needs only glibc 2.35.
 
 A build of a commit that is not a release tag carries `0.0.0-dev-<commit>` in its name instead of a version; the app inside still reports the version it was built with. `beta5` is the `v1.6` build, and `beta6`'s and `beta7`'s Windows setup keep that name because the app inside still reports 1.6.
 

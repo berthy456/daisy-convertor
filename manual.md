@@ -362,7 +362,7 @@ pytest
 node --test tests/web/*.test.mjs
 ```
 
-1120 Python tests, 243 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
+1124 Python tests, 243 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
 
 ## Build a binary
 
@@ -499,6 +499,7 @@ Builds:
 - **A Merlin title longer than 66 bytes is shortened.** A DAISY or epub heading runs past the card's title field — an article name or a full subtitle does it on its own — and the words past it are dropped with an ellipsis, as the card's own screen would show them.
 - **A non-Latin title names the folder after the pack.** `stringNormalizeFileName` keeps only `a-zA-Z0-9-.`, so *ごんぎつね* normalizes to nothing; the converter then names the folder after the folder the pack lives in, or after the archive when its files are spread over the archive instead of one folder, and `story` when that normalizes to nothing too. Telmi-Sync's own naming would leave `_00_ _<uuid>`; `metadata.json` keeps the real title either way.
 - **Chapter granularity is fixed.** A pack with a single flat heading level becomes one chapter; there is no option to split on `h2`.
+- **A story read back in is written back out as a straight line.** Opening a pack that offers a choice keeps the parts sitting on every branch; the graph this tool writes is one card after another, so the choice itself is lost on the way out.
 - **No resume or bookmarking.** Telmi has no position concept in this format, so a listener restarts at chapter 1.
 - **The web page does not re-encode.** It joins MP3 frame data, so audio keeps the source sample rate and bitrate, and each source file's encoder padding survives (about 0.1 s per file). The player resamples, so it plays. Use the CLI when the audio has to meet the 44100 Hz / 64–192 kbps range exactly.
 - **The web page needs a recent browser.** It relies on `DecompressionStream`/`CompressionStream` (Chrome 80+, Firefox 113+, Safari 16.4+) and `crypto.subtle`, which requires a secure context — `https://` or `localhost`.

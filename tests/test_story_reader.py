@@ -209,6 +209,61 @@ def test_a_story_whose_graph_loops_is_read_once(tmp_path: Path) -> None:
     assert [chapter.title for chapter in book.chapters] == ["一", "二"]
 
 
+BRANCHING = {
+    "startAction": {"action": "m", "index": 0},
+    "stages": {
+        "m0": stage("m0.png", "c0.mp3", {"action": "s0", "index": 0}, None),
+        "s0": stage(None, "s0.mp3", {"action": "choice", "index": 0}, {"action": "m", "index": 0}),
+        "q1": stage(None, "q1.mp3", {"action": "join", "index": 0}, {"action": "m", "index": 0}),
+        "q2": stage(None, "q2.mp3", None, {"action": "m", "index": 0}),
+        "q3": stage(None, "q3.mp3", None, {"action": "m", "index": 0}),
+    },
+    "actions": {
+        "m": [{"stage": "m0"}],
+        "s0": [{"stage": "s0"}],
+        "choice": [{"stage": "q1"}, {"stage": "q2"}, {"stage": "q3"}],
+        "join": [{"stage": "q3"}],
+    },
+}
+
+BRANCH_NOTES = {
+    "m0": {"title": "m0", "notes": "一"},
+    "s0": {"title": "一", "notes": ""},
+    "q1": {"title": "二", "notes": ""},
+    "q2": {"title": "三", "notes": ""},
+    "q3": {"title": "四", "notes": ""},
+}
+
+
+def test_a_story_with_a_choice_keeps_the_parts_sitting_on_each_branch(tmp_path: Path) -> None:
+    story = write_story(tmp_path, nodes=BRANCHING, notes=BRANCH_NOTES)
+    book = extract(pack_of(story))
+
+    assert [chapter.title for chapter in book.chapters] == ["一", "二", "三", "四"]
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == [
+        "s0.mp3",
+        "q1.mp3",
+        "q2.mp3",
+        "q3.mp3",
+    ]
+
+
+def test_a_branch_running_back_into_the_story_is_read_once(tmp_path: Path) -> None:
+    # `q1` runs into `q3`, which the choice already offers beside it, and `q2` runs
+    # back to `s0`, which is where the choice came from.
+    nodes = json.loads(json.dumps(BRANCHING))
+    nodes["stages"]["q2"]["ok"] = {"action": "s0", "index": 0}
+    story = write_story(tmp_path, nodes=nodes, notes=BRANCH_NOTES)
+    book = extract(pack_of(story))
+
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == [
+        "s0.mp3",
+        "q1.mp3",
+        "q2.mp3",
+        "q3.mp3",
+    ]
+
+
 STORY_JSON = {
     "format": "v1",
     "version": 1,
@@ -301,6 +356,63 @@ def test_a_studio_archive_names_its_parts_after_the_graph_when_it_lists_none(tmp
 
     # The stage names are the graph's own, so they are no title to read off.
     assert [chapter.title for chapter in book.chapters] == ["Part 1", "Part 2"]
+
+
+def branch_off(story: dict, from_uuid: str, *audio: str) -> None:
+    """A choice hanging off one stage, with a part of its own on each branch."""
+    options = []
+    for index, name in enumerate(audio):
+        uuid = f"u{4 + index}"
+        story["stageNodes"].append(
+            {
+                "uuid": uuid,
+                "type": "stage",
+                "name": f"s{2 + index}",
+                "image": None,
+                "audio": name,
+                "okTransition": None,
+                "homeTransition": {"actionNode": "m", "optionIndex": 0},
+            }
+        )
+        options.append(uuid)
+    for node in story["stageNodes"]:
+        if node["uuid"] == from_uuid:
+            node["okTransition"] = {"actionNode": "choice", "optionIndex": 0}
+    story["actionNodes"].append({"id": "choice", "name": "choice", "options": options})
+
+
+def write_branching_archive(root: Path, *audio: str) -> Path:
+    story = json.loads((write_studio_archive(root) / "story.json").read_text(encoding="utf-8"))
+    branch_off(story, "u1", *audio)
+    (root / "story.json").write_text(json.dumps(story), encoding="utf-8")
+    for name in audio:
+        (root / "assets" / name).write_bytes(b"x")
+    return root
+
+
+def test_a_studio_archive_with_a_choice_keeps_the_parts_on_each_branch(tmp_path: Path) -> None:
+    archive = write_branching_archive(tmp_path, "F0.mp3", "G0.mp3")
+    book = extract(pack_of(archive, "studio"))
+
+    assert [chapter.title for chapter in book.chapters] == ["Part 1", "Part 2", "Part 3", "Part 4"]
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == [
+        "C0.mp3",
+        "E0.mp3",
+        "F0.mp3",
+        "G0.mp3",
+    ]
+
+
+def test_a_branch_running_back_to_the_cover_does_not_read_it_twice(tmp_path: Path) -> None:
+    archive = write_studio_archive(tmp_path)
+    story = json.loads((archive / "story.json").read_text(encoding="utf-8"))
+    story["stageNodes"][0]["homeTransition"] = {"actionNode": "m", "optionIndex": 0}
+    story["stageNodes"][-1]["okTransition"] = {"actionNode": "again", "optionIndex": 0}
+    story["actionNodes"].append({"id": "again", "name": "again", "options": ["cover"]})
+    (archive / "story.json").write_text(json.dumps(story), encoding="utf-8")
+    book = extract(pack_of(archive, "studio"))
+
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == ["A0.mp3", "C0.mp3", "E0.mp3"]
 
 
 def draw(path: Path, size: tuple[int, int]) -> None:

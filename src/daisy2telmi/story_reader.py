@@ -13,7 +13,7 @@ import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from . import images, lua_table
 from .detector import DaisyPackError, StoryPack, child_ci
@@ -158,18 +158,24 @@ def _part_text(root: Path, name: object) -> tuple[_Line, ...]:
 
 
 def _follow(
-    land: Callable[[object], tuple[str, dict] | None], move: object
+    lands: Callable[[object], list[tuple[str, dict]]], move: object, known: Iterable[str] = ()
 ) -> list[tuple[str, dict]]:
-    """Every stage the graph reaches from `move`, in the order the player plays them."""
+    """Every stage the graph reaches from `move`, in the order the player reaches them.
+
+    A move names one action, and an action can lead to several stages: all of them
+    are taken, so a story with a choice keeps the parts sitting on each branch.
+    """
     order: list[tuple[str, dict]] = []
-    seen: set[str] = set()
-    while True:
-        stage = land(move)
-        if stage is None or stage[0] in seen:
-            return order
-        seen.add(stage[0])
-        order.append(stage)
-        move = stage[1].get("ok") or stage[1].get("okTransition")
+    seen: set[str] = set(known)
+    queue = [move]
+    while queue:
+        for key, stage in lands(queue.pop(0)):
+            if key in seen:
+                continue
+            seen.add(key)
+            order.append((key, stage))
+            queue.append(stage.get("ok") or stage.get("okTransition"))
+    return order
 
 
 def _graph_order(stages: object, actions: object, start: object) -> list[tuple[str, dict]]:
@@ -177,18 +183,18 @@ def _graph_order(stages: object, actions: object, start: object) -> list[tuple[s
     stages = stages if isinstance(stages, dict) else {}
     actions = actions if isinstance(actions, dict) else {}
 
-    def land(move: object) -> tuple[str, dict] | None:
+    def lands(move: object) -> list[tuple[str, dict]]:
         if not isinstance(move, dict):
-            return None
-        options = actions.get(move.get("action")) or []
-        try:
-            key = options[int(move.get("index", 0))]["stage"]
-        except (IndexError, KeyError, TypeError, ValueError):
-            return None
-        stage = stages.get(key)
-        return (key, stage) if isinstance(stage, dict) else None
+            return []
+        found: list[tuple[str, dict]] = []
+        for option in actions.get(move.get("action")) or []:
+            key = option.get("stage") if isinstance(option, dict) else None
+            stage = stages.get(key) if isinstance(key, str) else None
+            if isinstance(stage, dict):
+                found.append((key, stage))
+        return found
 
-    return _follow(land, start)
+    return _follow(lands, start)
 
 
 def _telmi_order(nodes: dict) -> list[tuple[str, dict]]:
@@ -203,21 +209,20 @@ def _studio_order(story: dict) -> list[tuple[str, dict]]:
         if isinstance(action, dict)
     }
 
-    def land(move: object) -> tuple[str, dict] | None:
+    def lands(move: object) -> list[tuple[str, dict]]:
         if not isinstance(move, dict):
-            return None
-        targets = options.get(move.get("actionNode")) or []
-        try:
-            uuid = targets[int(move.get("optionIndex", 0))]
-        except (IndexError, KeyError, TypeError, ValueError):
-            return None
-        node = next((n for n in nodes if n.get("uuid") == uuid), None)
-        return (uuid, node) if isinstance(node, dict) else None
+            return []
+        found: list[tuple[str, dict]] = []
+        for uuid in options.get(move.get("actionNode")) or []:
+            node = next((n for n in nodes if n.get("uuid") == uuid), None)
+            if isinstance(node, dict):
+                found.append((uuid, node))
+        return found
 
     cover = next((n for n in nodes if n.get("type") == "cover"), None)
     if cover is None:
         return []
-    return [(cover.get("uuid"), cover)] + _follow(land, cover.get("okTransition"))
+    return [(cover.get("uuid"), cover)] + _follow(lands, cover.get("okTransition"), known=[cover.get("uuid")])
 
 
 def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:

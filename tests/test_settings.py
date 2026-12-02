@@ -53,6 +53,7 @@ def test_a_language_the_window_only_guessed_is_guessed_again(tmp_path, monkeypat
 def test_the_locale_files_answer_when_the_environment_is_silent(tmp_path, monkeypatch) -> None:
     """A desktop launcher that starts the app with no LANG leaves Debian's own file behind."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "_apple_languages", lambda: "")
     for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
         monkeypatch.delenv(name, raising=False)
     locale = tmp_path / "locale"
@@ -63,6 +64,7 @@ def test_the_locale_files_answer_when_the_environment_is_silent(tmp_path, monkey
 
 def test_the_session_locale_beats_the_machine_default(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "_apple_languages", lambda: "")
     for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
         monkeypatch.delenv(name, raising=False)
     session = tmp_path / "user-dirs.locale"
@@ -75,6 +77,7 @@ def test_the_session_locale_beats_the_machine_default(tmp_path, monkeypatch) -> 
 
 def test_a_locale_file_naming_no_language_the_app_reads_leaves_english(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "_apple_languages", lambda: "")
     for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
         monkeypatch.delenv(name, raising=False)
     locale = tmp_path / "locale"

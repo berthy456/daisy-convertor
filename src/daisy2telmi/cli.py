@@ -19,6 +19,7 @@ from . import (
     flam_device,
     flam_pk,
     images,
+    lunii_device,
     merlin,
     playlist,
     settings,
@@ -32,6 +33,7 @@ from .flam_device import FlamDeviceError
 from .flam_pk import FlamError
 from .i18n import LANGUAGES, language
 from .lunii import LuniiError, write_studio_zip
+from .lunii_device import LuniiDeviceError
 from .lunii_pk import write_pack
 from .merlin import MerlinError
 from .telmi_builder import (
@@ -91,6 +93,8 @@ MACHINE_OF = {fmt: machine for machine, archives in MACHINE_FORMATS.items() for 
 # The formats whose screen is big enough to read a sentence on. A Lunii's is not, and
 # a Merlin card has no screen at all.
 CAPTION_FORMATS = ("telmi", "flam", "flam-pk")
+# The two machines a story is written onto its own card, each by the format named after it.
+CARDS = {"flam": "Flam", "lunii": "Lunii"}
 
 # The Merlin writes itself, with no official SDK and no way to try a card on the
 # machine that made the format, so it is offered but not promised.
@@ -372,6 +376,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "usr/0/library.cache is dropped so the story shows in the menu",
     )
     parser.add_argument(
+        "--install-lunii",
+        metavar="MOUNT",
+        type=Path,
+        help="with --format lunii-pk, write the story onto the Lunii mounted at MOUNT: its "
+        "ciphered folder goes in .content/, its uuid joins .pi, and bt is cut from the "
+        "ciphered ri with the key the card's .md carries, so the story shows in the menu",
+    )
+    parser.add_argument(
         "--jobs",
         metavar="FILE",
         type=Path,
@@ -385,12 +397,27 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="instead of a pack, list each folder this machine has a disk mounted under and say "
         "whether a Flam's .mdf sits at its root; the other options of this command are not used",
     )
+    parser.add_argument(
+        "--lunii-mounts",
+        action="store_true",
+        help="instead of a pack, list each folder this machine has a disk mounted under and say "
+        "whether a Lunii's .md and story list sit at its root; the other options of this "
+        "command are not used",
+    )
     parser.add_argument("--version", action="version", version=f"daisy-convertor {__version__}")
     args = parser.parse_args(argv)
-    if args.input is None and args.jobs is None and not args.flam_mounts:
-        parser.error("name a pack to convert, a --jobs file to run, or ask for --flam-mounts")
-    if args.jobs is None and args.output is None and not (args.list or args.preview or args.flam_mounts):
-        parser.error("an output folder is required unless --list, --preview or --flam-mounts is given")
+    if args.install_flam is not None and args.install_lunii is not None:
+        parser.error("--install-flam and --install-lunii name two different cards: pass one")
+    cards = args.flam_mounts or args.lunii_mounts
+    if args.input is None and args.jobs is None and not cards:
+        parser.error(
+            "name a pack to convert, a --jobs file to run, or ask for --flam-mounts or --lunii-mounts"
+        )
+    if args.jobs is None and args.output is None and not (args.list or args.preview or cards):
+        parser.error(
+            "an output folder is required unless --list, --preview, --flam-mounts or "
+            "--lunii-mounts is given"
+        )
     return args
 
 
@@ -568,6 +595,7 @@ def command_line(
     negative: bool = False,
     captions: bool = False,
     install: Path | None = None,
+    install_on: str = "flam",
 ) -> list[str]:
     """The command line that runs this same conversion.
 
@@ -601,7 +629,7 @@ def command_line(
     if fmt != "telmi":
         words += ["--format", fmt]
     if install is not None:
-        words += ["--install-flam", _quoted(install)]
+        words += [f"--install-{install_on}", _quoted(install)]
     if announce is not None:
         words += _announce_flags(announce)
     return words
@@ -675,6 +703,7 @@ def convert(
     negative: bool = False,
     captions: bool = False,
     install: Path | None = None,
+    install_on: str = "flam",
 ) -> int:
     """Convert one pack. Logs through this module's logger so a GUI can follow along."""
     announce = speech(announce)
@@ -684,10 +713,13 @@ def convert(
         if cover is not None and not cover.is_file():
             log.error("no such cover image: %s", cover)
             return 2
-        if install is not None and fmt != "flam-pk":
+        if install is not None and fmt != f"{install_on}-pk":
             log.error(
-                "only the Flam .pk export is written onto the card itself: pass --format flam-pk "
-                "with --install-flam"
+                "only the %s .pk export is written onto the card itself: pass --format %s-pk "
+                "with --install-%s",
+                CARDS[install_on],
+                install_on,
+                install_on,
             )
             return 2
         if captions and fmt not in CAPTION_FORMATS:
@@ -806,9 +838,21 @@ def convert(
                     else:
                         archive = write_story_zip(target, target.parent, fmt)
             if install is not None:
-                device = flam_device.read_mdf(install / flam_device.MDF_FILE)
-                log.info("Flam at %s: firmware %s, serial %s", install, device.firmware, device.serial_text)
-                log.info("installed on the card: %s", flam_device.install(archive, device, install))
+                if install_on == "lunii":
+                    device = lunii_device.read_md(install / lunii_device.MD_FILE)
+                    log.info(
+                        "Lunii at %s: v%d, firmware %s, serial %s",
+                        install,
+                        device.version,
+                        device.firmware,
+                        device.snu,
+                    )
+                    written = lunii_device.install(archive, device, install)
+                else:
+                    device = flam_device.read_mdf(install / flam_device.MDF_FILE)
+                    log.info("Flam at %s: firmware %s, serial %s", install, device.firmware, device.serial_text)
+                    written = flam_device.install(archive, device, install)
+                log.info("installed on the card: %s", written)
     except ChapterError as exc:
         log.error("%s", exc)
         return 2
@@ -822,8 +866,10 @@ def convert(
     except FlamError as exc:
         log.error("the story folder is written, but the Flam .pk is not: %s", exc)
         return 1
-    except FlamDeviceError as exc:
-        log.error("the Flam .pk is written, but nothing was written on the card: %s", exc)
+    except (FlamDeviceError, LuniiDeviceError) as exc:
+        log.error(
+            "the %s .pk is written, but nothing was written on the card: %s", CARDS[install_on], exc
+        )
         return 1
     except OSError as exc:
         # A file the machine would not give up — read-only, open in another program, a
@@ -863,20 +909,28 @@ def convert(
     return 0
 
 
-def report_mounts() -> int:
-    """Say what this machine can see of a Flam, so "no Flam mounted" has a reason under it.
+def report_mounts(machine: str) -> int:
+    """Say what this machine can see of a Flam or a Lunii, so "none mounted" has a reason under it.
 
-    A device mounted at all is named; one mounted without the file that carries its keys
+    A card mounted at all is named; one mounted without the files that carry its keys
     is named too, because that is the case where the window cannot tell the two apart.
     """
-    seen = flam_device.mount_report()
+    if machine == "flam":
+        name, marker, module = "Flam", ".mdf", flam_device
+    else:
+        name, marker, module = "Lunii", ".md and story list", lunii_device
+    seen = module.mount_report()
     if not seen:
         log.info("no disk is mounted on this machine")
         return 1
-    for root, has_mdf in seen:
-        log.info("%s: %s", root, "a Flam's .mdf at its root" if has_mdf else "no .mdf at its root")
-    found = sum(1 for _root, has_mdf in seen if has_mdf)
-    log.info("%d Flam mounted", found)
+    for root, mounted in seen:
+        log.info(
+            "%s: %s",
+            root,
+            f"a {name}'s {marker} at its root" if mounted else f"no {marker} at its root",
+        )
+    found = sum(1 for _root, mounted in seen if mounted)
+    log.info("%d %s mounted", found, name)
     return 0 if found else 1
 
 
@@ -937,11 +991,14 @@ def main(argv: list[str] | None = None) -> int:
         stream=sys.stderr,
     )
     if args.flam_mounts:
-        return report_mounts()
+        return report_mounts("flam")
+    if args.lunii_mounts:
+        return report_mounts("lunii")
     if args.jobs is not None:
         return run_jobs(args.jobs)
     if args.list or args.preview:
         return inspect(args.input, args.preview, args.drop, cut_level(args))
+    on_card = args.install_lunii if args.install_lunii is not None else args.install_flam
     return convert(
         args.input,
         args.output,
@@ -958,7 +1015,8 @@ def main(argv: list[str] | None = None) -> int:
         merge=args.merlin_merge,
         negative=card_negative(args),
         captions=captions(args),
-        install=args.install_flam,
+        install=on_card,
+        install_on="lunii" if args.install_lunii is not None else "flam",
     )
 
 

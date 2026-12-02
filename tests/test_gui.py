@@ -727,7 +727,7 @@ def test_a_link_in_the_image_box_is_fetched_before_the_book_is_converted(
         time.sleep(0.05)
 
     assert runs, "the run went on once the link was a file"
-    _source, _out_dir, cover, _force, card = runs[0]
+    _source, _out_dir, cover, _force, card, _send_on = runs[0]
     assert Path(cover).read_bytes().startswith(b"\xff\xd8\xff")
     assert card is None, "no card was asked for"
 
@@ -2871,9 +2871,9 @@ def test_only_the_machines_with_two_archives_ask_for_one(app: gui.App) -> None:
             assert not archives, f"{machine} writes one archive, so there is nothing to choose"
         else:
             expected = [app.t(f"fmt_{fmt.replace('-', '_')}") for fmt in cli.MACHINE_FORMATS[machine]]
-            if machine == "flam":
-                expected.append(app.t("fmt_send_flam"))
-            assert archives == tuple(expected), "the Flam is offered the run that writes onto it"
+            if machine in gui.CARD_DEVICES:
+                expected.append(app.t(f"fmt_send_{machine}"))
+            assert archives == tuple(expected), "a card machine is offered the run that writes onto it"
 
 
 def test_the_machine_box_hands_the_machine_the_archive_it_is_usually_given(app: gui.App) -> None:
@@ -2892,192 +2892,215 @@ def test_the_machine_box_hands_the_machine_the_archive_it_is_usually_given(app: 
     assert app.format_var.get() == "telmi", "and the machine box follows the archive back"
 
 
-def test_the_button_names_the_card_it_writes(app: gui.App, monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_button_names_the_card_it_writes(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [])
     app.root.update_idletasks()
 
-    for fmt in ("telmi", "flam", "merlin"):
+    for fmt in ("telmi", machine, "merlin"):
         app.format_var.set(fmt)
         app._show_save()
         assert app.save_button.cget("text") == app.t("save"), f"{fmt} writes a file"
-        assert app._flam_mount is None
+        assert app._card_mount is None
 
-    app.format_var.set("flam-pk")
+    app.format_var.set(f"{machine}-pk")
     app._show_save()
     assert app.save_button.cget("text") == app.t("save"), "an archive is a file, and a file is saved"
-    assert app._flam_mount is None
+    assert app._card_mount is None
 
-    app.archive_box.set(app.t("fmt_send_flam"))
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
     app._choose_archive()
-    assert app.save_button.cget("text") == app.t("fmt_send_flam")
-    assert app._report_line.cget("text") == app.t("flam_not_mounted"), "and the line says it has nothing to send to"
+    assert app.save_button.cget("text") == app.t(f"fmt_send_{machine}")
+    assert app._report_line.cget("text") == app.t(f"{machine}_not_mounted"), "and the line says it has nothing to send to"
 
-    monkeypatch.setattr(gui, "find_mounts", lambda: [tmp_path / "FLAM"])
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [tmp_path / machine.upper()])
     app._show_save()
-    assert app.save_button.cget("text") == app.t("fmt_send_flam")
-    assert app._flam_mount == tmp_path / "FLAM"
+    assert app.save_button.cget("text") == app.t(f"fmt_send_{machine}")
+    assert app._card_mount == tmp_path / machine.upper()
     assert app._report_line.cget("text") == "", "and the reason it could not run is gone"
 
 
-def test_the_button_that_says_send_writes_the_story_on_the_card(app: gui.App, monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_button_that_says_send_writes_the_story_on_the_card(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
     seen: list = []
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
     monkeypatch.setattr(gui.settings, "save", lambda options: None)
-    monkeypatch.setattr(gui, "find_mounts", lambda: [tmp_path / "FLAM"])
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [tmp_path / machine.upper()])
 
     (tmp_path / "pack.zip").write_bytes(b"PK")
     app.pack_var.set(str(tmp_path / "pack.zip"))
     app.out_var.set(str(tmp_path / "out"))
-    app.format_var.set("flam-pk")
-    app.archive_box.set(app.t("fmt_send_flam"))
+    app.format_var.set(f"{machine}-pk")
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
     app._choose_archive()
-    assert app.save_button.cget("text") == app.t("fmt_send_flam")
+    assert app.save_button.cget("text") == app.t(f"fmt_send_{machine}")
 
     app._start()
     app._drain()
 
-    assert seen[0][0][7] == "flam-pk"
-    assert seen[0][1]["install"] == tmp_path / "FLAM", "the card the button found is the card the run writes on"
+    assert seen[0][0][7] == f"{machine}-pk"
+    assert seen[0][1]["install"] == tmp_path / machine.upper(), "the card the button found is the card the run writes on"
+    assert seen[0][1]["install_on"] == machine
     journal = app.log_view.get("1.0", "end")
-    assert "--install-flam" in journal, "the journal says the same run on the command line"
+    assert f"--install-{machine}" in journal, "the journal says the same run on the command line"
 
 
-def test_the_flam_box_offers_the_two_archives_and_the_sending(app: gui.App) -> None:
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_card_box_offers_the_two_archives_and_the_sending(app: gui.App, machine: str) -> None:
     """The third name is not an archive: it is the run that writes onto the device. The
     window offers it beside the two files because the two files are never read by it."""
-    app.format_var.set("flam")
+    app.format_var.set(machine)
     app._show_archives()
     assert list(app.archive_box["values"]) == [
-        app.t("fmt_flam"),
-        app.t("fmt_flam_pk"),
-        app.t("fmt_send_flam"),
+        app.t(f"fmt_{machine}"),
+        app.t(f"fmt_{machine}_pk"),
+        app.t(f"fmt_send_{machine}"),
     ]
 
 
-def test_the_two_flam_archives_stay_archives_when_the_box_is_chosen(app: gui.App) -> None:
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_two_card_archives_stay_archives_when_the_box_is_chosen(app: gui.App, machine: str) -> None:
     app.root.update_idletasks()
-    for name, fmt in ((app.t("fmt_flam"), "flam"), (app.t("fmt_flam_pk"), "flam-pk")):
-        app.format_var.set("flam")
+    for name, fmt in ((app.t(f"fmt_{machine}"), machine), (app.t(f"fmt_{machine}_pk"), f"{machine}-pk")):
+        app.format_var.set(machine)
         app._show_archives()
         app.archive_box.set(name)
         app._choose_archive()
         assert app.format_var.get() == fmt
-        assert not app._send_flam
+        assert not app._send_to
 
-    app.archive_box.set(app.t("fmt_send_flam"))
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
     app._choose_archive()
-    assert app._send_flam, "the third name is the one that sends"
-    assert app.format_var.get() == "flam-pk", "and it sends the layout the device keeps"
+    assert app._send_to == machine, "the third name is the one that sends"
+    assert app.format_var.get() == f"{machine}-pk", "and it sends the layout the device keeps"
 
 
-def test_a_send_with_nothing_mounted_refuses_the_run(app: gui.App, monkeypatch, tmp_path) -> None:
-    """Writing the pack beside a plugged-in Flam is the failure this window caused once:
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_send_with_nothing_mounted_refuses_the_run(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """Writing the pack beside a plugged-in card is the failure this window caused once:
     the story looked sent and the device never saw it. So the run is refused, in words."""
     seen: list = []
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append(args) or 0)
-    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [])
 
     (tmp_path / "pack.zip").write_bytes(b"PK")
     app.pack_var.set(str(tmp_path / "pack.zip"))
     app.out_var.set(str(tmp_path / "out"))
-    app.format_var.set("flam-pk")
-    app.archive_box.set(app.t("fmt_send_flam"))
+    app.format_var.set(f"{machine}-pk")
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
     app._choose_archive()
     app._start()
     app._drain()
 
     assert not seen, "no converter runs: there is no device to write on"
     assert not (tmp_path / "out").exists(), "and nothing is written beside it either"
-    assert app._report_line.cget("text") == app.t("flam_not_mounted")
+    assert app._report_line.cget("text") == app.t(f"{machine}_not_mounted")
     assert str(app._report_line.cget("foreground")) == gui.ALERT
 
 
-def test_a_flam_plugged_in_after_the_window_opened_is_still_found(app: gui.App, monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_card_plugged_in_after_the_window_opened_is_still_found(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
     """The folder the box was filled with is not the device of right now: the mount is
     looked for again when the button is pressed."""
     seen: list = []
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
-    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [])
 
     (tmp_path / "pack.zip").write_bytes(b"PK")
     app.pack_var.set(str(tmp_path / "pack.zip"))
     app.out_var.set(str(tmp_path / "out"))
-    app.format_var.set("flam-pk")
-    app.archive_box.set(app.t("fmt_send_flam"))
+    app.format_var.set(f"{machine}-pk")
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
     app._choose_archive()
-    assert app._flam_mount is None
+    assert app._card_mount is None
 
-    monkeypatch.setattr(gui, "find_mounts", lambda: [tmp_path / "FLAM"])
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [tmp_path / machine.upper()])
     app._start()
     app._drain()
 
     assert seen, "the run went ahead"
-    assert seen[0][1]["install"] == tmp_path / "FLAM"
+    assert seen[0][1]["install"] == tmp_path / machine.upper()
 
 
-def test_the_options_page_keeps_the_folder_the_flam_is_mounted_under(app: gui.App, tmp_path) -> None:
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_options_page_keeps_the_folder_the_card_is_mounted_under(
+    app: gui.App, tmp_path, machine: str
+) -> None:
     """A machine that mounts its disks where the app cannot walk is asked once."""
-    app.options["flam_mount"] = str(tmp_path / "media" / "fred" / "FLAM")
+    box = f"{machine}_box"
+    app.options[f"{machine}_mount"] = str(tmp_path / "media" / "user" / machine.upper())
     page = gui.Options(app)
     try:
-        assert page.flam_box.get() == str(tmp_path / "media" / "fred" / "FLAM")
-        page.flam_box.delete(0, "end")
-        page.flam_box.insert(0, str(tmp_path / "run" / "media" / "FLAM"))
+        assert getattr(page, box).get() == str(tmp_path / "media" / "user" / machine.upper())
+        getattr(page, box).delete(0, "end")
+        getattr(page, box).insert(0, str(tmp_path / "run" / "media" / machine.upper()))
         page._close()
     finally:
         with contextlib.suppress(tk.TclError):
             page.top.destroy()
-    assert app.options["flam_mount"] == str(tmp_path / "run" / "media" / "FLAM")
+    assert app.options[f"{machine}_mount"] == str(tmp_path / "run" / "media" / machine.upper())
     saved = json.loads(settings.config_path().read_text(encoding="utf-8"))
-    assert saved["flam_mount"] == str(tmp_path / "run" / "media" / "FLAM")
+    assert saved[f"{machine}_mount"] == str(tmp_path / "run" / "media" / machine.upper())
 
 
-def test_a_flam_folder_named_in_options_is_used_when_the_machine_finds_none(
-    app: gui.App, monkeypatch, tmp_path
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_card_folder_named_in_options_is_used_when_the_machine_finds_none(
+    app: gui.App, monkeypatch, tmp_path, machine: str
 ) -> None:
     seen: list = []
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
-    monkeypatch.setattr(gui, "find_mounts", lambda: [])
-    card = tmp_path / "media" / "fred" / "FLAM"
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [])
+    card = tmp_path / "media" / "user" / machine.upper()
     card.mkdir(parents=True)
-    (card / ".mdf").write_bytes(b"\x01\x00")
-    app.options["flam_mount"] = str(card)
+    if machine == "flam":
+        (card / ".mdf").write_bytes(b"\x01\x00")
+    else:
+        (card / ".md").write_bytes(b"\x01\x00" + bytes(510))
+        (card / ".pi").write_bytes(b"")
+    app.options[f"{machine}_mount"] = str(card)
 
     (tmp_path / "pack.zip").write_bytes(b"PK")
     app.pack_var.set(str(tmp_path / "pack.zip"))
     app.out_var.set(str(tmp_path / "out"))
-    app.format_var.set("flam-pk")
-    app.archive_box.set(app.t("fmt_send_flam"))
+    app.format_var.set(f"{machine}-pk")
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
     app._choose_archive()
-    assert app._flam_mount == card, "the folder typed in Options answers for the machine"
+    assert app._card_mount == card, "the folder typed in Options answers for the machine"
 
     app._start()
     app._drain()
     assert seen and seen[0][1]["install"] == card
 
 
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
 def test_a_folder_named_in_options_that_holds_no_keys_is_not_sent_to(
-    app: gui.App, monkeypatch, tmp_path
+    app: gui.App, monkeypatch, tmp_path, machine: str
 ) -> None:
-    """A wrong folder is not a Flam: writing a story into it is the failure the box is here to avoid."""
+    """A wrong folder is not a card: writing a story into it is the failure the box is here to avoid."""
     seen: list = []
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
-    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [])
     (tmp_path / "OTHER").mkdir()
-    app.options["flam_mount"] = str(tmp_path / "OTHER")
+    app.options[f"{machine}_mount"] = str(tmp_path / "OTHER")
 
     (tmp_path / "pack.zip").write_bytes(b"PK")
     app.pack_var.set(str(tmp_path / "pack.zip"))
     app.out_var.set(str(tmp_path / "out"))
-    app.format_var.set("flam-pk")
-    app.archive_box.set(app.t("fmt_send_flam"))
+    app.format_var.set(f"{machine}-pk")
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
     app._choose_archive()
     app._start()
     app._drain()
 
     assert not seen, "nothing was run"
     assert not (tmp_path / "out").exists(), "the pack was not written beside the folder either"
-    assert app._report_line.cget("text") == app.t("flam_not_mounted")
+    assert app._report_line.cget("text") == app.t(f"{machine}_not_mounted")
     assert str(app._report_line.cget("foreground")) == gui.ALERT
 
 

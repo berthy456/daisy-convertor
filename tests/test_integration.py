@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import struct
 import subprocess
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import audio, cli, flam_device, images, merlin, settings, story_reader
+from daisy2telmi import audio, cli, flam_device, images, lunii_device, merlin, settings, story_reader, tea
 from daisy2telmi.cli import CARD_FORMATS, main
 from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import extract
@@ -351,9 +352,16 @@ def test_a_command_line_carries_everything_the_run_changed(tmp_path: Path) -> No
     ]
 
 
-def test_a_run_sent_to_a_card_says_which_card(tmp_path: Path) -> None:
-    words = cli.command_line(tmp_path / "book.zip", tmp_path / "out", fmt="flam-pk", install=tmp_path / "FLAM")
-    assert words[3:] == ["--format", "flam-pk", "--install-flam", str(tmp_path / "FLAM")]
+@pytest.mark.parametrize("card", ["flam", "lunii"])
+def test_a_run_sent_to_a_card_says_which_card(tmp_path: Path, card: str) -> None:
+    words = cli.command_line(
+        tmp_path / "book.zip",
+        tmp_path / "out",
+        fmt=f"{card}-pk",
+        install=tmp_path / card.upper(),
+        install_on=card,
+    )
+    assert words[3:] == ["--format", f"{card}-pk", f"--install-{card}", str(tmp_path / card.upper())]
 
 
 def test_a_path_with_a_space_survives_the_command_line(tmp_path: Path) -> None:
@@ -731,6 +739,94 @@ def test_flam_mounts_says_so_when_no_disk_is_mounted(tmp_path, monkeypatch, capl
     caplog.set_level(logging.INFO)
     monkeypatch.setattr(flam_device, "mount_roots", lambda: [])
     assert main(["--flam-mounts"]) == 1
+    assert "no disk is mounted" in caplog.text
+
+
+def test_a_command_naming_two_cards_is_refused(tmp_path, caplog) -> None:
+    with pytest.raises(SystemExit) as stop:
+        main([str(PACK), str(tmp_path / "out"), "--install-flam", str(tmp_path / "FLAM"),
+              "--install-lunii", str(tmp_path / "LUNII")])
+    assert stop.value.code == 2
+
+
+LUNII_KEY = bytes.fromhex("9e3779b9c2b2ae3549f2f0b8c1c2d3e4")
+
+
+def _lunii(tmp_path: Path) -> Path:
+    """A mounted Lunii: its `.md`, its story folder and its story list."""
+    root = tmp_path / "LUNII"
+    (root / ".content").mkdir(parents=True)
+    md = bytearray(512)
+    md[0:2] = (1).to_bytes(2, "little")
+    md[6:8] = (1).to_bytes(2, "little")
+    md[0x0A:0x12] = bytes(range(1, 9))
+    md[0x12:0x14] = (0x0C45).to_bytes(2, "little")
+    md[0x14:0x16] = (0x6820).to_bytes(2, "little")
+    swapped = LUNII_KEY[8:16] + LUNII_KEY[0:8] + bytes(240)
+    md[0x100:0x200] = tea.encrypt(swapped, lunii_device.GENERIC_KEY)
+    (root / ".md").write_bytes(bytes(md))
+    (root / ".pi").write_bytes(b"")
+    return root
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_install_lunii_writes_the_story_ciphered_onto_the_card(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    out = tmp_path / "out"
+    card = _lunii(tmp_path)
+    assert main([str(PACK), str(out), "--format", "lunii-pk", "--install-lunii", str(card)]) == 0
+
+    assert [entry.name for entry in out.iterdir() if entry.suffix == ".pk"]
+    stories = list((card / ".content").iterdir())
+    assert len(stories) == 1, stories
+    assert re.fullmatch(r"[0-9A-F]{8}", stories[0].name)
+    made = {p.relative_to(stories[0]).as_posix() for p in stories[0].rglob("*") if p.is_file()}
+    assert {"li", "ni", "ri", "si", "bt"} <= made
+    assert any(name.startswith("rf/000/") for name in made)
+    assert any(name.startswith("sf/000/") for name in made)
+    assert not any(name in ("uuid.bin", "_metadata.json", "_thumbnail.png") for name in made)
+    listed = (card / ".pi").read_bytes()
+    assert len(listed) == 16
+    assert listed.hex()[24:].upper() == stories[0].name
+    assert not list((card / ".content").glob(".partiel-*"))
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_install_lunii_needs_the_lunii_pk_format(tmp_path, monkeypatch, caplog) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    card = _lunii(tmp_path)
+    assert main([str(PACK), str(tmp_path / "out"), "--install-lunii", str(card)]) == 2
+    assert "lunii-pk" in caplog.text
+    assert not list((card / ".content").iterdir())
+
+
+def test_lunii_mounts_names_each_disk_and_says_which_is_a_lunii(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    card = _lunii(tmp_path)
+    other = tmp_path / "OTHER"
+    other.mkdir()
+    monkeypatch.setattr(lunii_device, "mount_roots", lambda: [card, other])
+    assert main(["--lunii-mounts"]) == 0
+    assert f"{card}: a Lunii's .md and story list at its root" in caplog.text
+    assert f"{other}: no .md and story list at its root" in caplog.text
+    assert "1 Lunii mounted" in caplog.text
+
+
+def test_lunii_mounts_exits_1_when_no_disk_carries_the_keys(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    other = tmp_path / "OTHER"
+    other.mkdir()
+    monkeypatch.setattr(lunii_device, "mount_roots", lambda: [other])
+    assert main(["--lunii-mounts"]) == 1
+    assert "0 Lunii mounted" in caplog.text
+
+
+def test_lunii_mounts_says_so_when_no_disk_is_mounted(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(lunii_device, "mount_roots", lambda: [])
+    assert main(["--lunii-mounts"]) == 1
     assert "no disk is mounted" in caplog.text
 
 

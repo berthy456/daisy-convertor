@@ -29,7 +29,20 @@ from pathlib import Path
 from tkinter import font as tkfont, messagebox, ttk
 from urllib.parse import quote_plus
 
-from . import __version__, audio, chapters, covers, emulator, images, jobs, settings, story_reader, tts
+from . import (
+    __version__,
+    audio,
+    chapters,
+    covers,
+    emulator,
+    flam_device,
+    images,
+    jobs,
+    lunii_device,
+    settings,
+    story_reader,
+    tts,
+)
 from .cli import (
     CAPTION_FORMATS,
     CARD_FORMATS,
@@ -43,7 +56,6 @@ from .cli import (
     convert,
 )
 from .detector import DaisyPackError, StoryPack, open_pack
-from .flam_device import FlamDeviceError, find_mounts, named_mount
 from .extractor import CUT_LEVELS, extract
 from .i18n import LANGUAGES, Language, text
 from .proc import NO_WINDOW
@@ -58,6 +70,8 @@ except ImportError:  # drag and drop is a bonus, browsing works without it
 log = logging.getLogger("daisy2telmi")
 
 ANNOUNCE_KEYS = {mode: f"announce_{mode}" for mode in ANNOUNCE_MODES}
+# The two machines a story is written onto its own card, and the module that reads that card.
+CARD_DEVICES = {"flam": flam_device, "lunii": lunii_device}
 
 # How short and how long a card playing its own part may play it for.
 CARD_SECONDS_LIMITS = (0.5, 30.0)
@@ -1590,9 +1604,9 @@ class App:
         )
         self._labels["overwrite"] = self.force_box
         self.force_box.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        self._flam_mount: Path | None = None
+        self._card_mount: Path | None = None
         self._send_hint = ""
-        self._send_flam = False
+        self._send_to: str | None = None
         self._running = False
         # How the last round ended, at the bottom right of the window, on the same line as
         # the box that answers an overwrite. The errors themselves are written out again
@@ -2787,12 +2801,12 @@ class App:
     def archive_names(self, machine: str) -> list[str]:
         """The archives this machine reads, by the name this language gives them.
 
-        The Flam is offered a third name that is not an archive: the run that writes
+        A card machine is offered a name that is not an archive: the run that writes
         the story onto the device instead of into a file the user then has to copy.
         """
         names = [self.t(f"fmt_{fmt.replace('-', '_')}") for fmt in MACHINE_FORMATS[machine]]
-        if machine == "flam":
-            names.append(self.t("fmt_send_flam"))
+        if machine in CARD_DEVICES:
+            names.append(self.t(f"fmt_send_{machine}"))
         return names
 
     def _show_formats(self) -> None:
@@ -2819,7 +2833,7 @@ class App:
             return
         self.archive_box.configure(values=names, width=max(len(name) for name in names))
         archives = MACHINE_FORMATS[machine]
-        chosen = len(names) - 1 if self._send_flam else archives.index(self.format_var.get())
+        chosen = len(names) - 1 if self._send_to else archives.index(self.format_var.get())
         self.archive_box.set(names[chosen])
         self.archive_box.grid()
 
@@ -2827,7 +2841,7 @@ class App:
         """A machine asked for by name takes the archive it is most often given."""
         names = self.machine_names()
         machine = MACHINES[names.index(self.format_box.get())]
-        self._send_flam = False
+        self._send_to = None
         self.format_var.set(MACHINE_FORMATS[machine][0])
         self._choose_format()
 
@@ -2835,30 +2849,32 @@ class App:
         machine = self.machine()
         archives = MACHINE_FORMATS[machine]
         chosen = self.archive_names(machine).index(self.archive_box.get())
-        self._send_flam = chosen == len(archives)
+        self._send_to = machine if chosen == len(archives) else None
         self.format_var.set(archives[min(chosen, len(archives) - 1)])
         self._choose_format()
 
     def _show_save(self) -> None:
         """What the button that starts a run is called, and where it writes.
 
-        Only the third Flam name sends: the two archives before it are files, and a
-        file written beside a mounted Flam is not the story on the device - the
+        Only the last name of a card machine sends: the archives before it are files,
+        and a file written beside a mounted card is not the story on the device - the
         device never opens one. So the button keeps the name of the archive chosen,
         and takes the name of the sending only when sending was asked for. With
         nothing mounted the button still says Send, because the run it would start
         is refused, and the line beside it says why.
         """
-        wanted = self.format_var.get() == "flam-pk" and self._send_flam
-        mounts = find_mounts() if wanted else []
-        if wanted and not mounts:
+        machine = self._send_to
+        device = CARD_DEVICES[machine] if machine else None
+        mounts = device.find_mounts() if device else []
+        if device and not mounts:
             # A machine that mounts its disks somewhere the app cannot walk is given
-            # the folder once, in Options; the folder is only taken when it carries a `.mdf`.
-            named = named_mount(self.options.get("flam_mount"))
+            # the folder once, in Options; the folder is only taken when it carries
+            # the files that hold that card's keys.
+            named = device.named_mount(self.options.get(f"{machine}_mount"))
             mounts = [named] if named is not None else []
-        self._flam_mount = mounts[0] if mounts else None
-        self.save_button.configure(text=self.t("fmt_send_flam") if wanted else self.t("save"))
-        hint = "" if not wanted or mounts else self.t("flam_not_mounted")
+        self._card_mount = mounts[0] if mounts else None
+        self.save_button.configure(text=self.t(f"fmt_send_{machine}") if machine else self.t("save"))
+        hint = "" if not machine or mounts else self.t(f"{machine}_not_mounted")
         if self._report_line.cget("text") in ("", self._send_hint):
             self._report_line.configure(text=hint, foreground=INK)
         self._send_hint = hint
@@ -3284,7 +3300,13 @@ class App:
         return source, cover
 
     def _convert(
-        self, source: Path, out_dir: Path, cover: Path | None, force: bool, card: Path | None = None
+        self,
+        source: Path,
+        out_dir: Path,
+        cover: Path | None,
+        force: bool,
+        card: Path | None = None,
+        send_on: str = "flam",
     ) -> None:
         """Hand the conversion to a worker thread and let the window keep drawing."""
         self._clear_log()
@@ -3318,6 +3340,7 @@ class App:
                     negative=self.negative_var.get(),
                     captions=self.captions_wanted(),
                     install=card,
+                    install_on=send_on,
                 )
             ),
             counted=False,
@@ -3340,6 +3363,7 @@ class App:
                 self.negative_var.get(),
                 self.captions_wanted(),
                 card,
+                send_on,
             ),
             daemon=True,
         ).start()
@@ -3347,14 +3371,14 @@ class App:
     def _start(self) -> None:
         if self._batch is not None:
             return
-        if self._send_flam:
+        if self._send_to:
             # A device is plugged in when it is plugged in, so the folder the window
             # found when the box was last filled can be one that is gone. Writing the
             # pack beside the device instead is the failure this window caused once
             # already: the story looked sent and the device never saw it.
             self._show_save()
-            if self._flam_mount is None:
-                self._report_line.configure(text=self.t("flam_not_mounted"), foreground=ALERT)
+            if self._card_mount is None:
+                self._report_line.configure(text=self.t(f"{self._send_to}_not_mounted"), foreground=ALERT)
                 return
         if self._cover_pending(self._start):
             return
@@ -3364,7 +3388,8 @@ class App:
         source, cover = picked
         out_dir = self._out_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
-        card = self._flam_mount
+        card = self._card_mount
+        send_on = self._send_to or "flam"
 
         # A test that has not been changed since it was played needs no converter:
         # the pack the player just showed is written as it stands. A run that also has
@@ -3382,7 +3407,7 @@ class App:
             return
 
         self._test_key = None
-        self._convert(source, out_dir, cover, self.force_var.get(), card)
+        self._convert(source, out_dir, cover, self.force_var.get(), card, send_on)
 
     def _add_job(self) -> None:
         """Keep the whole run this window is set up for, to be run later with the others."""
@@ -3620,6 +3645,7 @@ class App:
         negative: bool = False,
         captions: bool = False,
         card: Path | None = None,
+        send_on: str = "flam",
     ) -> None:
         try:
             if install:
@@ -3646,6 +3672,7 @@ class App:
                         negative=negative,
                         captions=captions,
                         install=card,
+                        install_on=send_on,
                     ),
                 )
             )
@@ -4328,16 +4355,20 @@ class Options(Settings):
         self.telmi_button = ttk.Button(folders, text=app.t("browse_stories"), command=self._telmi_stories)
         self.telmi_button.grid(row=2, column=1, sticky="e", pady=(6, 0))
         # A machine that mounts its disks somewhere the app cannot walk - a folder two
-        # deep, a mount point of its own - is given the Flam's folder once here. It is
-        # only ever used when a `.mdf` sits at its root, so a wrong folder cannot send
-        # a story to the wrong disk.
+        # deep, a mount point of its own - is given each card's folder once here. A
+        # folder is only ever used when the files that hold that card's keys sit at its
+        # root, so a wrong folder cannot send a story to the wrong disk.
         self.flam_box = self._folder(folders, "opt_flam_mount", 3, app.options["flam_mount"])
         ttk.Label(folders, text=app.t("opt_flam_hint"), style="Brand.TLabel", wraplength=380).grid(
             row=4, column=0, columnspan=2, sticky="w", pady=(6, 0)
         )
+        self.lunii_box = self._folder(folders, "opt_lunii_mount", 5, app.options["lunii_mount"])
+        ttk.Label(folders, text=app.t("opt_lunii_hint"), style="Brand.TLabel", wraplength=380).grid(
+            row=6, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
         asked = "opt_input_hint" if app.options.get("input_dir") else "opt_input_unset"
         self.folders_hint = ttk.Label(folders, text=app.t(asked), style="Brand.TLabel")
-        self.folders_hint.grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.folders_hint.grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
             row=3, column=0, columnspan=2, sticky="e", pady=(12, 0)
@@ -4450,6 +4481,7 @@ class Options(Settings):
                 "input_dir": input_dir,
                 "output_dir": output_dir,
                 "flam_mount": self.flam_box.get().strip() or None,
+                "lunii_mount": self.lunii_box.get().strip() or None,
             }
         )
         if moved_input:

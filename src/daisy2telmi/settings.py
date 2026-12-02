@@ -77,9 +77,10 @@ DEFAULTS: dict = {
     "read_expression": None,
     "input_dir": None,
     "output_dir": None,
-    # The folder a Flam is mounted under, for a machine whose own mount folders the
-    # app cannot walk. Only a folder carrying a `.mdf` is ever used.
+    # The folder a card is mounted under, for a machine whose own mount folders the
+    # app cannot walk. Only a folder carrying that card's own files is ever used.
     "flam_mount": None,
+    "lunii_mount": None,
 }
 
 

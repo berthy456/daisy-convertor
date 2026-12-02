@@ -11,8 +11,9 @@ because the build machines — and CI in particular — have no SVG rasteriser; 
 this once after changing the SVG. Tk draws a photo image at its own size and has
 no way to shrink one, so each size the window asks for is its own file.
 
-The four `pick-*.png` are the marks on the buttons that pick the book, a folder of
-packs, the export folder and the story-teller's story folder.
+The `pick-*.png` are the marks on the buttons that pick the book, a folder of packs,
+the export folder, the story-teller's story folder, and the two buttons of the file
+list: up one folder, and a new folder.
 
 Needs `rsvg-convert` on PATH, and `iconutil`, which only macOS ships. Without
 iconutil the .icns is skipped and the other two are still written.
@@ -36,8 +37,8 @@ SVG = ROOT / "assets" / "icon.svg"
 ASSETS = ROOT / "src" / "daisy2telmi" / "assets"
 PNGS = (("icon.png", 128), ("icon-112.png", 112), ("icon-64.png", 64), ("icon-16.png", 16))
 # The mark each pick button carries: the book, a folder of packs, the export folder,
-# the story-teller.
-PICKS = ("pick-book", "pick-folder", "pick-export", "pick-player")
+# the story-teller, and the file list's two folder buttons.
+PICKS = ("pick-book", "pick-folder", "pick-export", "pick-player", "pick-up", "pick-newfolder")
 # Each size the window may draw a pick at; the window picks one by the height of a line
 # of its words, which is twice these on a Retina screen. See PICK_MARK_SIZES in gui.py.
 PICK_MARKS = (18, 22, 26)

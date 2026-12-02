@@ -706,6 +706,34 @@ def test_install_flam_needs_the_flam_pk_format(tmp_path, monkeypatch, caplog) ->
     assert not list((card / "str").iterdir())
 
 
+def test_flam_mounts_names_each_disk_and_says_which_is_a_flam(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    card = _flam(tmp_path)
+    other = tmp_path / "OTHER"
+    other.mkdir()
+    monkeypatch.setattr(flam_device, "mount_roots", lambda: [card, other])
+    assert main(["--flam-mounts"]) == 0
+    assert f"{card}: a Flam's .mdf at its root" in caplog.text
+    assert f"{other}: no .mdf at its root" in caplog.text
+    assert "1 Flam mounted" in caplog.text
+
+
+def test_flam_mounts_exits_1_when_no_disk_carries_the_keys(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    other = tmp_path / "OTHER"
+    other.mkdir()
+    monkeypatch.setattr(flam_device, "mount_roots", lambda: [other])
+    assert main(["--flam-mounts"]) == 1
+    assert "0 Flam mounted" in caplog.text
+
+
+def test_flam_mounts_says_so_when_no_disk_is_mounted(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(flam_device, "mount_roots", lambda: [])
+    assert main(["--flam-mounts"]) == 1
+    assert "no disk is mounted" in caplog.text
+
+
 CHAPTER_TITLES = ["一", "二", "三", "四", "五", "六"]
 
 

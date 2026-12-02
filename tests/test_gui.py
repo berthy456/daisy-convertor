@@ -934,6 +934,78 @@ def test_a_folder_is_walked_into_and_a_file_ends_the_window(browser: gui.Browser
     assert not browser.top.winfo_exists()
 
 
+def _nav_button(window: gui.Browser, key: str) -> ttk.Button:
+    wanted = window.app.t(key)
+    found = [w for w in _walk(window.nav) if isinstance(w, ttk.Button) and w.cget("text") == wanted]
+    assert len(found) == 1, f"the list window has {len(found)} {key} buttons"
+    return found[0]
+
+
+def test_the_two_nav_buttons_carry_a_mark_of_their_own(browser: gui.Browser) -> None:
+    """The two sit beside a box of typed words, where the words alone say nothing:
+    an arrow out of a folder, and a folder with a mark on it."""
+    for key, glyph in (("browser_up", "up"), ("browser_new_folder", "newfolder")):
+        button = _nav_button(browser, key)
+        mark = browser.app._pick_marks[glyph]
+        assert button.cget("image") == (str(mark),)
+        assert str(button.cget("compound")) == "left", "the mark stands before the words"
+
+
+def test_the_up_button_walks_back_to_the_folder_above(browser: gui.Browser, tmp_path: Path) -> None:
+    browser._show(tmp_path / "chapters")
+    browser._up()
+    assert browser.current == tmp_path
+    assert browser.path.get() == str(tmp_path), "the box follows the list"
+    assert _rows(browser) == [
+        ("chapters", browser.app.t("kind_folder")),
+        ("pack.zip", browser.app.t("kind_file")),
+    ]
+
+
+def test_the_up_button_at_the_top_of_the_machine_stays_there(browser: gui.Browser) -> None:
+    """A folder above the root is the root, so the button asks for the same list again
+    rather than walking off the end of it."""
+    browser._show(Path("/"))
+    browser._up()
+    assert browser.current == Path("/")
+    assert browser.status.cget("text") == ""
+
+
+def test_the_new_folder_button_makes_the_folder_and_walks_into_it(browser: gui.Browser, tmp_path: Path) -> None:
+    button = _nav_button(browser, "browser_new_folder")
+    button.invoke()
+    assert browser.prompt is not None
+    assert browser.prompt_entry.get() == browser.app.t("browser_new_folder"), "the box starts with its own words"
+
+    browser.prompt_entry.delete(0, "end")
+    browser.prompt_entry.insert(0, "tonight")
+    browser._create_folder()
+
+    assert (tmp_path / "tonight").is_dir()
+    assert browser.current == tmp_path / "tonight"
+    assert browser.prompt is None, "the box is put away once the folder is made"
+    assert _rows(browser) == [], "a folder just made has nothing in it"
+
+
+def test_pressing_the_new_folder_button_twice_keeps_one_box(browser: gui.Browser) -> None:
+    _nav_button(browser, "browser_new_folder").invoke()
+    _nav_button(browser, "browser_new_folder").invoke()
+    prompts = [w for w in _walk(browser.nav) if isinstance(w, ttk.Entry) and w.master is browser.prompt]
+    assert len(prompts) == 1
+
+
+def test_a_folder_name_already_taken_says_so(browser: gui.Browser, tmp_path: Path) -> None:
+    (tmp_path / "chapters").mkdir(exist_ok=True)
+    browser._new_folder()
+    browser.prompt_entry.delete(0, "end")
+    browser.prompt_entry.insert(0, "chapters")
+    browser._create_folder()
+
+    assert browser.status.cget("text"), "the failure is said in the window"
+    assert browser.current == tmp_path, "and the list stays where it was"
+    assert browser.prompt_entry.get() == "chapters", "the name stays typed, so another one can be tried"
+
+
 def test_the_folder_button_hands_back_the_folder_being_shown(app: gui.App, tmp_path: Path) -> None:
     window = gui.Browser(app, title="test", folder=tmp_path, pick="folder")
     try:
@@ -1153,6 +1225,64 @@ def test_the_short_report_stands_at_the_bottom_right(app: gui.App) -> None:
     assert line.winfo_rootx() + line.winfo_width() >= wheel.winfo_rootx() + wheel.winfo_width(), (
         "at their right end"
     )
+
+
+def test_the_line_under_the_buttons_names_the_step_being_taken(app: gui.App, tmp_path, monkeypatch) -> None:
+    """While a run is going the line beside the wheel holds the last thing the run said,
+    so the wheel turning has a word attached to it."""
+
+    def steps(*_args, **_kwargs):
+        """A run that takes its time, so the window draws between its steps."""
+        gui.log.info("reading the pack")
+        time.sleep(0.3)
+        gui.log.info("writing part 2 of 6")
+        time.sleep(0.3)
+        return 0
+
+    handler = gui.attach_log_handler(app)
+    monkeypatch.setattr(gui, "convert", steps)
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    seen: list[str] = []
+    try:
+        app._start()
+        for _ in range(100):
+            app._drain()
+            text = app._report_line.cget("text")
+            if text and (not seen or seen[-1] != text):
+                seen.append(text)
+            if "REPORT:" in app.log_view.get("1.0", "end"):
+                break
+            time.sleep(0.05)
+    finally:
+        logging.getLogger("daisy2telmi").removeHandler(handler)
+
+    assert "reading the pack" in seen
+    assert "writing part 2 of 6" in seen, "the line follows the run, step by step"
+    assert not any(line.startswith("$ ") for line in seen), "the command the run was written as is not a step"
+    assert app._report_line.cget("text") == app.t("report_done"), "the report takes the line back"
+
+
+def test_the_step_line_ignores_the_journal_s_own_fine_print(app: gui.App) -> None:
+    """One step wide: the command line and ffmpeg's own lines stay in the Journal, and a
+    run that has closed writes no more steps."""
+    app._running = True
+    app._append("$ daisy2telmi /books/pack.zip /out --format telmi", counted=False)
+    assert app._report_line.cget("text") == ""
+    app._append("DEBUG: ffmpeg -i /books/pack.zip")
+    assert app._report_line.cget("text") == "", "fine print is not a step"
+
+    app._append("INFO: writing part 2 of 6")
+    assert app._report_line.cget("text") == "writing part 2 of 6"
+
+    app._append("ERROR: ffmpeg failed on part 3")
+    assert app._report_line.cget("text") == "ffmpeg failed on part 3"
+    assert str(app._report_line.cget("foreground")) == gui.ALERT
+
+    app._running = False
+    app._append("INFO: writing part 4 of 6")
+    assert app._report_line.cget("text") == "ffmpeg failed on part 3", "a closed run writes no step"
 
 
 def test_a_missing_pack_is_refused_before_any_work(app: gui.App) -> None:
@@ -2718,9 +2848,10 @@ def test_only_the_machines_with_two_archives_ask_for_one(app: gui.App) -> None:
         if len(cli.MACHINE_FORMATS[machine]) < 2:
             assert not archives, f"{machine} writes one archive, so there is nothing to choose"
         else:
-            assert archives == tuple(
-                app.t(f"fmt_{fmt.replace('-', '_')}") for fmt in cli.MACHINE_FORMATS[machine]
-            )
+            expected = [app.t(f"fmt_{fmt.replace('-', '_')}") for fmt in cli.MACHINE_FORMATS[machine]]
+            if machine == "flam":
+                expected.append(app.t("fmt_send_flam"))
+            assert archives == tuple(expected), "the Flam is offered the run that writes onto it"
 
 
 def test_the_machine_box_hands_the_machine_the_archive_it_is_usually_given(app: gui.App) -> None:
@@ -2751,9 +2882,13 @@ def test_the_button_names_the_card_it_writes(app: gui.App, monkeypatch, tmp_path
 
     app.format_var.set("flam-pk")
     app._show_save()
-    assert app.save_button.cget("text") == app.t("save"), "with no card mounted there is nothing to write on"
+    assert app.save_button.cget("text") == app.t("save"), "an archive is a file, and a file is saved"
     assert app._flam_mount is None
-    assert app._report_line.cget("text") == app.t("flam_not_mounted")
+
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
+    assert app.save_button.cget("text") == app.t("fmt_send_flam")
+    assert app._report_line.cget("text") == app.t("flam_not_mounted"), "and the line says it has nothing to send to"
 
     monkeypatch.setattr(gui, "find_mounts", lambda: [tmp_path / "FLAM"])
     app._show_save()
@@ -2772,7 +2907,8 @@ def test_the_button_that_says_send_writes_the_story_on_the_card(app: gui.App, mo
     app.pack_var.set(str(tmp_path / "pack.zip"))
     app.out_var.set(str(tmp_path / "out"))
     app.format_var.set("flam-pk")
-    app._show_save()
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
     assert app.save_button.cget("text") == app.t("fmt_send_flam")
 
     app._start()
@@ -2782,6 +2918,79 @@ def test_the_button_that_says_send_writes_the_story_on_the_card(app: gui.App, mo
     assert seen[0][1]["install"] == tmp_path / "FLAM", "the card the button found is the card the run writes on"
     journal = app.log_view.get("1.0", "end")
     assert "--install-flam" in journal, "the journal says the same run on the command line"
+
+
+def test_the_flam_box_offers_the_two_archives_and_the_sending(app: gui.App) -> None:
+    """The third name is not an archive: it is the run that writes onto the device. The
+    window offers it beside the two files because the two files are never read by it."""
+    app.format_var.set("flam")
+    app._show_archives()
+    assert list(app.archive_box["values"]) == [
+        app.t("fmt_flam"),
+        app.t("fmt_flam_pk"),
+        app.t("fmt_send_flam"),
+    ]
+
+
+def test_the_two_flam_archives_stay_archives_when_the_box_is_chosen(app: gui.App) -> None:
+    app.root.update_idletasks()
+    for name, fmt in ((app.t("fmt_flam"), "flam"), (app.t("fmt_flam_pk"), "flam-pk")):
+        app.format_var.set("flam")
+        app._show_archives()
+        app.archive_box.set(name)
+        app._choose_archive()
+        assert app.format_var.get() == fmt
+        assert not app._send_flam
+
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
+    assert app._send_flam, "the third name is the one that sends"
+    assert app.format_var.get() == "flam-pk", "and it sends the layout the device keeps"
+
+
+def test_a_send_with_nothing_mounted_refuses_the_run(app: gui.App, monkeypatch, tmp_path) -> None:
+    """Writing the pack beside a plugged-in Flam is the failure this window caused once:
+    the story looked sent and the device never saw it. So the run is refused, in words."""
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append(args) or 0)
+    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("flam-pk")
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
+    app._start()
+    app._drain()
+
+    assert not seen, "no converter runs: there is no device to write on"
+    assert not (tmp_path / "out").exists(), "and nothing is written beside it either"
+    assert app._report_line.cget("text") == app.t("flam_not_mounted")
+    assert str(app._report_line.cget("foreground")) == gui.ALERT
+
+
+def test_a_flam_plugged_in_after_the_window_opened_is_still_found(app: gui.App, monkeypatch, tmp_path) -> None:
+    """The folder the box was filled with is not the device of right now: the mount is
+    looked for again when the button is pressed."""
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
+    monkeypatch.setattr(gui, "find_mounts", lambda: [])
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("flam-pk")
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
+    assert app._flam_mount is None
+
+    monkeypatch.setattr(gui, "find_mounts", lambda: [tmp_path / "FLAM"])
+    app._start()
+    app._drain()
+
+    assert seen, "the run went ahead"
+    assert seen[0][1]["install"] == tmp_path / "FLAM"
 
 
 def test_an_mp3_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:

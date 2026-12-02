@@ -744,6 +744,9 @@ class _QueueHandler(logging.Handler):
         self.sink.put_nowait(self.format(record))
 
 
+LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+
 def _tag(line: str) -> tuple[str, ...]:
     """Which of the log's emphases a line gets, however the report indents it."""
     if line.startswith("$ "):
@@ -1579,6 +1582,8 @@ class App:
         self.force_box.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self._flam_mount: Path | None = None
         self._send_hint = ""
+        self._send_flam = False
+        self._running = False
         # How the last round ended, at the bottom right of the window, on the same line as
         # the box that answers an overwrite. The errors themselves are written out again
         # in the log window; this line only says what to do next.
@@ -2770,8 +2775,15 @@ class App:
         return [self.t(f"machine_{machine}") for machine in MACHINES]
 
     def archive_names(self, machine: str) -> list[str]:
-        """The archives this machine reads, by the name this language gives them."""
-        return [self.t(f"fmt_{fmt.replace('-', '_')}") for fmt in MACHINE_FORMATS[machine]]
+        """The archives this machine reads, by the name this language gives them.
+
+        The Flam is offered a third name that is not an archive: the run that writes
+        the story onto the device instead of into a file the user then has to copy.
+        """
+        names = [self.t(f"fmt_{fmt.replace('-', '_')}") for fmt in MACHINE_FORMATS[machine]]
+        if machine == "flam":
+            names.append(self.t("fmt_send_flam"))
+        return names
 
     def _show_formats(self) -> None:
         """Refill both boxes in this language, and put them back on the chosen archive.
@@ -2796,33 +2808,41 @@ class App:
             self.archive_box.grid_remove()
             return
         self.archive_box.configure(values=names, width=max(len(name) for name in names))
-        self.archive_box.set(names[MACHINE_FORMATS[machine].index(self.format_var.get())])
+        archives = MACHINE_FORMATS[machine]
+        chosen = len(names) - 1 if self._send_flam else archives.index(self.format_var.get())
+        self.archive_box.set(names[chosen])
         self.archive_box.grid()
 
     def _choose_machine(self) -> None:
         """A machine asked for by name takes the archive it is most often given."""
         names = self.machine_names()
         machine = MACHINES[names.index(self.format_box.get())]
+        self._send_flam = False
         self.format_var.set(MACHINE_FORMATS[machine][0])
         self._choose_format()
 
     def _choose_archive(self) -> None:
         machine = self.machine()
-        self.format_var.set(MACHINE_FORMATS[machine][self.archive_names(machine).index(self.archive_box.get())])
+        archives = MACHINE_FORMATS[machine]
+        chosen = self.archive_names(machine).index(self.archive_box.get())
+        self._send_flam = chosen == len(archives)
+        self.format_var.set(archives[min(chosen, len(archives) - 1)])
         self._choose_format()
 
     def _show_save(self) -> None:
         """What the button that starts a run is called, and where it writes.
 
-        The archive the Flam launcher reads goes onto the card itself while a card is
-        mounted, so the button that starts that run takes the name of what it ends up
-        doing. With no card mounted it stays the export it is, and the line that says
-        what to do next says why.
+        Only the third Flam name sends: the two archives before it are files, and a
+        file written beside a mounted Flam is not the story on the device - the
+        device never opens one. So the button keeps the name of the archive chosen,
+        and takes the name of the sending only when sending was asked for. With
+        nothing mounted the button still says Send, because the run it would start
+        is refused, and the line beside it says why.
         """
-        wanted = self.format_var.get() == "flam-pk"
+        wanted = self.format_var.get() == "flam-pk" and self._send_flam
         mounts = find_mounts() if wanted else []
         self._flam_mount = mounts[0] if mounts else None
-        self.save_button.configure(text=self.t("fmt_send_flam") if mounts else self.t("save"))
+        self.save_button.configure(text=self.t("fmt_send_flam") if wanted else self.t("save"))
         hint = "" if not wanted or mounts else self.t("flam_not_mounted")
         if self._report_line.cget("text") in ("", self._send_hint):
             self._report_line.configure(text=hint, foreground=INK)
@@ -3186,6 +3206,24 @@ class App:
         self.log_view.insert("end", line + "\n", *tags)
         self.log_view.see("end")
         self.log_view.configure(state="disabled")
+        if self._running:
+            self._show_step(line, tags)
+
+    def _show_step(self, line: str, tags: tuple[str, ...]) -> None:
+        """The bottom line holds the step being taken, while a run takes it.
+
+        The Journal keeps every line; this one carries the last thing the run said,
+        so the wheel turning beside it has a word attached to it. The command the
+        run was written as is not a step, and the report that closes the round
+        takes the line back at the end.
+        """
+        if tags == ("detail",):
+            return
+        head, sep, rest = line.strip().partition(":")
+        step = rest.strip() if sep and head in LEVELS else line.strip()
+        self._report_line.configure(
+            text=step, foreground=ALERT if tags == ("error",) else INK
+        )
 
     def _clear_log(self) -> None:
         """Start a round on an empty frame, so its report closes something readable."""
@@ -3237,6 +3275,7 @@ class App:
         self._clear_log()
         self.save_button.state(["disabled"])
         self.progress.start(12)
+        self._running = True
         engine, install = self._speech()
         announce = replace(self.announce(), engine=engine)
         dropped = sorted(self.dropped)
@@ -3293,6 +3332,15 @@ class App:
     def _start(self) -> None:
         if self._batch is not None:
             return
+        if self._send_flam:
+            # A device is plugged in when it is plugged in, so the folder the window
+            # found when the box was last filled can be one that is gone. Writing the
+            # pack beside the device instead is the failure this window caused once
+            # already: the story looked sent and the device never saw it.
+            self._show_save()
+            if self._flam_mount is None:
+                self._report_line.configure(text=self.t("flam_not_mounted"), foreground=ALERT)
+                return
         if self._cover_pending(self._start):
             return
         picked = self._sources()
@@ -3433,6 +3481,7 @@ class App:
             return False
         self.save_button.state(["disabled"])
         self.progress.start(12)
+        self._running = True
         engine, install = self._batch_speech or (self.options["tts"], False)
         announce = replace(job.announce, engine=engine)
         drop = ",".join(str(number) for number in job.drop) or None
@@ -3601,6 +3650,7 @@ class App:
                 break
             if item[0] == "code":
                 done, self._on_done = self._on_done, None
+                self._running = False
                 self.progress.stop()
                 self.save_button.state(["!disabled"])
                 self._report(item[1])

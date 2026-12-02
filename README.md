@@ -37,7 +37,9 @@ The story is written next to the book, so you find it where the book already is.
 
 ### 2. Say which machine the story is for
 
-**Output format**, on the line under the cards: Telmi, Lunii (B/W), Commercial PK, Flam, Merlin (beta), MP3 playlist, DAISY 2.02 or DAISY 3. Choose this before the cover: it decides the shape of every screen the pictures have to fit, and the pictures are drawn to match. The MP3 playlist and the two DAISY packs draw no pictures at all: they are the book itself, for a player that is not a story-teller.
+**Output format**, on the line under the cards: Telmi, Lunii, Flam, Merlin (beta), MP3 playlist or DAISY. A second box appears beside it where the machine reads more than one archive: Lunii (B/W) or Commercial PK; Flam (.zip), Flam (.pk) or **Send to the Flam**; DAISY 2.02 or DAISY 3. Choose this before the cover: it decides the shape of every screen the pictures have to fit, and the pictures are drawn to match. The MP3 playlist and the two DAISY packs draw no pictures at all: they are the book itself, for a player that is not a story-teller.
+
+**Send to the Flam** is the one choice that writes onto the device instead of into a file: the Save button takes its name, and the window says **No Flam mounted** when the Flam is not plugged in. The two Flam archives are files, and a file beside a plugged-in Flam is not a story on it — the device never opens one.
 
 Only the plain Lunii's screen has no colour, so only next to it does a **B&W inversion (negative)** tick appear, under the **Author** and **Title** fields beside the preview: it turns the picture inside out, as an old film's negative reads.
 
@@ -87,7 +89,7 @@ The app can read the cards in a real voice. On the first conversion it offers to
 | Lunii (B/W) | the zip in Lunii STUdio; its cards are drawn in the sixteen greys that screen keeps |
 | Commercial PK | the `.pk` in Lunii.QT or open-story-teller, which writes it onto a story card. The same story in the layout the card keeps, and each picture brings its own sixteen colours |
 | Flam | the same Telmi import; the Flam's own screen sizes are already used |
-| Flam (.pk) | the `.plain.pk` onto the mounted Flam with `--install-flam /Volumes/FLAM`; its story folder lands in `str/`, its uuid joins `etc/library/list`, and the firmware's `usr/0/library.cache` is dropped so the menu rebuilds |
+| Flam (.pk) | the archive itself is not read by the device: **Send to the Flam** in the window, or `--install-flam /Volumes/FLAM` on the command line, writes it onto the mounted Flam — the story folder lands in `str/`, its uuid joins `etc/library/list`, and the firmware's `usr/0/library.cache` is dropped so the menu rebuilds |
 | Merlin | the unzipped folder onto the micro-SD card; `IMPORT.txt` inside says which files to copy and which never to delete |
 | MP3 playlist | the unzipped folder onto any player's disk; it opens the folder and reads its playlist |
 | DAISY 2.02 | the unzipped folder onto a DAISY player; it reads the pack's outline |

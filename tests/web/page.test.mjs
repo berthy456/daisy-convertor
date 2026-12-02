@@ -138,11 +138,28 @@ test("the page names the machine the story is for as the window names it", async
   assert.deepEqual(page, window, "the page names the format picker another way than the window does");
 });
 
+test("the page asks for the player first, and for its archive only when it has two", async () => {
+  const players = [...html.matchAll(/name="machine" value="([a-z0-9]+)"/g)].map((match) => match[1]);
+  assert.equal(html.includes('name="format"'), false, "an archive is no longer asked for as if it were a player");
+  const cli = await readFile(`${ROOT}src/daisy2telmi/cli.py`, "utf8");
+  const listed = cli.match(/^MACHINES = \(([^)]*)\)/m)[1];
+  const window = [...listed.matchAll(/"[a-z0-9]+"/g)].map((one) => one[0].replaceAll('"', ""));
+  assert.deepEqual(players, window, "the page asks for other players than the window does");
+  assert.ok(at('id="archive-picker"') > at('name="machine"'), "the archive box stands after the players");
+  assert.ok(
+    html.includes('id="archive-picker" hidden'),
+    "the box is put away until a player that writes two archives is picked",
+  );
+});
+
 test("the header's name is the release page its version came from", async () => {
   const link = html.match(/<a class="home" href="([^"]+)"\s*>([\s\S]*?)<\/a\s*>/);
   assert.ok(link, "the header's name is not a link");
   assert.equal(link[1], "https://github.com/berthy456/daisy-convertor/releases/latest");
-  assert.ok(link[2].includes("daisy-convertor"), "the name is what is linked");
+  const desktop = await readFile(`${ROOT}src/daisy2telmi/i18n.py`, "utf8");
+  const name = [...desktop.matchAll(/"app_title": "(.*)",/g)].map((match) => match[1]);
+  assert.equal(name.length, 10, "the window names the app in every language");
+  assert.ok(link[2].includes(name[0]), "the name is what is linked");
   assert.ok(link[2].includes('class="mark"'), "so is the mark beside it");
   assert.ok(at('<span class="version">') > link.index + link[0].length, "the version stands beside the link, not inside it");
 

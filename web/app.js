@@ -81,7 +81,8 @@ const cardTestButton = document.getElementById("card-audio-test");
 const autoplayBox = document.getElementById("autoplay");
 const pauseLabel = document.getElementById("pause-label");
 const pauseSelect = document.getElementById("pause-after");
-const formatInputs = [...document.querySelectorAll('input[name="format"]')];
+const machineInputs = [...document.querySelectorAll('input[name="machine"]')];
+const archiveSelect = document.getElementById("archive-picker");
 const coverSection = document.getElementById("cover-section");
 const negativeRow = document.getElementById("card-negative-row");
 const negativeBox = document.getElementById("card-negative");
@@ -143,6 +144,21 @@ let format = "telmi";
 // The two outputs a player is handed as audio alone: no cover to frame, no card to
 // letter, no story graph to test. The desktop app names the same pair.
 const NO_CARDS = ["mp3", "daisy2", "daisy3"];
+// Each player and the archives this page can write for it. The page asks for the
+// player first and the archive second, the way the desktop window does; a player
+// that writes one archive is never asked for one.
+const MACHINE_FORMATS = {
+  telmi: ["telmi"],
+  lunii: ["lunii", "lunii-pk"],
+  flam: ["flam"],
+  merlin: ["merlin"],
+  mp3: ["mp3"],
+  daisy: ["daisy2", "daisy3"],
+};
+const MACHINE_OF = {};
+for (const [machine, archives] of Object.entries(MACHINE_FORMATS)) {
+  for (const archive of archives) MACHINE_OF[archive] = machine;
+}
 // Where the frame sits over the cover and how far it is enlarged. `focus` stays
 // null until the user drags the frame somewhere of their own; until then the frame
 // sits on the middle of the cover.
@@ -543,6 +559,7 @@ function showFormat() {
   cardsWordsCard.hidden = NO_CARDS.includes(format);
   cardsSoundCard.hidden = NO_CARDS.includes(format);
   testButton.hidden = NO_CARDS.includes(format);
+  showArchives();
   showCardText();
   showCardSeconds();
   showCaptions();
@@ -550,17 +567,43 @@ function showFormat() {
 
 function startFormat() {
   const stored = saved(STORED_FORMAT);
-  format = formatInputs.some((input) => input.value === stored) ? stored : "telmi";
-  for (const input of formatInputs) {
-    input.checked = input.value === format;
+  format = MACHINE_OF[stored] ? stored : "telmi";
+  for (const input of machineInputs) {
+    input.checked = input.value === MACHINE_OF[format];
     input.addEventListener("change", () => {
-      format = input.value;
+      format = MACHINE_FORMATS[input.value][0];
       remember(STORED_FORMAT, format);
       showFormat();
       drawCrop();
     });
   }
+  archiveSelect.addEventListener("change", () => {
+    format = MACHINE_FORMATS[MACHINE_OF[format]][Number(archiveSelect.value)];
+    remember(STORED_FORMAT, format);
+    showFormat();
+    drawCrop();
+  });
   showFormat();
+}
+
+// The archive a player is handed, named after the file it writes. Only the players
+// that write two are asked, so the box is put away for the others.
+function showArchives() {
+  const archives = MACHINE_FORMATS[MACHINE_OF[format]];
+  if (archives.length < 2) {
+    archiveSelect.hidden = true;
+    return;
+  }
+  archiveSelect.replaceChildren();
+  archives.forEach((archive, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.dataset.i18n = `fmt_${archive.replaceAll("-", "_")}`;
+    option.textContent = t(option.dataset.i18n);
+    archiveSelect.append(option);
+  });
+  archiveSelect.value = String(archives.indexOf(format));
+  archiveSelect.hidden = false;
 }
 
 function startNegative() {

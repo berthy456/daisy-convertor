@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>daisy-convertor — DAISY to Telmi, Lunii or Flam story converter</title>
+    <title>Daisy Packs Convertor — DAISY to Telmi, Lunii or Flam story converter</title>
     <meta
       name="description"
       content="Convert a DAISY 2.02 or DAISY 3 audiobook pack, or a Telmi, Lunii or Flam story, into a story for Telmi, Lunii, Flam or Merlin, entirely in your browser."
@@ -16,7 +16,7 @@
       <header>
         <h1>
           <a class="home" href="https://github.com/berthy456/daisy-convertor/releases/latest"
-            ><img src="./icon.svg" alt="" class="mark" />daisy-convertor</a
+            ><img src="./icon.svg" alt="" class="mark" />Daisy Packs Convertor</a
           >
           <span class="version">1.7</span>
         </h1>
@@ -44,41 +44,35 @@
         </div>
         <p id="pack-name" class="pack-name" hidden></p>
 
-        <!-- The player comes first: its screen decides the size every picture is drawn at. -->
+        <!-- The player comes first: its screen decides the size every picture is drawn at.
+             A second box appears beside the players that write two archives. -->
         <div class="format-row">
           <span class="muted" data-i18n="format_label"></span>
           <label>
-            <input type="radio" name="format" value="telmi" checked />
-            <span data-i18n="fmt_telmi"></span>
+            <input type="radio" name="machine" value="telmi" checked />
+            <span data-i18n="machine_telmi"></span>
           </label>
           <label>
-            <input type="radio" name="format" value="lunii" />
-            <span data-i18n="fmt_lunii"></span>
+            <input type="radio" name="machine" value="lunii" />
+            <span data-i18n="machine_lunii"></span>
           </label>
           <label>
-            <input type="radio" name="format" value="lunii-pk" />
-            <span data-i18n="fmt_lunii_pk"></span>
+            <input type="radio" name="machine" value="flam" />
+            <span data-i18n="machine_flam"></span>
           </label>
           <label>
-            <input type="radio" name="format" value="flam" />
-            <span data-i18n="fmt_flam"></span>
+            <input type="radio" name="machine" value="merlin" />
+            <span data-i18n="machine_merlin"></span>
           </label>
           <label>
-            <input type="radio" name="format" value="merlin" />
-            <span data-i18n="fmt_merlin"></span>
+            <input type="radio" name="machine" value="mp3" />
+            <span data-i18n="machine_mp3"></span>
           </label>
           <label>
-            <input type="radio" name="format" value="mp3" />
-            <span data-i18n="fmt_mp3"></span>
+            <input type="radio" name="machine" value="daisy" />
+            <span data-i18n="machine_daisy"></span>
           </label>
-          <label>
-            <input type="radio" name="format" value="daisy2" />
-            <span data-i18n="fmt_daisy2"></span>
-          </label>
-          <label>
-            <input type="radio" name="format" value="daisy3" />
-            <span data-i18n="fmt_daisy3"></span>
-          </label>
+          <select id="archive-picker" hidden></select>
         </div>
 
         <div id="cover-section" class="cover">

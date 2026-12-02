@@ -287,10 +287,20 @@ input[type="file"] {
   border-top: 1px solid var(--line);
 }
 
-/* The question gets its own line, so the seven players read as one row of choices
-   rather than as seven answers to a sentence. */
+/* The question gets its own line, so the six players read as one row of choices
+   rather than as six answers to a sentence. */
 .format-row > .muted {
   flex: 0 0 100%;
+}
+
+/* The box naming the archive, shown beside the players that write two. */
+.format-row select {
+  font: inherit;
+  padding: 0.25rem 0.4rem;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
 }
 
 .cut-row label,

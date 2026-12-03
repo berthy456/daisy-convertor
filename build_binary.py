@@ -241,6 +241,16 @@ def _gui_options() -> list[str]:
     return ["--collect-all", "tkinterdnd2"]
 
 
+def _runnable_scripts() -> list[Path]:
+    """The scripts the app runs with a Python of its own, which cannot import the app.
+
+    Each one is named by a path built at run time, so PyInstaller cannot see the
+    reference and leaves the file behind unless it is named here.
+    """
+    folder = ROOT / "src" / "daisy2telmi"
+    return sorted([*folder.glob("*_speak.py"), *folder.glob("*_run.py")])
+
+
 def _asset_options() -> list[str]:
     """The binary's own icon, and the files the window and the pictures draw with.
 
@@ -389,11 +399,12 @@ def main() -> int:
         "--hidden-import",
         "lxml._elementpath",
         *_ffmpeg_options(ffmpeg),
-        # Every speech engine runs in the user's own Python, so its helper has to be
-        # a real file on disk; PyInstaller keeps these at the top of the unpacked folder.
+        # Every speech engine and the cover models run in a Python outside the app, so
+        # their helper has to be a real file on disk; PyInstaller keeps these at the top
+        # of the unpacked folder.
         *[
             option
-            for name in sorted((ROOT / "src" / "daisy2telmi").glob("*_speak.py"))
+            for name in _runnable_scripts()
             for option in ("--add-data", f"{name}{os.pathsep}.")
         ],
         *_speech_options(),

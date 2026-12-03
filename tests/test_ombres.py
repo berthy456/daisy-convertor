@@ -1,0 +1,169 @@
+"""The Lunii cover the shadow-and-light models draw: its values, its names and its gates."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from daisy2telmi import cli, i18n, images, jobs, ombres, settings
+from daisy2telmi.cli import main
+from daisy2telmi.extractor import AudioSegment, Book, Chapter
+
+
+def book(*images: Path | None) -> Book:
+    chapters = tuple(
+        Chapter(f"Part {index}", (AudioSegment(Path(f"{index}.mp3")),), image=image)
+        for index, image in enumerate(images, start=1)
+    )
+    return Book(title="Wesh la fée", chapters=chapters)
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch) -> Path:
+    """Nothing here touches the machine's real data folder."""
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path)
+    return tmp_path
+
+
+def test_the_values_start_at_the_ones_the_snapshot_was_checked_on() -> None:
+    values = ombres.params()
+    assert values[ombres.PAINT] is True
+    for name, param in ombres.PARAMS.items():
+        assert values[name] == param.default
+        if param.whole:
+            assert isinstance(values[name], int)
+
+
+def test_a_saved_value_moves_only_the_value_it_names() -> None:
+    values = ombres.params({"blur": 3.0, "nonsense": 1})
+    assert values["blur"] == 3.0
+    assert values["outline"] == ombres.PARAMS["outline"].default
+    assert "nonsense" not in values
+
+
+def test_a_second_run_over_a_drawn_cover_replaces_it() -> None:
+    first = ombres.drawn(Path("/x/Le tresor.png"))
+    again = ombres.drawn(first)
+    assert first == again == settings.cover_out() / "Le tresor-ombres.png"
+
+
+def test_a_book_whose_cards_all_reuse_the_cover_is_left_as_it_is(monkeypatch) -> None:
+    asked = []
+    monkeypatch.setattr(ombres, "make_covers", lambda pairs, values=None: asked.append(pairs) or [])
+    unchanged = book(None, None)
+    assert ombres.restyle(unchanged, Path("/scratch")) is unchanged
+    assert asked == []
+
+
+def _fake_run(monkeypatch, tmp_path) -> list[dict]:
+    """Stand in for the model run: read the job it was handed, and leave the pictures it was told to."""
+    seen: list[dict] = []
+
+    def run(exe, args, env) -> None:
+        job = json.loads(Path(args[-1]).read_text(encoding="utf-8"))
+        seen.append(job)
+        for source, dest in job["covers"]:
+            assert Path(source).is_file(), f"{source} was handed to the models but is not there"
+            Path(dest).write_bytes(b"png")
+
+    monkeypatch.setattr(ombres, "available", lambda: True)
+    monkeypatch.setattr(ombres, "python", lambda: "python")
+    monkeypatch.setattr(ombres, "models", lambda: tmp_path / "models")
+    monkeypatch.setattr(ombres, "_run", run)
+    return seen
+
+
+def test_the_models_get_one_job_and_the_folder_they_write_into(monkeypatch, tmp_path) -> None:
+    seen = _fake_run(monkeypatch, tmp_path)
+    source = tmp_path / "cover.png"
+    source.write_bytes(b"original")
+    out = tmp_path / "never-made" / "cover-ombres.png"
+
+    ombres.make_covers([(source, out)])
+
+    assert out.read_bytes() == b"png"
+    assert len(seen) == 1
+    assert seen[0]["covers"] == [[str(source), str(out)]]
+    assert seen[0]["canvas"] == list(images.screen("lunii")[1])
+
+
+def test_every_picture_the_pack_carries_is_redrawn_once(monkeypatch, tmp_path) -> None:
+    def draw(pairs, values=None):
+        for _, dest in pairs:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"png")
+        return [dest for _, dest in pairs]
+
+    monkeypatch.setattr(ombres, "make_covers", draw)
+    source = tmp_path / "scene0.png"
+    source.write_bytes(b"original")
+    restyled = ombres.restyle(book(source, None), tmp_path / "scratch")
+
+    assert [chapter.image for chapter in restyled.chapters] == [
+        tmp_path / "scratch" / f"scene0{ombres.SUFFIX}.png",
+        None,
+    ]
+    # The pack's own picture is an input: it is never overwritten.
+    assert source.read_bytes() == b"original"
+
+
+def test_the_cover_tools_refuse_to_draw_before_they_are_installed(monkeypatch) -> None:
+    monkeypatch.setattr(ombres, "available", lambda: False)
+    with pytest.raises(ombres.CoverError, match="Options page"):
+        ombres.make_covers([(Path("a.png"), Path("b.png"))])
+
+
+def test_the_cover_is_only_drawn_for_the_grey_lunii_export(tmp_path, caplog) -> None:
+    for fmt in ("telmi", "lunii-pk", "flam", "merlin"):
+        assert main([str(tmp_path / "pack.zip"), str(tmp_path / fmt), "--format", fmt, "--ai-cover"]) == 2
+    assert "grey Lunii card's own look" in caplog.text
+
+
+def test_a_cover_param_names_a_value_the_models_know() -> None:
+    assert cli._cover_param("blur=2.5") == ("blur", 2.5)
+    assert cli._cover_param("outline=4") == ("outline", 4.0)
+    assert cli._cover_param("paint=no") == (ombres.PAINT, False)
+    assert cli._cover_param("paint=YES") == (ombres.PAINT, True)
+    for word in ("blur", "blur 2", "shade=2", "blur=fast", "paint=maybe"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            cli._cover_param(word)
+
+
+def _args(**changes) -> argparse.Namespace:
+    return argparse.Namespace(**{"cover_scenes": None, "cover_param": None, **changes})
+
+
+def test_the_saved_cover_values_are_kept_and_the_flags_set_over_them(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "load", lambda: dict(settings.DEFAULTS, cover_params={"blur": 2.0}))
+    assert cli.cover_params(_args()) == {"blur": 2.0}
+    assert cli.cover_params(_args(cover_param=[("blur", 4.0), ("outline", 6.0)])) == {"blur": 4.0, "outline": 6.0}
+
+
+def test_the_saved_redraw_choice_is_kept_until_a_flag_answers(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "load", lambda: dict(settings.DEFAULTS, cover_scenes=True))
+    assert cli.cover_scenes(_args()) is True
+    assert cli.cover_scenes(_args(cover_scenes=False)) is False
+    monkeypatch.setattr(settings, "load", lambda: dict(settings.DEFAULTS, cover_scenes=False))
+    assert cli.cover_scenes(_args(cover_scenes=True)) is True
+
+
+def test_the_command_line_a_job_prints_redraws_the_pictures_it_said_it_would(tmp_path) -> None:
+    redraw = jobs.Job(pack=tmp_path / "book.zip", out=tmp_path / "out", fmt="lunii", cover_scenes=True)
+    cover_only = jobs.Job(pack=tmp_path / "book.zip", out=tmp_path / "out", fmt="lunii")
+    assert "--cover-scenes" in redraw.words()
+    assert "--cover-scenes" not in cover_only.words()
+
+
+def test_every_cover_word_the_window_asks_for_exists_in_every_language() -> None:
+    gui = Path(__file__).resolve().parents[1] / "src" / "daisy2telmi" / "gui.py"
+    asked = set(re.findall(r'"(cover_[a-z_]+)"', gui.read_text(encoding="utf-8")))
+    asked -= set(settings.DEFAULTS)
+    # The window names each slider after its parameter, so those never appear as a literal.
+    asked |= {f"cover_{name}" for name in ombres.PARAMS}
+    assert asked
+    for code, words in i18n.UI.items():
+        assert not sorted(asked - set(words)), f"{code} is missing {sorted(asked - set(words))}"

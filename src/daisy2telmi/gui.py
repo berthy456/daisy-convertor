@@ -39,6 +39,7 @@ from . import (
     images,
     jobs,
     lunii_device,
+    ombres,
     settings,
     story_reader,
     tts,
@@ -1063,9 +1064,17 @@ class App:
         # Where this pack's own pictures were copied, so the browse button can open on
         # them: the folder an archive was unpacked into is gone by the time it is asked.
         self._picture_dir: Path | None = None
+        # Whether the pack carries a picture for its parts and not only one for its
+        # cover. Only a story pack read back in does, and only for one of those is the
+        # cover models' work on every picture worth offering.
+        self._own_scenes = False
+        self._picture_count = 0
         # A picture the user picked with the browse button. It is named to the converter
         # as it is, even when it stands in the folder the lookups write into.
         self._picked_cover: Path | None = None
+        # Whether the cover models are drawing right now. A run loads 180 MB of model,
+        # so a second press while one is at work is refused, not queued.
+        self._ai_running = False
         theme(root)
         set_icon(root)
         self.pack_var.trace_add("write", self._follow_pack)
@@ -1469,7 +1478,19 @@ class App:
         )
         self._labels["card_negative"] = self.negative_box
         self.negative_hint = self._label(side, "card_negative_hint", wraplength=360)
+
+        # A Lunii card is three tones on a black ground, which a photograph is not. The
+        # models redraw the picture the frame kept - the crop and the zoom are already
+        # the user's - and the Advanced page holds the knobs of that redrawing.
+        tools = ttk.Frame(side)
+        self.ai_cover_frame = tools
+        self.ai_cover_button = self._button(tools, "cover_auto", self._ai_cover)
+        self.ai_cover_button.pack(side="left")
+        self.ai_advanced_button = self._button(tools, "cover_advanced", self._ai_advanced)
+        self.ai_advanced_button.pack(side="left", padx=(6, 0))
+        self.ai_cover_hint = self._label(side, "cover_auto_hint", wraplength=360)
         self._show_negative()
+        self._show_cover_tools()
 
         # The words that explain the knobs read after the picture they describe, so they
         # sit under it, as wide as it is, rather than beside it.
@@ -1634,6 +1655,7 @@ class App:
         self._show_cover()
         self._show_crop()
         self._show_negative()
+        self._show_cover_tools()
         self._show_captions()
 
         # The log keeps a window of its own: a conversion says one line per part, and a
@@ -2394,6 +2416,7 @@ class App:
         self._own_cover = None
         self._picked_cover = None
         self._picture_dir = None
+        self._own_scenes = False
         for box, name in ((self.cover_var, "_auto_cover"), (self.author_var, "_auto_author"), (self.title_var, "_auto_title")):
             if box.get() == getattr(self, name):
                 setattr(self, name, "")
@@ -2459,6 +2482,7 @@ class App:
                         own_grey = player == "lunii"
                         log.info("already a story: its pictures were drawn for %s", PLAYER[player])
                         own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
+                        self._own_scenes = self._picture_count > 1
                     else:
                         shipped = self._pack_pictures(opened.root, dest.parent)
                 except Exception as exc:  # noqa: BLE001 - any picture failure leaves the book standing
@@ -2516,15 +2540,19 @@ class App:
         """
         folder = at / "pack"
         shutil.rmtree(folder, ignore_errors=True)
+        copied = 0
         for entry in covers.pictures(root):
             target = folder / entry.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(entry, target)
+            copied += 1
         if named is not None and named.is_file():
             shutil.copyfile(named, folder / named.name)
+            copied += 1
         if not folder.is_dir():
             return None
         self._picture_dir = folder
+        self._picture_count = copied
         if named is not None and named.is_file():
             return folder / named.name
         found = covers.in_pack(folder)
@@ -2959,6 +2987,7 @@ class App:
         self._show_cover()
         self._show_announce()
         self._show_negative()
+        self._show_cover_tools()
         self._show_captions()
         self._show_card_text()
         self._show_save()
@@ -3283,6 +3312,107 @@ class App:
             self.root.after_cancel(self._crop_redraw)
         self._crop_redraw = self.root.after(120, self._show_crop)
 
+    def _show_cover_tools(self) -> None:
+        """Only a grey Lunii card is redrawn in three tones, so only for it are the
+        cover models offered at all.
+
+        The buttons are put away rather than greyed: a colour output has nothing for
+        them to draw, and a box that would do nothing reads as a box that is broken.
+        """
+        if self.format_var.get() == "lunii":
+            self.ai_cover_frame.pack(anchor="w", pady=(10, 0))
+            self.ai_cover_hint.pack(anchor="w", pady=(2, 0))
+        else:
+            self.ai_cover_frame.pack_forget()
+            self.ai_cover_hint.pack_forget()
+
+    def _cropped_cover(self) -> tuple[Path, Path] | None:
+        """Write the picture the crop frame keeps, and answer with the file the models
+        are to leave behind.
+
+        The preview already shows this picture: the models are handed the same one, so
+        the crop and the zoom the user made are what gets drawn, never redone.
+        """
+        source = self._typed_path(self.cover_var)
+        if source is None or not source.is_file():
+            self._append("ERROR: choose a cover picture first")
+            return None
+        folder = settings.cover_out()
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            images.crop_picture(
+                source,
+                folder / "cropped.png",
+                ombres.source_size(),
+                self.crop_var.get() or "center",
+                self._crop_zoom_value,
+                self._crop_focus,
+                float(self.options["card_contrast"]),
+                float(self.options["card_luminosity"]),
+            )
+        except images.ImageError as exc:
+            self._append(f"ERROR: {exc}")
+            return None
+        # A redrawn cover is a picture like any other, so redrawing it a second time
+        # names it after the cover it came from rather than after the last redraw.
+        return folder / "cropped.png", ombres.drawn(source)
+
+    def _ai_cover(self, values: dict | None = None) -> None:
+        """Redraw the cropped cover with the shadow-and-light models.
+
+        The models are not in the app: they run in the Python the app builds for them,
+        which takes a minute to build and a model apiece to load, so the whole job goes
+        to a worker thread and the window keeps drawing.
+        """
+        if self._ai_running:
+            return
+        if self._cover_pending(self._ai_cover):
+            return
+        cropped = self._cropped_cover()
+        if cropped is None:
+            return
+        source, dest = cropped
+        # A thread that asks Tk for a word dies with "main thread is not in main loop",
+        # so everything the run has to say is read here.
+        self._ai_running = True
+        self.ai_cover_button.state(["disabled"])
+        self._report_line.configure(text=self.t("cover_drawing"), foreground=INK)
+        threading.Thread(
+            target=self._ai_answers,
+            args=(source, dest, self.t("cover_installing"), self.cover_params(values)),
+            daemon=True,
+        ).start()
+
+    def cover_params(self, values: dict | None = None) -> dict:
+        """The fine-tuning values: what the last Advanced page left, or what this one answers."""
+        return dict(values) if values is not None else dict(self.options["cover_params"])
+
+    def _ai_answers(self, source: Path, dest: Path, notice: str, values: dict) -> None:
+        try:
+            if not ombres.available():
+                log.info(notice)
+                ombres.install(self.options.get("python") or None)
+            ombres.make_cover(source, dest, values)
+        except ombres.CoverError as exc:
+            log.error("%s", exc)
+            self.events.put(("ombres", None))
+            return
+        self.events.put(("ombres", str(dest)))
+
+    def _took_ai_cover(self, path: str | None) -> None:
+        self._ai_running = False
+        self.ai_cover_button.state(["!disabled"])
+        if path is None:
+            self._report_line.configure(text=self.t("cover_failed"), foreground=ALERT)
+            return
+        self._auto_cover = path
+        self.cover_var.set(path)
+        self._show_crop()
+        self._report_line.configure(text=self.t("cover_drawn"), foreground=INK)
+
+    def _ai_advanced(self) -> None:
+        CoverAdvanced(self)
+
     def _on_drop(self, event: tk.Event) -> None:
         dropped = self.root.tk.splitlist(event.data)
         if dropped:
@@ -3439,6 +3569,7 @@ class App:
                     captions=self.captions_wanted(),
                     install=card,
                     install_on=send_on,
+                    cover_scenes=self.options["cover_scenes"],
                 )
             ),
             counted=False,
@@ -3462,6 +3593,7 @@ class App:
                 self.captions_wanted(),
                 card,
                 send_on,
+                bool(self.options["cover_scenes"]),
             ),
             daemon=True,
         ).start()
@@ -3529,6 +3661,7 @@ class App:
                 find_cover=found,
                 negative=self.negative_var.get(),
                 captions=self.captions_wanted(),
+                cover_scenes=bool(self.options["cover_scenes"]),
                 force=self.force_var.get(),
                 drop=tuple(sorted(self.dropped)),
                 announce=self.announce(),
@@ -3741,6 +3874,7 @@ class App:
         captions: bool = False,
         card: Path | None = None,
         send_on: str = "flam",
+        scenes: bool = False,
     ) -> None:
         try:
             if install:
@@ -3768,6 +3902,7 @@ class App:
                         captions=captions,
                         install=card,
                         install_on=send_on,
+                        cover_scenes=scenes,
                     ),
                 )
             )
@@ -3799,6 +3934,8 @@ class App:
                 self._took_pack(*item[1:])
             elif item[0] == "levels":
                 self._took_levels(*item[1:])
+            elif item[0] == "ombres":
+                self._took_ai_cover(item[1])
             elif item[0] == "install_engine":
                 self._offer_install(item[1])
             elif item[0] == "card":
@@ -4401,6 +4538,7 @@ class Options(Settings):
         self.language_keys = list(LANGUAGES)
         self._probe = 0
         self._answered = 0
+        self._cover_probe = 0
 
         self.language_box = self._combo(self.grid, self.language_keys, app.options["language"])
         self._row(self.grid, "opt_language", 0, self.language_box)
@@ -4438,11 +4576,30 @@ class Options(Settings):
         ttk.Label(engine, text=app.t("speech_hint"), style="Brand.TLabel", wraplength=380).grid(
             row=4, column=0, columnspan=2, sticky="w", pady=(6, 0)
         )
-        self.python_box.bind("<FocusOut>", lambda _e: self._show_engines())
+        self.python_box.bind("<FocusOut>", lambda _e: self._python_changed())
         self._show_engines()
 
+        # The cover models are installed the same way an engine is: their own Python
+        # environment, a pinned snapshot of packages, and big model files kept out of
+        # it. They are asked for here rather than at the first Auto cover press,
+        # because 180 MB is not something to wait for mid-conversion.
+        cover = ttk.Labelframe(self.grid, text=app.t("cover_section"), padding=(10, 6))
+        cover.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        cover.columnconfigure(1, weight=1)
+        self.cover_state = ttk.Label(cover, text="")
+        self.cover_state.grid(row=0, column=0, columnspan=2, sticky="w")
+        self.cover_button = ttk.Button(cover, text=app.t("cover_install"), command=self._install_cover)
+        self.cover_button.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.cover_python_button = ttk.Button(cover, text=app.t("speech_get_python"), command=self._get_python)
+        self.cover_python_button.grid(row=1, column=1, sticky="e", pady=(6, 0))
+        self.cover_python_button.grid_remove()
+        ttk.Label(cover, text=app.t("cover_hint"), style="Brand.TLabel", wraplength=380).grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
+        self._show_cover_state()
+
         folders = ttk.Labelframe(self.grid, text=app.t("opt_section_folders"), padding=(10, 6))
-        folders.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        folders.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(14, 0))
         folders.columnconfigure(1, weight=1)
         self.input_box = self._folder(folders, "opt_input_dir", 0, app.options["input_dir"])
         self.output_box = self._folder(folders, "output_label", 1, app.options["output_dir"])
@@ -4468,7 +4625,7 @@ class Options(Settings):
         self.folders_hint.grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
-            row=3, column=0, columnspan=2, sticky="e", pady=(12, 0)
+            row=4, column=0, columnspan=2, sticky="e", pady=(12, 0)
         )
 
     def _telmi_stories(self) -> None:
@@ -4536,7 +4693,69 @@ class Options(Settings):
     def _get_python(self) -> None:
         open_url(PYTHON_URL)
 
+    def _python_changed(self) -> None:
+        """One typed Python is the base of every environment the app builds, so both
+        pages that report one have to be asked again."""
+        self._show_engines()
+        self._show_cover_state()
+
+    def _show_cover_state(self) -> None:
+        """Ask whether the cover models are installed, off the window's thread: the
+        answer starts a Python of its own."""
+        self._cover_probe += 1
+        threading.Thread(
+            target=self._cover_answers, args=(self._cover_probe, self.python_box.get().strip() or None), daemon=True
+        ).start()
+
+    def _cover_answers(self, token: int, python: str | None) -> None:
+        self.events.put(("cover", (token, *ombres.status(python))))
+
+    def _install_cover(self) -> None:
+        """pip and the two model downloads run in the background: 180 MB is not
+        something the window sits still for. Every word the run has to say is read
+        here, because a thread that asks Tk for one dies."""
+        notice = self.app.t("cover_installing")
+        self.cover_button.configure(text=notice, state="disabled")
+        threading.Thread(target=self._cover_install, args=(notice, self.python_box.get().strip() or None), daemon=True).start()
+
+    def _cover_install(self, notice: str, python: str | None) -> None:
+        failure = None
+        try:
+            if not ombres.available():
+                log.info(notice)
+                ombres.install(python)
+        except ombres.CoverError as exc:
+            log.error("%s", exc)
+            failure = str(exc)
+        self.events.put(("cover_installed", failure))
+
+    def _cover_text(self, found: bool, has_python: bool, version: str | None) -> str:
+        if found:
+            return self.app.t("cover_tools").format(version=f" {version}" if version else "")
+        if not has_python:
+            return self.app.t("cover_no_python")
+        return self.app.t("cover_missing")
+
     def finished(self, kind: str, result: object) -> None:
+        if kind == "cover":
+            token, found, version, has_python = result
+            if token != self._cover_probe:
+                return  # an answer about a Python the user has already typed over
+            self.cover_state.configure(text=self._cover_text(found, has_python, version))
+            if found:
+                self.cover_button.configure(text=self.app.t("cover_installed"), state="disabled")
+            else:
+                self.cover_button.configure(text=self.app.t("cover_install"), state="!disabled")
+            if has_python:
+                self.cover_python_button.grid_remove()
+            else:
+                self.cover_python_button.grid()
+            return
+        if kind == "cover_installed":
+            if result:
+                self.app._append(f"ERROR: {result}")
+            self._show_cover_state()
+            return
         if kind == "installed":
             built = self.app.options.get("python") or ""
             if built and self.python_box.get().strip() != built:
@@ -4589,6 +4808,84 @@ class Options(Settings):
         self.app.out_var.set(output_dir or "")
         self.app._show_paths()
         self.app._relabel()
+        self.top.destroy()
+
+
+class CoverAdvanced(Settings):
+    """The knobs of the cover redrawing, and the choice about the story's other pictures.
+
+    Each slider is one value of the pipeline the app was tested on, and moves only over
+    the range that still gives a card; the number beside it is what the pipeline is
+    given. Apply Changes redraws the cover the window is previewing, so a knob is
+    answered by the picture it changes rather than by a guess.
+
+    The tick over the story's own pictures is offered only for a pack that carries them.
+    A story built from a book draws every card over the cover this page already redrew,
+    and redrawing that a second time would only coarsen it.
+    """
+
+    def __init__(self, app: App) -> None:
+        super().__init__(app, "cover_advanced_title")
+        self.values = ombres.params(app.options["cover_params"])
+        self.paint_var = tk.BooleanVar(value=bool(self.values[ombres.PAINT]))
+        self.scenes_var = tk.BooleanVar(value=bool(app.options["cover_scenes"]))
+
+        ttk.Label(self.grid, text=app.t("cover_advanced_hint"), style="Brand.TLabel", wraplength=430).grid(
+            row=0, column=0, columnspan=3, sticky="w"
+        )
+        self.scales: dict[str, ttk.Scale] = {}
+        self.numbers: dict[str, ttk.Label] = {}
+        for row, (name, param) in enumerate(ombres.PARAMS.items(), start=1):
+            ttk.Label(self.grid, text=app.t(f"cover_{name}")).grid(row=row, column=0, sticky="w", pady=2)
+            # ttk.Scale has no step of its own, so the value is read back on the step:
+            # the number beside the slider is the one the pipeline is given.
+            scale = ttk.Scale(self.grid, from_=param.low, to=param.high, length=170)
+            scale.set(self.values[name])
+            scale.configure(command=lambda _value, key=name: self._show_number(key))
+            scale.grid(row=row, column=1, sticky="ew", padx=(8, 8), pady=2)
+            number = ttk.Label(self.grid, width=6, anchor="e")
+            number.grid(row=row, column=2, sticky="e", pady=2)
+            self.scales[name] = scale
+            self.numbers[name] = number
+            self._show_number(name)
+
+        row = len(ombres.PARAMS) + 1
+        self._check(self.grid, "cover_paint", row, self.paint_var)
+        if app._own_scenes:
+            self._check(self.grid, "cover_scenes", row + 1, self.scenes_var)
+
+        line = ttk.Frame(self.grid)
+        line.grid(row=row + 2, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        ttk.Button(line, text=app.t("cover_apply"), command=self._apply).pack(side="left")
+        ttk.Button(line, text=app.t("opt_close"), command=self._close).pack(side="right")
+
+    def _snapped(self, name: str) -> float:
+        """The slider's position, brought back onto the step that value moves by."""
+        step = ombres.PARAMS[name].step
+        return round(round(self.scales[name].get() / step) * step, 6)
+
+    def _show_number(self, name: str) -> None:
+        value = self._snapped(name)
+        self.numbers[name].configure(
+            text=str(int(round(value))) if ombres.PARAMS[name].whole else f"{value:g}"
+        )
+
+    def chosen(self) -> dict:
+        """The page's answer, in the shape the pipeline takes it."""
+        values = {name: self._snapped(name) for name in self.scales}
+        values[ombres.PAINT] = self.paint_var.get()
+        return ombres.params(values)
+
+    def _keep(self) -> None:
+        self._save({"cover_params": self.chosen(), "cover_scenes": self.scenes_var.get()})
+
+    def _apply(self) -> None:
+        """Redraw the cover the window is previewing, with the values as they stand."""
+        self._keep()
+        self.app._ai_cover(self.chosen())
+
+    def _close(self) -> None:
+        self._keep()
         self.top.destroy()
 
 

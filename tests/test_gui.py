@@ -20,7 +20,7 @@ tk = pytest.importorskip("tkinter")
 
 from tkinter import font as tkfont, ttk
 
-from daisy2telmi import cli, covers, gui, i18n, images, jobs, settings
+from daisy2telmi import cli, covers, gui, i18n, images, jobs, ombres, settings
 from daisy2telmi.detector import DaisyPack, DaisyPackError, StoryPack
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -3384,6 +3384,96 @@ def test_the_negative_is_offered_for_the_grey_screen_only(app: gui.App) -> None:
     assert app.negative_box not in app.crop_side.pack_slaves(), "a Commercial PK keeps its colours"
 
 
+def test_the_cover_tools_are_offered_for_the_grey_screen_only(app: gui.App) -> None:
+    """The models redraw a picture in three tones on black, which is a grey Lunii card's
+    own look: a colour output has nothing for them to draw."""
+    assert app.ai_cover_frame not in app.crop_side.pack_slaves(), "a colour player has no cover to redraw"
+    assert app.ai_cover_hint not in app.crop_side.pack_slaves()
+    app.format_var.set("lunii")
+    app._show_cover_tools()
+    app.root.update()
+    assert app.ai_cover_frame in app.crop_side.pack_slaves(), "the grey card is the one they draw for"
+    assert app.ai_cover_hint in app.crop_side.pack_slaves()
+    assert app.ai_advanced_button.winfo_rooty() == app.ai_cover_button.winfo_rooty()
+    assert app.ai_advanced_button.winfo_rootx() > app.ai_cover_button.winfo_rootx(), (
+        "Advanced stands beside the button whose job it tunes"
+    )
+    app.format_var.set("lunii-pk")
+    app._show_cover_tools()
+    assert app.ai_cover_frame not in app.crop_side.pack_slaves(), "a Commercial PK keeps its colours"
+
+
+@pytest.fixture()
+def advanced(app: gui.App) -> gui.CoverAdvanced:
+    window = gui.CoverAdvanced(app)
+    try:
+        yield window
+    finally:
+        if window.top.winfo_exists():
+            window.top.destroy()
+
+
+def _button(window: gui.CoverAdvanced, text: str) -> ttk.Button:
+    for widget in _walk(window.grid):
+        if isinstance(widget, ttk.Button) and widget.cget("text") == text:
+            return widget
+    raise AssertionError(f"the page has no {text!r} button")
+
+
+def test_the_advanced_page_holds_one_slider_per_value_over_its_own_range(advanced: gui.CoverAdvanced) -> None:
+    assert set(advanced.scales) == set(ombres.PARAMS)
+    for name, param in ombres.PARAMS.items():
+        scale = advanced.scales[name]
+        assert (scale.cget("from"), scale.cget("to")) == (param.low, param.high)
+        assert scale.get() == param.default
+        assert advanced.numbers[name].cget("text") == (str(int(param.default)) if param.whole else f"{param.default:g}")
+
+
+def test_a_slider_answers_on_the_step_its_value_moves_by(advanced: gui.CoverAdvanced) -> None:
+    """A ttk.Scale stops anywhere along its line; the pipeline is given the step."""
+    advanced.scales["blur"].set(1.3)
+    advanced.scales["outline"].set(3.4)
+    assert advanced.chosen()["blur"] == 1.5
+    assert advanced.chosen()["outline"] == 3
+
+
+def test_apply_changes_redraws_the_cover_with_the_values_as_they_stand(
+    advanced: gui.CoverAdvanced, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A knob is answered by the picture it changes, not by a guess."""
+    asked: list[dict] = []
+    monkeypatch.setattr(advanced.app, "_ai_cover", lambda values=None: asked.append(values))
+    advanced.scales["blur"].set(3.0)
+    advanced.paint_var.set(False)
+    _button(advanced, advanced.app.t("cover_apply")).invoke()
+
+    assert asked == [dict(ombres.params(), blur=3.0, **{ombres.PAINT: False})]
+    assert advanced.app.options["cover_params"] == asked[0]
+    assert advanced.app.options["cover_scenes"] is False
+
+
+def test_the_second_tick_stands_only_for_a_pack_that_carries_its_own_pictures(app: gui.App) -> None:
+    """A story built from a book draws every card over the cover this page already redrew,
+    so it is not asked whether that cover should be redrawn a second time."""
+
+    def ticks(page: gui.CoverAdvanced) -> set[str]:
+        return {w.cget("text") for w in _walk(page.grid) if isinstance(w, ttk.Checkbutton)}
+
+    plain = gui.CoverAdvanced(app)
+    try:
+        assert ticks(plain) == {app.t("cover_paint")}, "a book has no picture of its own per part"
+    finally:
+        plain.top.destroy()
+
+    app._own_scenes = True
+    scenes = gui.CoverAdvanced(app)
+    try:
+        assert ticks(scenes) == {app.t("cover_paint"), app.t("cover_scenes")}
+        assert scenes.scenes_var.get() is False
+    finally:
+        scenes.top.destroy()
+
+
 def test_the_card_s_words_are_greyed_for_the_card_that_draws_the_number_alone(app: gui.App) -> None:
     """A Lunii card carries the part's number alone, so every field that letters it is
     an answer with nothing to answer for."""
@@ -3426,7 +3516,9 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
         app.crop_zoom_in,
         app.cover_search_button,
         app.negative_box,
-    }, "the two zoom steps, the search the two words feed and the inversion stand there"
+        app.ai_cover_button,
+        app.ai_advanced_button,
+    }, "the two zoom steps, the search the two words feed, the inversion and the cover tools stand there"
     assert app.cover_search_button.master.master is side, "the words and their button stand on the same column"
 
 

@@ -807,6 +807,35 @@ def _crop(
     )
 
 
+def crop_picture(
+    source: Path,
+    dest: Path,
+    size: tuple[int, int],
+    crop: str = "center",
+    zoom: float = 1.0,
+    focus: Sequence[float] | None = None,
+    contrast: float = 1.0,
+    luminosity: float = 1.0,
+) -> Path:
+    """Write the part of `source` the crop frame keeps, at `size`.
+
+    This is the picture the window's preview shows, and the one the cover models are
+    handed: the crop and the zoom are the user's choice, and nothing downstream is
+    allowed to second-guess them.
+    """
+    _crop(
+        require_ffmpeg(),
+        source,
+        size,
+        dest,
+        crop,
+        crop_view(crop, zoom, focus),
+        contrast=contrast,
+        luminosity=luminosity,
+    )
+    return dest
+
+
 def _flatten(ffmpeg: str, png: Path, negative: bool = False) -> None:
     """Reduce one finished picture in place, so it holds no grey the screen lacks."""
     flat = png.with_suffix(".flat.png")

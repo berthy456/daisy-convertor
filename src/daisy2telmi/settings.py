@@ -51,6 +51,12 @@ DEFAULTS: dict = {
     "card_contrast": 1.0,
     "card_luminosity": 1.0,
     "card_negative": False,
+    # What the cover models were last asked for. Empty means the tested defaults.
+    "cover_params": {},
+    # Whether the cover models redraw every picture a story pack carries, or only its
+    # cover. A story built from a book has no picture per part, so this changes nothing
+    # for one.
+    "cover_scenes": False,
     # Whether anyone ever ticked the bar box. A settings file written by a version
     # that had its own default for it carries that default, not a choice, so an
     # unchosen box follows whatever the current default is.
@@ -222,11 +228,31 @@ def speech_voices() -> Path:
     return data_dir() / "voices"
 
 
+def cover_env() -> Path:
+    """The Python environment the app builds for the Lunii cover tools when asked to."""
+    return data_dir() / "ombres"
+
+
+def cover_models() -> Path:
+    """The models the cover tools run on, kept out of the environment they run in."""
+    return data_dir() / "ombres-models"
+
+
+def cover_out() -> Path:
+    """Where a cover the models drew is written, beside the pack it was drawn for."""
+    return data_dir() / "covers"
+
+
 def load() -> dict:
     """The saved options, with the machine's own language where nothing was saved."""
-    # Each run gets its own copy of the engine versions: the mapping in DEFAULTS is
-    # shared by every load, and an install writes into it.
-    options = dict(DEFAULTS, language=system_language(), tts_versions=dict(DEFAULTS["tts_versions"]))
+    # Each run gets its own copy of each mapping: the ones in DEFAULTS are shared by
+    # every load, and an install or an Advanced page writes into them.
+    options = dict(
+        DEFAULTS,
+        language=system_language(),
+        tts_versions=dict(DEFAULTS["tts_versions"]),
+        cover_params=dict(DEFAULTS["cover_params"]),
+    )
     try:
         stored = json.loads(config_path().read_text(encoding="utf-8"))
     except FileNotFoundError:

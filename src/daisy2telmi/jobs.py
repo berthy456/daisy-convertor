@@ -37,6 +37,7 @@ class Job:
     find_cover: bool = False
     negative: bool = False
     captions: bool = False
+    cover_scenes: bool = False
     force: bool = False
     drop: tuple[int, ...] = ()
     announce: Announce = Announce()
@@ -59,6 +60,7 @@ class Job:
             focus=self.focus,
             negative=self.negative,
             captions=self.captions,
+            cover_scenes=self.cover_scenes,
         )
 
     def as_dict(self) -> dict[str, object]:
@@ -74,6 +76,7 @@ class Job:
             "find_cover": self.find_cover,
             "negative": self.negative,
             "captions": self.captions,
+            "cover_scenes": self.cover_scenes,
             "force": self.force,
             "drop": list(self.drop),
             "announce": asdict(self.announce),
@@ -99,6 +102,7 @@ def from_dict(record: dict) -> Job:
         find_cover=bool(record.get("find_cover", False)),
         negative=bool(record.get("negative", False)),
         captions=bool(record.get("captions", False)),
+        cover_scenes=bool(record.get("cover_scenes", False)),
         force=bool(record.get("force", False)),
         drop=tuple(int(number) for number in record.get("drop") or ()),
         announce=Announce(

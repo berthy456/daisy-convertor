@@ -21,6 +21,7 @@ from . import (
     images,
     lunii_device,
     merlin,
+    ombres,
     playlist,
     settings,
     story_reader,
@@ -104,6 +105,25 @@ BETA = ("merlin",)
 OVERWRITE = "a file of the same name already exists"
 
 
+def _cover_param(word: str) -> tuple[str, float | bool]:
+    """One `NAME=VALUE` of --cover-param, checked for a name the models know and a value
+    they can be given."""
+    name, sign, value = word.partition("=")
+    name = name.strip()
+    if not sign or (name not in ombres.PARAMS and name != ombres.PAINT):
+        raise argparse.ArgumentTypeError(
+            f"{word}: name one of {', '.join((*ombres.PARAMS, ombres.PAINT))} followed by = and its value"
+        )
+    if name == ombres.PAINT:
+        if value.strip().lower() not in ("yes", "no", "true", "false"):
+            raise argparse.ArgumentTypeError(f"{word}: {ombres.PAINT} is yes or no")
+        return name, value.strip().lower() in ("yes", "true")
+    try:
+        return name, float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{word}: {value} is not a number") from None
+
+
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="daisy-convertor",
@@ -157,6 +177,31 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="where the frame sits in the room the enlarged cover leaves around it, as two "
         "fractions of that room: 0.5 0.5 is the middle, 0 the left or top edge, 1 the right or "
         "bottom one; what the window's drag leaves, in place of --cover-crop",
+    )
+    parser.add_argument(
+        "--ai-cover",
+        action="store_true",
+        help="redraw the cover with the shadow-and-light models before the cards are drawn: "
+        "the cropped picture is what they are given, and the picture they answer with is what "
+        "the cards are drawn over. Needs the cover tools, installed from the window's Options "
+        "page, and --format lunii: the three tones on black are that export's own look",
+    )
+    parser.add_argument(
+        "--cover-scenes",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="redraw every picture a story pack carries for its parts, not only its cover. "
+        "Does nothing for a book converted from scratch: its cards all reuse the cover, which "
+        "was just redrawn",
+    )
+    parser.add_argument(
+        "--cover-param",
+        action="append",
+        type=_cover_param,
+        metavar="NAME=VALUE",
+        help="one fine-tuning value of the cover models, as the window's Advanced page sets "
+        "them; repeat it for each one. Names: %s, and %s=yes/no"
+        % (", ".join(ombres.PARAMS), ombres.PAINT),
     )
     look = parser.add_argument_group("before converting")
     look.add_argument("--list", action="store_true", help="print the pack's chapters and stop")
@@ -471,6 +516,19 @@ def cover_crop(args: argparse.Namespace) -> str:
     return args.cover_crop or settings.load()["cover_crop"]
 
 
+def cover_scenes(args: argparse.Namespace) -> bool:
+    """Saved redraw-every-picture choice, overridden by --cover-scenes or --no-cover-scenes."""
+    return settings.load()["cover_scenes"] if args.cover_scenes is None else args.cover_scenes
+
+
+def cover_params(args: argparse.Namespace) -> dict:
+    """Saved cover values, with each --cover-param NAME=VALUE set over them."""
+    values = dict(settings.load()["cover_params"])
+    for name, value in args.cover_param or ():
+        values[name] = value
+    return values
+
+
 def card_negative(args: argparse.Namespace) -> bool:
     """Saved negative choice, overridden by --card-negative."""
     return settings.load()["card_negative"] if args.card_negative is None else args.card_negative
@@ -596,6 +654,7 @@ def command_line(
     captions: bool = False,
     install: Path | None = None,
     install_on: str = "flam",
+    cover_scenes: bool = False,
 ) -> list[str]:
     """The command line that runs this same conversion.
 
@@ -624,6 +683,8 @@ def command_line(
         words += ["--drop", drop]
     if negative:
         words.append("--card-negative")
+    if cover_scenes:
+        words.append("--cover-scenes")
     if merge is not None:
         words += ["--merlin-merge", _quoted(merge)]
     if fmt != "telmi":
@@ -704,6 +765,9 @@ def convert(
     captions: bool = False,
     install: Path | None = None,
     install_on: str = "flam",
+    ai_cover: bool = False,
+    cover_params: dict | None = None,
+    cover_scenes: bool = False,
 ) -> int:
     """Convert one pack. Logs through this module's logger so a GUI can follow along."""
     announce = speech(announce)
@@ -712,6 +776,12 @@ def convert(
         audio.require_ffmpeg()
         if cover is not None and not cover.is_file():
             log.error("no such cover image: %s", cover)
+            return 2
+        if ai_cover and fmt != "lunii":
+            log.error(
+                "the shadow-and-light cover is the grey Lunii card's own look: pass --ai-cover "
+                "with --format lunii"
+            )
             return 2
         if install is not None and fmt != f"{install_on}-pk":
             log.error(
@@ -798,6 +868,29 @@ def convert(
                 return 2
             target.mkdir(parents=True, exist_ok=True)
             view = images.crop_view(crop, zoom, focus)
+            # The redrawn pictures are inputs to this run, not part of the story folder,
+            # so they live in the same scratch folder the looked-up cover is kept in.
+            work = Path(scratch)
+            if ai_cover:
+                if cover is None:
+                    log.error("the cover models have nothing to redraw: pass --cover, or --find-cover")
+                    return 2
+                # The models are handed the cropped picture, never the whole cover: the
+                # crop and the zoom are what the user chose, and nothing downstream redoes them.
+                images.crop_picture(
+                    cover,
+                    work / "cropped.png",
+                    ombres.source_size(),
+                    crop,
+                    zoom,
+                    focus,
+                    announce.contrast,
+                    announce.luminosity,
+                )
+                cover = ombres.make_cover(work / "cropped.png", ombres.drawn(cover), cover_params)
+                log.info("cover: redrawn by the %s models as %s", ombres.LABEL, cover.name)
+            if cover_scenes:
+                book = ombres.restyle(book, work, cover_params)
             pictures = [chapter.image for chapter in book.chapters] if carried else []
             report = None
             if fmt == "mp3":
@@ -889,7 +982,7 @@ def convert(
     except ChapterError as exc:
         log.error("%s", exc)
         return 2
-    except (DaisyPackError, StoryError, images.ImageError, audio.AudioError, MerlinError) as exc:
+    except (DaisyPackError, StoryError, images.ImageError, audio.AudioError, MerlinError, ombres.CoverError) as exc:
         log.error("%s", exc)
         _unfinished(target)
         return 1
@@ -998,6 +1091,7 @@ def run_jobs(path: Path) -> int:
             focus=job.focus,
             negative=job.negative,
             captions=job.captions,
+            cover_scenes=job.cover_scenes,
         ):
             failed.append(job.pack.name)
     if failed:
@@ -1050,6 +1144,9 @@ def main(argv: list[str] | None = None) -> int:
         captions=captions(args),
         install=on_card,
         install_on="lunii" if args.install_lunii is not None else "flam",
+        ai_cover=args.ai_cover,
+        cover_params=cover_params(args),
+        cover_scenes=cover_scenes(args),
     )
 
 

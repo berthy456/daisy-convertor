@@ -34,6 +34,7 @@ def test_a_job_survives_the_file_it_was_written_to(tmp_path) -> None:
             cover=tmp_path / "cover.jpg",
             negative=True,
             captions=True,
+            cover_scenes=True,
             force=True,
             drop=(2, 5),
             announce=Announce(mode="title", language="fr", auto_language=False, autoplay=True, contrast=0.8),

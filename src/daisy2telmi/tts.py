@@ -399,19 +399,40 @@ def _version(exe: str) -> tuple[int, int] | None:
     return _answers[exe]
 
 
-def _python(python: str | None = None) -> str | None:
-    """A Python the user can install models into; a frozen app has none of its own."""
-    if python:
-        return python
+def _names() -> list[str]:
+    """The interpreters the app could build an environment with, best guess first."""
     names = [_which("python3"), _which("python")]
     if sys.platform == "win32":
         # `py` is the launcher the python.org installer ships, and it resolves to
         # a real install; the folders it installs to are searched too, because
         # the installer offers no PATH entry at all.
         names = [_which("py"), *_installs(), *names]
-    for exe in names:
+    return names
+
+
+def _python(python: str | None = None) -> str | None:
+    """A Python the user can install models into; a frozen app has none of its own."""
+    if python:
+        return python
+    for exe in _names():
         version = _version(exe) if exe else None
         if version and version >= MIN_PYTHON:
+            return exe
+    return None
+
+
+def _bounded(python: str | None, maximum: tuple[int, int]) -> str | None:
+    """A machine Python under `maximum`, for a package that refuses a newer one.
+
+    rembg will not install on 3.14, and a machine whose `python3` is newer still has
+    its older installs under their versioned names, so those names are asked too.
+    """
+    if python:
+        return python
+    older = [f"python3.{minor}" for minor in range(maximum[1] - 1, MIN_PYTHON[1] - 1, -1)]
+    for exe in (*_names(), *(_which(name) for name in older)):
+        version = _version(exe) if exe else None
+        if version and MIN_PYTHON <= version < maximum:
             return exe
     return None
 
@@ -531,7 +552,12 @@ def speech_python(env: Path) -> str:
 
 
 def make_speech_env(engine: str) -> str:
-    """Build the app's own Python environment for `engine`, and return its interpreter.
+    """Build the app's own Python environment for `engine`, and return its interpreter."""
+    return make_env(settings.speech_env(engine), LABELS[engine])
+
+
+def make_env(env: Path, label: str, python: str | None = None, maximum: tuple[int, int] | None = None) -> str:
+    """Build the app's own Python environment at `env`, and return its interpreter.
 
     The machine's Python is not a safe place to install: Debian 13 and Fedora mark
     it externally managed and ship no pip module at all, so `python3 -m pip install`
@@ -539,8 +565,10 @@ def make_speech_env(engine: str) -> str:
     system alone. Debian's own venv cannot bootstrap pip either, so pip is fetched
     when `ensurepip` is missing; where it cannot be fetched, an environment that
     reads the system's packages runs the machine's own pip instead.
+
+    `maximum` is the newest Python the thing being installed runs on, so the
+    environment is not built with an interpreter its packages refuse.
     """
-    env = settings.speech_env(engine)
     exe = speech_python(env)
     if os.path.exists(exe):
         if _has_pip(exe):
@@ -554,15 +582,17 @@ def make_speech_env(engine: str) -> str:
         except TtsError as exc:
             log.info("%s: making a new environment", exc)
             shutil.rmtree(env, ignore_errors=True)
-    base = _python(None)
+    base = _bounded(python, maximum) if maximum else _python(python)
     if not base:
+        wanted = ".".join(map(str, MIN_PYTHON))
+        if maximum:
+            wanted += f" and under {'.'.join(map(str, maximum))}"
         raise TtsError(
-            f"no Python to build a {LABELS[engine]} environment with: install Python "
-            f"{'.'.join(map(str, MIN_PYTHON))} or newer from python.org, "
-            f"or set the {LABELS[engine]} Python in the options"
+            f"no Python to build a {label} environment with: install Python {wanted} "
+            f"from python.org, or set the {label} Python in the options"
         )
     env.parent.mkdir(parents=True, exist_ok=True)
-    log.info("making a %s environment in %s", LABELS[engine], env)
+    log.info("making a %s environment in %s", label, env)
     result = subprocess.run(
         [base, "-m", "venv", str(env)], capture_output=True, env=_external_env(), creationflags=NO_WINDOW, **UTF8
     )
@@ -593,8 +623,8 @@ def make_speech_env(engine: str) -> str:
         log.info("%s: trying the machine's own pip", exc)
         if not _shared_pip(base, env):
             raise TtsError(
-                f"no pip for the {LABELS[engine]} environment: install Python's venv package "
-                f"(on Debian: apt install python3-venv), or set a {LABELS[engine]} Python in the options"
+                f"no pip for the {label} environment: install Python's venv package "
+                f"(on Debian: apt install python3-venv), or set a {label} Python in the options"
             ) from exc
     return exe
 

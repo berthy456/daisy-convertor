@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
 import shutil
 import struct
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image
-from daisy2telmi import __version__
+from daisy2telmi import __version__, tts
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("build_binary", ROOT / "build_binary.py")
@@ -54,6 +55,15 @@ def test_the_setup_is_named_for_the_version_the_app_reports() -> None:
 def test_windows_gets_a_folder_no_console_and_no_packer(monkeypatch: pytest.MonkeyPatch, os_name: str, expected: list[str]) -> None:
     monkeypatch.setattr(sys, "platform", os_name)
     assert build_binary._mode_options() == expected
+
+
+def test_every_script_the_app_runs_in_another_python_is_bundled() -> None:
+    """Each helper is named by a path built at run time, so PyInstaller cannot see the
+    reference and would leave the file out of the binary."""
+    named = build_binary._runnable_scripts()
+    wanted = {f"{engine}_speak.py" for engine in tts.PACKAGES} | {"ombres_run.py"}
+    assert {p.name for p in named} == wanted
+    assert all(p.is_file() for p in named), "a named helper is not on disk"
 
 
 def test_ffplay_is_found_by_its_windows_name(tmp_path: Path) -> None:
@@ -117,10 +127,14 @@ def test_the_setup_carries_the_apps_own_icon() -> None:
 def test_the_windows_build_finishes_by_packaging_the_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    commands: list[list[str]] = []
+
     class Runner:
-        def run(self, *args, **kwargs):
+        def run(self, command, *args, **kwargs):
+            commands.append(command)
             return SimpleNamespace(returncode=0)
 
+    monkeypatch.setattr(build_binary, "_runnable_scripts", lambda: [tmp_path / "ombres_run.py"])
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(build_binary, "ROOT", tmp_path)
     monkeypatch.setattr(build_binary, "subprocess", Runner())

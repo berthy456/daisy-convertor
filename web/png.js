@@ -44,7 +44,7 @@ async function chunk(tag, payload) {
   return concat([header, body, crc]);
 }
 
-async function png(width, height, rows) {
+export async function png(width, height, rows, alpha = false) {
   const rawRows = rows.map((row) => concat([new Uint8Array([0]), row]));
   const raw = concat(rawRows);
 
@@ -53,7 +53,7 @@ async function png(width, height, rows) {
   view.setUint32(0, width, false);
   view.setUint32(4, height, false);
   ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // truecolour RGB
+  ihdr[9] = alpha ? 6 : 2; // truecolour RGB, or RGBA
 
   const deflated = new Uint8Array(
     await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer(),

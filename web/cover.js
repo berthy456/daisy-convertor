@@ -6,6 +6,7 @@
 // border, which is what stays legible on an unknown photograph.
 
 import { family, lettered, prepare, scriptHere } from "./fonts.js";
+import { lifPng } from "./lif.js";
 
 /** The canvas's `font` for one line: its size, its weight, and the typeface that can write it. */
 function letter(size, text, bold = false) {
@@ -228,8 +229,27 @@ export function isReadableUrl(value, base) {
   }
 }
 
+/**
+ * A picture as bytes, drawn into the browser.
+ *
+ * A Flam keeps its pictures in its own format, which no browser can read, so they
+ * are redrawn as a PNG first.
+ */
+async function bitmapOf(bytes, name) {
+  const body = name.toLowerCase().endsWith(".lif") ? await lifPng(bytes) : bytes;
+  return createImageBitmap(new Blob([body]));
+}
+
+/** The picture a pack carries itself. */
+export async function coverBitmap(entry) {
+  return bitmapOf(entry.data, entry.name);
+}
+
 export async function loadCoverFile(file) {
   try {
+    if (file.name.toLowerCase().endsWith(".lif")) {
+      return await bitmapOf(new Uint8Array(await file.arrayBuffer()), file.name);
+    }
     return await createImageBitmap(file);
   } catch {
     return null;

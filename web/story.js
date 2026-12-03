@@ -1,10 +1,13 @@
-// A story this tool already wrote, read back in: Telmi's layout, or the STUdio archive a
-// Lunii takes. Port of src/daisy2telmi/story_reader.py.
+// A story this tool already wrote, read back in: Telmi's layout, the STUdio archive a
+// Lunii takes, or the `.plain.pk` a Flam keeps on itself. Port of src/daisy2telmi/story_reader.py.
 
 import { dirName, isIgnored, normalizePath } from "./daisy.js";
+import { parse as parseLua } from "./lua.js";
 
 const TELMI_MARKERS = ["metadata.json", "nodes.json", "title.mp3", "title.png"];
 const STUDIO_MARKER = "story.json";
+const PLAIN_MARKERS = ["info.plain", "version"];
+const PLAIN_GRAPH = "nodes.lua";
 const MAX_SEARCH_DEPTH = 32;
 const CREDIT_LABELS = new Set(["author", "narrator", "publisher", "language"]);
 
@@ -42,6 +45,9 @@ export function findStoryDir(entries) {
     const names = dirs.get(dir);
     if (names.has(STUDIO_MARKER)) return { root: dir, layout: "studio" };
     if (TELMI_MARKERS.every((name) => names.has(name))) return { root: dir, layout: "telmi" };
+    if (PLAIN_MARKERS.every((name) => names.has(name)) && (dirs.get(join(dir, "script"))?.has(PLAIN_GRAPH) ?? false)) {
+      return { root: dir, layout: "plain" };
+    }
   }
   return null;
 }
@@ -53,6 +59,15 @@ export function findStoryCover(entries) {
   const { files } = storyFiles(entries);
   const child = (dir, name) => files.get(`${dir}\u0000${name.toLowerCase()}`) ?? null;
   if (story.layout === "studio") return child(story.root, "thumbnail.png");
+  if (story.layout === "plain") {
+    // The pack holds the cover only as the two cards it was drawn into; the story's
+    // own card is the bigger of them.
+    for (const name of ["thumbnail.lif", "title.lif"]) {
+      const found = child(join(story.root, "img"), name);
+      if (found) return found;
+    }
+    return null;
+  }
   const metadata = jsonOf(child(story.root, "metadata.json"), "metadata.json");
   const named = typeof metadata.image === "string" ? metadata.image : null;
   for (const name of [named, "cover.png", "title.png"]) {
@@ -150,7 +165,8 @@ function optionIndex(move) {
   return 0;
 }
 
-function telmiLand(nodes) {
+/** The same graph shape, whether it came from `nodes.json` or from a Flam's `nodes.lua`. */
+function graphLand(nodes) {
   const stages = nodes.stages && typeof nodes.stages === "object" ? nodes.stages : {};
   const actions = nodes.actions && typeof nodes.actions === "object" ? nodes.actions : {};
 
@@ -385,6 +401,27 @@ function storyReader(entries, root) {
       return [];
     },
     title: (note) => (note && typeof note === "object" ? kept(note.title) : null),
+    lua: (path) => {
+      const entry = child(join(root, dirName(path)), path.split("/").pop());
+      if (!entry) throw new Error(`could not read ${path}: it is not in this pack`);
+      let graph;
+      try {
+        graph = parseLua(new TextDecoder("utf-8").decode(entry.data));
+      } catch (error) {
+        throw new Error(`could not read ${path}: ${error.message ?? error}`);
+      }
+      if (!graph || typeof graph !== "object" || Array.isArray(graph)) {
+        throw new Error(`${path} holds no story table`);
+      }
+      return graph;
+    },
+    // `uuid.bin` as the dashed uuid the launcher names the story folder by.
+    uuid: () => {
+      const entry = child(root, "uuid.bin");
+      if (!entry || entry.data.length !== 16) return null;
+      const hex = [...entry.data].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+    },
   };
 }
 
@@ -393,7 +430,7 @@ function telmiStory(reader) {
   const nodes = reader.json("nodes.json");
   const notes = reader.json("notes.json");
   const own = credits(metadata.description);
-  const land = telmiLand(nodes);
+  const land = graphLand(nodes);
   const order = follow(land, nodes.startAction);
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
   const operations = stageOps(order, "inventoryReset");
@@ -452,6 +489,35 @@ function studioStory(reader) {
   };
 }
 
+function plainStory(reader) {
+  const graph = reader.lua("script/nodes.lua");
+  const meta = graph.meta && typeof graph.meta === "object" ? graph.meta : {};
+  const card = graph.title && typeof graph.title === "object" ? graph.title : {};
+  const land = graphLand(graph);
+  const order = follow(land, graph.start);
+  const targets = partTargets(order, land, choiceActions(walkedMoves(order, graph.start), land, graph.start));
+  const operations = stageOps(order, "reset");
+  const parts = storyStages(order).map(([key, stage]) => {
+    const changed = operations.get(key) ?? { items: [], reset: false };
+    return {
+      title: kept(stage.text) ?? "",
+      audio: reader.asset("sounds", stage.audio),
+      lines: reader.text(stage.audio),
+      items: changed.items,
+      inventoryReset: changed.reset,
+      next: targets.get(key) ?? null,
+    };
+  });
+  // The pack carries no credits of its own: only the id its launcher lists it under.
+  return {
+    title: kept(meta.title) ?? "",
+    identifier: reader.uuid(),
+    coverAudio: reader.asset("sounds", card.audio),
+    parts,
+    inventory: inventoryOf(reader, graph.inventory, "img", ["init", "max"]),
+  };
+}
+
 /**
  * The story's parts, as the part list a DAISY pack would give.
  *
@@ -461,9 +527,12 @@ function studioStory(reader) {
  */
 export function readStory(entries, level = "chapter") {
   const story = findStoryDir(entries);
-  if (!story) throw new Error("no story (metadata.json and nodes.json, or story.json) found in this pack");
+  if (!story) {
+    throw new Error("no story (metadata.json and nodes.json, story.json, or info.plain and script/nodes.lua) found in this pack");
+  }
   const reader = storyReader(entries, story.root);
-  const read = story.layout === "telmi" ? telmiStory(reader) : studioStory(reader);
+  const read =
+    story.layout === "telmi" ? telmiStory(reader) : story.layout === "studio" ? studioStory(reader) : plainStory(reader);
   const chapters = [];
   const keptAt = [];
   read.parts.forEach((part, index) => {

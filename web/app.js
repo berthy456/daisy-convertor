@@ -10,6 +10,7 @@ import {
   CONTRAST_LIMITS,
   LUMINOSITY_LIMITS,
   MIN_ZOOM,
+  coverBitmap,
   cropRect,
   drawPreview,
   loadCoverFile,
@@ -834,9 +835,7 @@ async function suggestCover() {
     carried = findStoryCover(entries);
     if (!carried) showSearching();
     book = extractBook(entries, cut);
-    found = carried
-      ? { bitmap: await createImageBitmap(new Blob([carried.data])) }
-      : await findCover(book, location.href);
+    found = carried ? { bitmap: await coverBitmap(carried) } : await findCover(book, location.href);
   } catch {
     found = { bitmap: null };
   }
@@ -1398,7 +1397,7 @@ drop.addEventListener("drop", async (event) => {
   drop.classList.remove("over");
   const file = event.dataTransfer.files[0];
   if (!file) return;
-  if (!/\.(zip|epub)$/.test(file.name.toLowerCase())) {
+  if (!/\.(zip|epub|pk)$/.test(file.name.toLowerCase())) {
     log(t("log_drop_zip"));
     return;
   }

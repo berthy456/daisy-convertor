@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .audio import ffmpeg_failure, require_ffmpeg
 from .i18n import language
+from .lif import LifError, decode as decode_lif
 from .proc import NO_WINDOW, UTF8
 
 TITLE_IMAGE = "title.png"
@@ -891,8 +892,21 @@ def _overlay(ffmpeg: str, base: Path, overlay: Path, dest: Path, x: int, y: int)
     )
 
 
+def _lif_png(source: Path, scratch: Path, name: str) -> Path:
+    """A `.lif` as a PNG, which is the only one of these ffmpeg can open."""
+    if source.suffix.lower() != ".lif":
+        return source
+    try:
+        picture = decode_lif(source.read_bytes())
+    except LifError as exc:
+        raise ImageError(f"could not read {source.name}: {exc}") from exc
+    out = scratch / f"{name}.png"
+    picture.save(out, "PNG")
+    return out
+
+
 def write_cover(
-    source: Path,
+    source: Path | None,
     out_dir: Path,
     labels: Sequence[str],
     texts: Sequence[str],
@@ -907,6 +921,7 @@ def write_cover(
     titles: Sequence[str] = (),
     number_at: str = CARD_NUMBER_PLACE,
     title_at: str = CARD_TITLE_PLACE,
+    grounds: Sequence[Path | None] = (),
 ) -> None:
     """`title.png`, `cover.png` and one card per part, all from `source`.
 
@@ -921,6 +936,11 @@ def write_cover(
     can sit at. A colour card of a photograph weighs far more than a grey one of
     the same cover: the greys flatten into a few palette entries and a photograph
     does not, and a book cut to the sentence level is where that shows.
+
+    `grounds` is one picture per card, for a story that carries a picture of its own
+    for each part: that card is drawn over its own picture, cropped to the same size
+    the same way. `source` still gives the title image and the cover, and a card with
+    no picture of its own falls back to it.
     """
     ffmpeg = require_ffmpeg()
     images = out_dir / "images"
@@ -929,19 +949,43 @@ def write_cover(
     # the rest of the picture: asking for the inverted colour here would flip it twice.
     band = _palette(style)["band"]
 
+    own = [grounds[index] if index < len(grounds) else None for index in range(len(labels))]
+    front = source or next((path for path in own if path is not None), None)
+    if front is None:
+        raise ImageError("no picture to draw the cards from")
+
     with tempfile.TemporaryDirectory(prefix="daisy2telmi-") as tmp:
         scratch = Path(tmp)
         base = scratch / "base.png"
         square = scratch / "square.png"
         card_base = scratch / "card.png"
-        _crop(ffmpeg, source, scene, base, crop, view, band, contrast, luminosity)
-        _crop(ffmpeg, source, cover_size, square, crop, view, band, contrast, luminosity)
+        front = _lif_png(front, scratch, "front")
+        _crop(ffmpeg, front, scene, base, crop, view, band, contrast, luminosity)
+        _crop(ffmpeg, front, cover_size, square, crop, view, band, contrast, luminosity)
         # The whole cover behind the lettering. A grey card is flattened with the
         # lettering, once: flattening twice would push every grey up a level.
         shutil.copyfile(base, card_base)
+        cut: dict[Path, Path] = {}
 
         named = list(titles) + [""] * len(labels)
         for index, (label, text) in enumerate(zip(labels, texts)):
+            ground = card_base
+            if own[index] is not None:
+                ground = cut.get(own[index])
+                if ground is None:
+                    ground = scratch / f"ground{len(cut)}.png"
+                    _crop(
+                        ffmpeg,
+                        _lif_png(own[index], scratch, f"lif{len(cut)}"),
+                        scene,
+                        ground,
+                        crop,
+                        view,
+                        band,
+                        contrast,
+                        luminosity,
+                    )
+                    cut[own[index]] = ground
             layer = scratch / f"layer{index}.png"
             layer.write_bytes(
                 card_layer_png(
@@ -954,7 +998,7 @@ def write_cover(
                     title_at=title_at,
                 )
             )
-            _overlay(ffmpeg, card_base, layer, images / f"m{index}.png", 0, 0)
+            _overlay(ffmpeg, ground, layer, images / f"m{index}.png", 0, 0)
             if style == "bw":
                 # Flattened last, once the compositing is done, so a card cannot
                 # pick up a grey the screen lacks where two layers meet.

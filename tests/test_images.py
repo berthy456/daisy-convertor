@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from daisy2telmi import audio, images
+from daisy2telmi import audio, images, lif
 from daisy2telmi.cli import CAPTION_FORMATS, CARD_FORMATS
 from daisy2telmi.i18n import LANGUAGES
 
@@ -374,6 +374,58 @@ def test_write_cover_reports_an_image_ffmpeg_cannot_read(tmp_path: Path) -> None
     assert "could not crop" in message
     assert re.search(r"ffmpeg exited \d+", message), "which binary failed, and with what code"
     assert "Conversion failed" in message, "ffmpeg's own words about the picture"
+
+
+def _flat(path: Path, colour: tuple[int, int, int]) -> Path:
+    Image.new("RGB", (400, 400), colour).save(path)
+    return path
+
+
+def _average(path: Path) -> tuple[int, int, int]:
+    """The colour a whole picture averages to: one pixel, averaged by the resize."""
+    return Image.open(path).convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0))
+
+
+@NO_FFMPEG
+def test_write_cover_draws_each_card_over_the_picture_it_carries(tmp_path: Path) -> None:
+    cover = _flat(tmp_path / "cover.png", (200, 200, 200))
+    out = tmp_path / "story"
+
+    images.write_cover(
+        cover,
+        out,
+        [images.card_label("en", k + 1, 3) for k in range(3)],
+        ["", "", ""],
+        grounds=[_flat(tmp_path / "red.png", (255, 0, 0)), _flat(tmp_path / "blue.png", (0, 0, 255)), None],
+    )
+
+    assert _average(out / "images/m0.png")[0] > 150, "the first card is drawn over its own picture"
+    assert _average(out / "images/m1.png")[2] > 150, "the second over another picture"
+    channels = _average(out / "images/m2.png")
+    assert max(channels) - min(channels) < 30, "a card with no picture of its own keeps the cover"
+    assert _average(out / images.TITLE_IMAGE) == (200, 200, 200), "the title still comes from the cover"
+
+
+@NO_FFMPEG
+def test_write_cover_draws_the_title_from_the_first_card_picture(tmp_path: Path) -> None:
+    out = tmp_path / "story"
+
+    images.write_cover(
+        None, out, [images.card_label("en", 1, 1)], [""], grounds=[_flat(tmp_path / "red.png", (255, 0, 0))]
+    )
+
+    assert _average(out / images.TITLE_IMAGE) == (255, 0, 0)
+
+
+@NO_FFMPEG
+def test_write_cover_draws_a_card_over_a_lif_picture(tmp_path: Path) -> None:
+    ground = tmp_path / "scene.lif"
+    ground.write_bytes(lif.encode(Image.new("RGB", (320, 212), (0, 90, 255))))
+    out = tmp_path / "story"
+
+    images.write_cover(None, out, [images.card_label("en", 1, 1)], [""], grounds=[ground])
+
+    assert _average(out / "images/m0.png")[2] > 150
 
 
 def test_a_failed_run_names_the_binary_its_exit_code_and_its_own_words() -> None:

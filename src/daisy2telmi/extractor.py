@@ -104,6 +104,9 @@ class Chapter:
     # can lead somewhere other than the part that follows it. None is that part, an
     # empty tuple is the end of the story, and several numbers are a choice.
     next: tuple[int, ...] | None = None
+    # The picture the pack carries for this part. Only a story pack read back in has
+    # one, and it is the size that pack's own screen draws it at.
+    image: Path | None = None
 
 
 @dataclass(frozen=True)

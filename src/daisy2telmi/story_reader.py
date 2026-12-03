@@ -45,6 +45,7 @@ class _Part:
     items: tuple[ItemOp, ...] = ()
     reset: bool = False
     next: tuple[int, ...] | None = None
+    image: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,23 @@ def _asset(root: Path, folder: str, name: object) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def _stage_picture(root: Path, folder: str, key: str, stage: dict) -> Path | None:
+    """The picture a stage carries of its own, or None when this tool drew it.
+
+    A stage this tool wrote has a picture this tool wrote: a card's crop, or a
+    sentence's words on the card's ground, not an illustration the pack brought with
+    it. Its layouts keep the name — `s0.png` for the stage `s0` — except the STUdio
+    archive, which renames every asset and keeps the stage's own name beside it.
+    """
+    given = stage.get("image")
+    if not isinstance(given, str):
+        return None
+    name = _text(stage.get("name"))
+    if Path(given).stem == key or (name is not None and _STAGE_NAME.match(name)):
+        return None
+    return _asset(root, folder, given)
 
 
 def _clock(parts: Sequence[str]) -> float:
@@ -379,6 +397,33 @@ def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return parts or [(key, stage) for key, stage in order if stage.get("audio")]
 
 
+def _card_pictures(
+    root: Path,
+    folder: str,
+    order: list[tuple[str, dict]],
+    lands: Callable[[object], list[tuple[str, dict, int]]],
+) -> dict[str, Path]:
+    """Each part's picture, taken from the card the player reaches it from.
+
+    A story pack draws one picture per card, and the part behind that card keeps
+    showing it, so the card is where the pack keeps the part's illustration. Only the
+    card a part is landed on from counts: the story's own cover sits further up the
+    graph, and every part would take that one picture.
+    """
+    parts = {key for key, _ in _story_stages(order)}
+    found: dict[str, Path] = {}
+    for key, stage in order:
+        if key in parts:
+            continue
+        picture = _stage_picture(root, folder, key, stage)
+        if picture is None:
+            continue
+        for part, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
+            if part in parts:
+                found.setdefault(part, picture)
+    return found
+
+
 def _walked_moves(order: list[tuple[str, dict]], start: object) -> list[object]:
     """Every move the story's stages make, and the one it starts on."""
     return [start] + [stage.get("ok") or stage.get("okTransition") for _, stage in order]
@@ -394,6 +439,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     order = _follow(lands, start)
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "inventoryReset")
+    cards = _card_pictures(root, "images", order, lands)
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
         note = notes.get(key)
@@ -407,6 +453,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 items=ops,
                 reset=reset,
                 next=targets.get(key),
+                image=_stage_picture(root, "images", key, stage) or cards.get(key),
             )
         )
     return _Story(
@@ -439,6 +486,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, opening), lands, opening))
     stages = _story_stages(order)
     listed = [title for title in _LISTED_PART.findall(story.get("description") or "")]
+    cards = _card_pictures(root, "assets", order, lands)
     parts: list[_Part] = []
     for index, (key, stage) in enumerate(stages):
         name = _text(stage.get("name")) or ""
@@ -446,7 +494,13 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
         # its own stage names are the graph's, not the part's title.
         title = listed[index] if len(listed) == len(stages) else ("" if _STAGE_NAME.match(name) else name)
         parts.append(
-            _Part(title=title, audio=_asset(root, "assets", stage.get("audio")), lines=(), next=targets.get(key))
+            _Part(
+                title=title,
+                audio=_asset(root, "assets", stage.get("audio")),
+                lines=(),
+                next=targets.get(key),
+                image=_stage_picture(root, "assets", key, stage) or cards.get(key),
+            )
         )
     return _Story(
         title=_text(story.get("title")) or folder or "Untitled",
@@ -478,6 +532,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
     order = _follow(lands, start)
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "reset")
+    cards = _card_pictures(root, "img", order, lands)
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
         ops, reset = operations.get(key, ((), False))
@@ -489,6 +544,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
                 items=ops,
                 reset=reset,
                 next=targets.get(key),
+                image=_stage_picture(root, "img", key, stage) or cards.get(key),
             )
         )
     # The pack carries no credits of its own: only the id its launcher lists it under.
@@ -545,6 +601,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 items=part.items,
                 inventory_reset=part.reset,
                 next=part.next,
+                image=part.image,
             )
         )
     return Book(

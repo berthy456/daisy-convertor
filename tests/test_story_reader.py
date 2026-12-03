@@ -326,6 +326,42 @@ def test_a_story_with_no_inventory_carries_none(tmp_path: Path) -> None:
     assert all(chapter.items == () and not chapter.inventory_reset for chapter in book.chapters)
 
 
+def test_a_part_picture_the_pack_carries_reads_back_with_it(tmp_path: Path) -> None:
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["s0"]["image"] = "scene0.png"
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == [
+        "scene0.png",
+        None,
+    ]
+    assert book.chapters[0].image.parent.name == "images"
+
+
+def test_a_picture_the_converter_wrote_is_not_read_back_as_a_part_picture(tmp_path: Path) -> None:
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["s0"]["image"] = "s0.png"
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    # `s0.png` is the stage `s0`'s own picture: the words this tool lettered on a card.
+    assert [chapter.image for chapter in book.chapters] == [None, None]
+
+
+def test_a_part_takes_the_picture_of_the_card_that_leads_into_it(tmp_path: Path) -> None:
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["m0"]["image"] = "gon.png"
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    # The part shows the card it was read from, so that card is where its picture is.
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == ["gon.png", None]
+
+
+def test_a_card_picture_the_converter_wrote_is_not_handed_to_the_part_behind_it(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path)))
+
+    assert [chapter.image for chapter in book.chapters] == [None, None]
+
+
 STORY_JSON = {
     "format": "v1",
     "version": 1,
@@ -418,6 +454,38 @@ def test_a_studio_archive_names_its_parts_after_the_graph_when_it_lists_none(tmp
 
     # The stage names are the graph's own, so they are no title to read off.
     assert [chapter.title for chapter in book.chapters] == ["Part 1", "Part 2"]
+
+
+def test_a_studio_part_keeps_the_picture_its_archive_carries(tmp_path: Path) -> None:
+    archive = write_studio_archive(tmp_path)
+    story = json.loads((archive / "story.json").read_text(encoding="utf-8"))
+    # The archive names its assets its own way and calls the part by its title.
+    story["stageNodes"][2]["name"] = "一"
+    story["stageNodes"][2]["image"] = "C1.png"
+    (archive / "story.json").write_text(json.dumps(story), encoding="utf-8")
+    (archive / "assets" / "C1.png").write_bytes(b"x")
+    book = extract(pack_of(archive, "studio"))
+
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == ["C1.png", None]
+
+
+def test_a_studio_part_of_a_story_the_converter_wrote_carries_no_picture_of_its_own(tmp_path: Path) -> None:
+    archive = write_studio_archive(tmp_path)
+    story = json.loads((archive / "story.json").read_text(encoding="utf-8"))
+    story["stageNodes"][2]["image"] = "C1.png"
+    (archive / "story.json").write_text(json.dumps(story), encoding="utf-8")
+    (archive / "assets" / "C1.png").write_bytes(b"x")
+    book = extract(pack_of(archive, "studio"))
+
+    # The stage is named `s0`, one of the names this tool gives its own stages.
+    assert [chapter.image for chapter in book.chapters] == [None, None]
+
+
+def test_the_picture_on_the_cover_is_not_given_to_every_part(tmp_path: Path) -> None:
+    book = extract(pack_of(write_studio_archive(tmp_path), "studio"))
+
+    # The cover sits above the menu it opens, not on the way to any one part.
+    assert [chapter.image for chapter in book.chapters] == [None, None]
 
 
 def branch_off(story: dict, from_uuid: str, *audio: str) -> None:

@@ -451,6 +451,28 @@ def test_the_cover_comes_back_as_a_png_the_crop_tools_can_read(tmp_path, story) 
         assert story_reader.png_size(pack.cover) == flam_pk.THUMBNAIL
 
 
+def test_the_cards_the_converter_drew_are_not_read_back_as_the_pack_s_own(tmp_path, story) -> None:
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        book = story_reader.read_story(pack)
+
+    assert [chapter.image for chapter in book.chapters] == [None] * CHAPTERS
+
+
+def test_a_card_picture_the_pack_carries_comes_back_as_a_lif(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["m0"]["image"] = "gon.png"
+    (story / "images" / "gon.png").write_bytes(images.placeholder_png(320, 212))
+    _rewrite(story, "nodes.json", nodes)
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        book = story_reader.read_story(pack)
+
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == [
+        "gon.lif",
+        None,
+        None,
+    ]
+
+
 def test_the_inventory_comes_back_from_the_pack_with_its_icon(tmp_path, story) -> None:
     nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
     nodes["inventory"] = [{"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "m0.png"}]

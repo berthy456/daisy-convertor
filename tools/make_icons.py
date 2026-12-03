@@ -100,7 +100,7 @@ def decode_png(png: bytes) -> tuple[int, int, bytearray]:
     for y in range(height):
         line = raw[y * (stride + 1) : (y + 1) * (stride + 1)]
         filter_type, data = line[0], bytearray(line[1:])
-        above = pixels[y * stride : (y + 1) * stride]
+        above = pixels[(y - 1) * stride : y * stride] if y else bytes(stride)
         for x in range(stride):
             left = data[x - 4] if x >= 4 else 0
             up = above[x]
@@ -129,7 +129,7 @@ def ico_entry_bitmap(size: int) -> bytes:
         row = bytearray(size * 4)
         for x in range(size):
             at = (y * size + x) * 4
-            row[at : at + 4] = bytes((pixels[at + 2], pixels[at + 1], pixels[at], pixels[at + 3]))
+            row[x * 4 : x * 4 + 4] = bytes((pixels[at + 2], pixels[at + 1], pixels[at], pixels[at + 3]))
         rows.append(bytes(row))
     mask_row = ((size + 31) // 32) * 4
     mask = b"\x00" * (mask_row * size)

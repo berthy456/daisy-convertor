@@ -3,21 +3,37 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
+import struct
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from daisy2telmi import __version__
 
-_spec = importlib.util.spec_from_file_location(
-    "build_binary", Path(__file__).resolve().parents[1] / "build_binary.py"
-)
+ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location("build_binary", ROOT / "build_binary.py")
 build_binary = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(build_binary)
 
-ISS = (Path(__file__).resolve().parents[1] / "windows.iss").read_text(encoding="utf-8")
+ISS = (ROOT / "windows.iss").read_text(encoding="utf-8")
+ASSETS = ROOT / "src" / "daisy2telmi" / "assets"
+
+
+def _ico_entries(path: Path) -> list[tuple[int, bytes]]:
+    """The (side, image) pairs an .ico names, in the order its directory lists them."""
+    data = path.read_bytes()
+    reserved, kind, count = struct.unpack("<HHH", data[:6])
+    assert (reserved, kind) == (0, 1), "the file is not an .ico"
+    return [
+        (side or 256, data[offset : offset + length])
+        for side, _, _, _, _, _, length, offset in (
+            struct.unpack("<BBBBHHII", data[6 + 16 * at : 22 + 16 * at]) for at in range(count)
+        )
+    ]
 
 
 def test_the_setup_is_named_for_the_version_the_app_reports() -> None:
@@ -69,6 +85,33 @@ def test_the_setup_offers_python_where_the_app_looks_for_it() -> None:
 def test_the_uninstall_leaves_the_users_own_speech_folder_alone() -> None:
     # The engines live in data_dir(), beside {app} rather than inside it.
     assert "[UninstallDelete]" not in ISS
+
+
+def test_the_exe_icon_holds_every_size_the_shell_reads() -> None:
+    """Windows reads the small sizes as raw bitmaps straight out of the file, so an entry
+    whose bytes do not match its own header shows a scrambled picture on the exe."""
+    entries = _ico_entries(ASSETS / "icon.ico")
+    assert [side for side, _ in entries] == [16, 32, 48, 256]
+    for side, image in entries:
+        if image[:4] == b"\x89PNG":
+            continue
+        width, height = struct.unpack("<ii", image[4:12])
+        assert (width, height) == (side, side * 2), "a 32-bit entry counts its mask in the height"
+        want = 40 + side * side * 4 + ((side + 31) // 32) * 4 * side
+        assert len(image) == want, f"the {side}px entry holds {len(image)} bytes, not {want}"
+
+
+def test_the_exe_icon_draws_the_picture_the_window_draws() -> None:
+    """The 16px entry is the same drawing the window shows, not a row-shifted copy of it."""
+    ico = Image.open(ASSETS / "icon.ico")
+    small = ico.ico.getimage((16, 16)).convert("RGBA")
+    assert small.tobytes() == Image.open(ASSETS / "icon-16.png").convert("RGBA").tobytes()
+
+
+def test_the_setup_carries_the_apps_own_icon() -> None:
+    named = re.search(r"^SetupIconFile=(.+)$", ISS, re.MULTILINE)
+    assert named, "the setup names no icon of its own"
+    assert (ROOT / named[1].replace("\\", "/")) == ASSETS / "icon.ico"
 
 
 def test_the_windows_build_finishes_by_packaging_the_folder(

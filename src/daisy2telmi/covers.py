@@ -232,6 +232,37 @@ def link(url: str, dest: Path) -> Path | None:
     return dest
 
 
+# The pictures a player can show, whichever way the pack spells them.
+PICTURE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+# A pack's folder carries the images its player reads beside the one that is the
+# book's cover. The cover says so in its name.
+_PACK_COVER = re.compile(r"cover|jacket|front|thumb", re.IGNORECASE)
+
+
+def pictures(root: Path) -> list[Path]:
+    """The pictures a pack's own folder holds, the biggest first.
+
+    A service answers a cover it does not have with a 1x1 GIF, and a pack can
+    carry a spacer of the same order: what is under this is not a picture.
+    """
+    found = [
+        entry
+        for entry in root.rglob("*")
+        if entry.is_file() and entry.suffix.lower() in PICTURE_SUFFIXES and entry.stat().st_size > PLACEHOLDER_BYTES
+    ]
+    return sorted(found, key=lambda entry: entry.stat().st_size, reverse=True)
+
+
+def in_pack(root: Path) -> Path | None:
+    """The cover a pack ships as one of its own files, or None when it ships none.
+
+    Only a picture named after what it is counts: the rest of the folder is the
+    images a player reads, and one of those is not the book's cover.
+    """
+    named = [entry for entry in pictures(root) if _PACK_COVER.search(entry.stem)]
+    return named[0] if named else None
+
+
 def find(book: Asked, dest: Path) -> Path | None:
     """Ask each source in turn and keep the first real cover, or leave nothing behind.
 

@@ -292,3 +292,31 @@ def test_an_unreachable_service_leaves_nothing_behind(offline: Answers, tmp_path
     dest = tmp_path / "cover.jpg"
     assert covers.find(book(), dest) is None
     assert not dest.exists()
+
+
+def test_the_pictures_a_pack_ships_are_the_ones_a_player_can_show(tmp_path: Path) -> None:
+    """A pack's own folder, the biggest picture first, with no spacers and no text."""
+    root = tmp_path / "pack"
+    (root / "img").mkdir(parents=True)
+    (root / "img" / "plate.png").write_bytes(b"\x89PNG" + b"p" * 900)
+    (root / "cover.jpg").write_bytes(b"\xff\xd8\xff" + b"c" * 3000)
+    (root / "spacer.gif").write_bytes(NOTHING)
+    (root / "ncc.html").write_text("<html></html>", encoding="utf-8")
+    assert covers.pictures(root) == [root / "cover.jpg", root / "img" / "plate.png"]
+
+
+def test_the_cover_a_pack_ships_is_the_picture_named_for_it(tmp_path: Path) -> None:
+    """The rest of the folder is the images a player reads: one of those is not the cover."""
+    root = tmp_path / "pack"
+    root.mkdir()
+    (root / "plate1.png").write_bytes(b"\x89PNG" + b"p" * 3000)
+    (root / "jacket.jpeg").write_bytes(b"\xff\xd8\xff" + b"c" * 900)
+    assert covers.in_pack(root) == root / "jacket.jpeg"
+
+
+def test_a_pack_shipping_no_cover_answers_none(tmp_path: Path) -> None:
+    root = tmp_path / "pack"
+    root.mkdir()
+    (root / "plate1.png").write_bytes(b"\x89PNG" + b"p" * 900)
+    (root / "notes.txt").write_text("read me", encoding="utf-8")
+    assert covers.in_pack(root) is None

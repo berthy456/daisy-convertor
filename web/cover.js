@@ -6,7 +6,7 @@
 // border, which is what stays legible on an unknown photograph.
 
 import { family, lettered, prepare, scriptHere } from "./fonts.js";
-import { lifPng } from "./lif.js";
+import { lifPng, TALL_FROM } from "./lif.js";
 
 /** The canvas's `font` for one line: its size, its weight, and the typeface that can write it. */
 function letter(size, text, bold = false) {
@@ -57,6 +57,11 @@ const SCREENS = {
   "lunii-pk": [
     [320, 240],
     [320, 240],
+  ],
+  // The same screen as the Flam's zip, in the layout the launcher keeps on its card.
+  "flam-pk": [
+    [320, 212],
+    [104, 136],
   ],
   flam: [
     [320, 212],
@@ -277,6 +282,52 @@ function surface(width, height) {
   canvas.width = width;
   canvas.height = height;
   return canvas;
+}
+
+/** A picture's own size, brought inside `box`; `enlarge` lets it grow to fill the box. */
+async function scaled(bytes, box, enlarge = false) {
+  const image = await createImageBitmap(new Blob([bytes]));
+  const fit = Math.min(box[0] / image.width, box[1] / image.height);
+  const scale = enlarge ? fit : Math.min(1, fit);
+  return {
+    image,
+    width: Math.max(1, Math.round(image.width * scale)),
+    height: Math.max(1, Math.round(image.height * scale)),
+  };
+}
+
+/** The picture drawn at its own size, at (left, top) of a transparent canvas. */
+async function drawn(card, width, height, left, top) {
+  const canvas = surface(width, height);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(card.image, left, top, card.width, card.height);
+  return { width, height, pixels: ctx.getImageData(0, 0, width, height).data };
+}
+
+/**
+ * A picture as the pixels of a transparent canvas: the whole of it, undistorted,
+ * centred, and grown to fill the canvas.
+ */
+export async function fitOnCanvas(bytes, width, height) {
+  const card = await scaled(bytes, [width, height], true);
+  return drawn(card, width, height, Math.floor((width - card.width) / 2), Math.floor((height - card.height) / 2));
+}
+
+/**
+ * A picture brought inside a box without being grown, on a canvas of its own size.
+ *
+ * A `.lif` taller than it is wide is read a column at a time, which turns the
+ * picture: the launcher's own build widens a tall one onto a square canvas, where
+ * its title card draws it flush left and its inventory icons centred.
+ */
+export async function cardOnCanvas(bytes, box, { widen = "none" } = {}) {
+  const card = await scaled(bytes, box);
+  if (widen === "none" || card.height <= card.width || card.height <= TALL_FROM) {
+    return drawn(card, card.width, card.height, 0, 0);
+  }
+  const side = card.height;
+  const left = widen === "centre" ? Math.floor((side - card.width) / 2) : 0;
+  return drawn(card, side, side, left, 0);
 }
 
 async function toBytes(canvas, type, quality) {

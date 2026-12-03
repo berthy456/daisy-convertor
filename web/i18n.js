@@ -163,6 +163,8 @@ export const UI = {
     log_card_silent: "chapter {n} has no recorded announcement; its card stays silent",
     log_merlin_beta:
       "the Merlin export is beta: its card format is undocumented, so nothing here has been read back off a real device",
+    log_flam_fonts:
+      "{n} character(s) the launcher's fonts do not carry were replaced in the story's words: {chars}",
     log_drop_zip: "drop a .zip, .epub or .pk pack, or use the folder button",
     log_chapters: "{n} chapter(s)",
     log_cover_set: "cover set: {w} x {h}",
@@ -328,6 +330,8 @@ export const UI = {
     log_card_silent: "le chapitre {n} n'a pas d'annonce enregistrée ; sa carte reste muette",
     log_merlin_beta:
       "l'export Merlin est bêta : le format de sa carte n'est pas documenté, et rien ici n'a été relu sur un vrai appareil",
+    log_flam_fonts:
+      "{n} caractère(s) que les polices du lecteur ne portent pas ont été remplacés dans les mots de l'histoire : {chars}",
     log_drop_zip: "déposez un pack .zip, .epub ou .pk, ou utilisez le bouton dossier",
     log_chapters: "{n} chapitre(s)",
     log_cover_set: "couverture choisie : {w} x {h}",
@@ -487,6 +491,7 @@ export const UI = {
     log_error: "错误：{message}",
     log_card_silent: "没有第 {n} 章的录音；该卡片保持静音",
     log_merlin_beta: "Merlin 导出为测试版：其卡片格式没有说明，这里的内容从未在真实设备上读回",
+    log_flam_fonts: "启动器字体无法显示的 {n} 个字符已被替换：{chars}",
     log_drop_zip: "请放入 .zip、.epub 或 .pk 包，或使用文件夹按钮",
     log_chapters: "{n} 章",
     log_cover_set: "已选封面：{w} x {h}",
@@ -646,6 +651,7 @@ export const UI = {
     log_error: "خطأ: {message}",
     log_card_silent: "لا يوجد إعلان مسجّل للفصل {n}؛ تبقى بطاقته صامتة",
     log_merlin_beta: "تصدير Merlin تجريبي: صيغة بطاقته غير موثّقة، ولم يُقرأ أي شيء هنا من جهاز حقيقي",
+    log_flam_fonts: "استُبدل {n} حرفًا لا تحمله خطوط المشغّل: {chars}",
     log_drop_zip: "ضع حزمة zip أو epub أو pk أو استخدم زر المجلد",
     log_chapters: "{n} فصل",
     log_cover_set: "الغلاف: {w} x {h}",
@@ -811,6 +817,7 @@ export const UI = {
     log_card_silent: "bölüm {n} için kayıt yok; kartı sessiz kalır",
     log_merlin_beta:
       "Merlin dışa aktarımı beta: kart biçimi belgelenmedi, burada gerçek bir aygıttan geri okunan hiçbir şey yok",
+    log_flam_fonts: "lansörün yazı tiplerinin taşımadığı {n} karakter değiştirildi: {chars}",
     log_drop_zip: "bir .zip, .epub veya .pk paketi bırakın ya da klasör düğmesini kullanın",
     log_chapters: "{n} bölüm",
     log_cover_set: "kapak seçildi: {w} x {h}",
@@ -976,6 +983,8 @@ export const UI = {
     log_card_silent: "Kapitel {n} hat keine Aufnahme; die Karte bleibt stumm",
     log_merlin_beta:
       "der Merlin-Export ist Beta: sein Kartenformat ist undokumentiert, nichts hier wurde von einem echten Gerät zurückgelesen",
+    log_flam_fonts:
+      "{n} Zeichen, die die Schriften des Launchers nicht enthalten, wurden ersetzt: {chars}",
     log_drop_zip: "ein .zip-, .epub- oder .pk-Paket ablegen oder die Schaltflächen benutzen",
     log_chapters: "{n} Kapitel",
     log_cover_set: "Cover gesetzt: {w} x {h}",
@@ -1141,6 +1150,8 @@ export const UI = {
     log_card_silent: "il capitolo {n} non ha annuncio registrato; la scheda resta silenziosa",
     log_merlin_beta:
       "l'esportazione Merlin è beta: il formato della sua scheda non è documentato, e nulla qui è stato riletto da un dispositivo reale",
+    log_flam_fonts:
+      "{n} carattere/i che i font del launcher non contengono sono stati sostituiti: {chars}",
     log_drop_zip: "trascina un pacchetto .zip, .epub o .pk o usa il pulsante cartella",
     log_chapters: "{n} capitolo/i",
     log_cover_set: "copertina scelta: {w} x {h}",
@@ -1306,6 +1317,8 @@ export const UI = {
     log_card_silent: "el capítulo {n} no tiene anuncio grabado; su ficha queda en silencio",
     log_merlin_beta:
       "la exportación a Merlin es beta: el formato de su tarjeta no está documentado, y nada aquí se ha vuelto a leer de un dispositivo real",
+    log_flam_fonts:
+      "{n} carácter(es) que las fuentes del launcher no admiten se han sustituido: {chars}",
     log_drop_zip: "suelta un paquete .zip, .epub o .pk o usa el botón de carpeta",
     log_chapters: "{n} capítulo(s)",
     log_cover_set: "portada elegida: {w} x {h}",
@@ -1471,6 +1484,8 @@ export const UI = {
     log_card_silent: "o capítulo {n} não tem anúncio gravado; seu cartão fica silencioso",
     log_merlin_beta:
       "a exportação Merlin é beta: o formato do seu cartão não é documentado, e nada aqui foi relido de um dispositivo real",
+    log_flam_fonts:
+      "{n} caractere(s) que as fontes do launcher não contêm foram substituídos: {chars}",
     log_drop_zip: "solte um pacote .zip, .epub ou .pk ou use o botão de pasta",
     log_chapters: "{n} capítulo(s)",
     log_cover_set: "capa escolhida: {w} x {h}",
@@ -1636,6 +1651,8 @@ export const UI = {
     log_card_silent: "hoofdstuk {n} heeft geen opgesproken melding; de kaart blijft stil",
     log_merlin_beta:
       "de Merlin-export is bèta: het formaat van zijn kaart is niet gedocumenteerd, en niets hier is van een echt apparaat teruggelezen",
+    log_flam_fonts:
+      "{n} teken(en) die de lettertypen van de launcher niet bevatten zijn vervangen: {chars}",
     log_drop_zip: "zet een .zip-, .epub- of .pk-pakket neer, of gebruik de mapknop",
     log_chapters: "{n} hoofdstuk(ken)",
     log_cover_set: "omslag gekozen: {w} x {h}",

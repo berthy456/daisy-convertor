@@ -1,9 +1,12 @@
 // Reading a converted story back, and walking it the way the machine does.
 //
-// The three archives this tool writes hold the same story three ways: Telmi's
-// `nodes.json`, STUdio's `story.json`, and the card's own `ni` records. Each reader
-// unfolds its own into one model, so the player and its buttons know one thing only:
-// a stage, its media, and where OK, home and the wheel lead.
+// The archives this tool writes hold the same story four ways: Telmi's `nodes.json`,
+// STUdio's `story.json`, the Flam's `script/nodes.lua`, and the card's own `ni`
+// records. Each reader unfolds its own into one model, so the player and its buttons
+// know one thing only: a stage, its media, and where OK, home and the wheel lead.
+
+import { lifPng } from "./lif.js";
+import { parse } from "./lua.js";
 
 const NO_MOVE = -1;
 // A card's media table: `000\` then the eight hex characters of the file's stem.
@@ -46,7 +49,8 @@ export function formatOf(raw) {
   if (entries.some((entry) => entry.name === "ni")) return "pk";
   if (entries.some((entry) => entry.name === "story.json")) return "lunii";
   if (entries.some((entry) => entry.name === "nodes.json")) return "telmi";
-  throw new Error("no nodes.json, story.json or ni inside");
+  if (entries.some((entry) => entry.name === "script/nodes.lua")) return "flam";
+  throw new Error("no nodes.json, story.json, script/nodes.lua or ni inside");
 }
 
 /**
@@ -69,6 +73,9 @@ export async function readStory(entries) {
       break;
     case "lunii":
       story = readStudio(jsonOf(files, "story.json"), byPath);
+      break;
+    case "flam":
+      story = await readFlam(byPath);
       break;
     default:
       story = readTelmi(jsonOf(files, "nodes.json"), byPath);
@@ -113,6 +120,54 @@ function readTelmi(nodes, byPath) {
   return {
     title: (listed ? JSON.parse(decodeText(listed)).title : "") || "",
     machine: "telmi",
+    start,
+    stages,
+    chapters,
+    clips: chapters.map((id) => stages.get(id).ok),
+  };
+}
+
+/**
+ * The Flam's own graph: one Lua table, with its media under `img/` and `sounds/`.
+ *
+ * Its pictures are `.lif`, the format the launcher decodes itself, so they are turned
+ * back into a PNG for the browser to draw.
+ */
+async function readFlam(byPath) {
+  const graph = parse(decodeText(bytesOf(byPath, "script/nodes.lua")));
+  const runs = {};
+  for (const [action, options] of Object.entries(graph.actions || {})) {
+    runs[action] = options.map((option) => option.stage);
+  }
+  const target = (move) => (move && runs[move.action] ? runs[move.action][move.index ?? 0] : null);
+
+  const stages = new Map();
+  for (const [id, stage] of Object.entries(graph.stages || {})) {
+    const controls = stage.ctrl || {};
+    stages.set(id, {
+      id,
+      image: stage.image ? await lifPng(bytesOf(byPath, `img/${stage.image}`)) : null,
+      audio: bytesOf(byPath, stage.audio && `sounds/${stage.audio}`),
+      ok: target(stage.ok),
+      home: target(stage.home),
+      wheel: [],
+      controls: {
+        wheel: false,
+        ok: controls.ok !== false,
+        home: Boolean(controls.home),
+        pause: false,
+        autoplay: Boolean(controls.autoplay),
+      },
+    });
+  }
+
+  const start = target(graph.start);
+  if (!start) throw new Error("script/nodes.lua says where to start, and this one says nowhere");
+  const run = Object.values(runs).find((options) => options.includes(start)) || [start];
+  const chapters = run.filter((id) => stages.has(id));
+  return {
+    title: (graph.meta && graph.meta.title) || "",
+    machine: "flam",
     start,
     stages,
     chapters,

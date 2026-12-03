@@ -1,4 +1,4 @@
-// The emulator: the three archives this tool writes read back as one story, and the
+// The emulator: the four archives this tool writes read back as one story, and the
 // machine's buttons walk it.
 
 import assert from "node:assert/strict";
@@ -41,7 +41,7 @@ test("each archive says which machine it was written for", async () => {
 });
 
 test("an archive this tool did not write is refused", async () => {
-  await assert.rejects(async () => readStory(await book()), /no nodes\.json, story\.json or ni/);
+  await assert.rejects(async () => readStory(await book()), /no nodes\.json, story\.json, script\/nodes\.lua or ni/);
 });
 
 test("the Telmi story walks chapter by chapter", async () => {

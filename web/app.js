@@ -22,6 +22,7 @@ import {
 } from "./cover.js";
 import { findCover } from "./covers.js";
 import { CAPTION_FORMATS, CARD_SNIPPET_SECONDS, PAUSE_LEVELS, buildStoryZip, firstSeconds, partTitle } from "./convert.js";
+import { buildFlamPk, flamRuntime, replacedText } from "./flam.js";
 import { prepare } from "./fonts.js";
 import { LANGUAGES, NAMES, apply, chapterWords, pickLanguage, storyLanguage, text } from "./i18n.js";
 import { buildPlainPk, buildStudioZip, packName } from "./lunii.js";
@@ -151,7 +152,7 @@ const NO_CARDS = ["mp3", "daisy2", "daisy3"];
 const MACHINE_FORMATS = {
   telmi: ["telmi"],
   lunii: ["lunii", "lunii-pk"],
-  flam: ["flam"],
+  flam: ["flam", "flam-pk"],
   merlin: ["merlin"],
   mp3: ["mp3"],
   daisy: ["daisy2", "daisy3"],
@@ -1074,6 +1075,14 @@ function settingsKey() {
   ]);
 }
 
+// Every Flam pack runs on the same story runtime, so the page fetches it once and
+// reuses it for each pack it builds.
+let runtime = null;
+async function runtimeFiles() {
+  if (!runtime) runtime = await flamRuntime();
+  return runtime;
+}
+
 /** The story and the archive the chosen player takes. */
 async function buildPack() {
   bar.hidden = false;
@@ -1136,9 +1145,9 @@ async function buildPack() {
             });
 
   // One archive, for the player chosen: a Lunii takes the STUdio form of the same
-  // story, or the layout its card keeps itself; the Flam launcher imports the Telmi
-  // one; and a Merlin card holds no story graph at all — only the files and the
-  // playlist that names them.
+  // story, or the layout its card keeps itself; the Flam takes the Telmi archive the
+  // launcher imports, or the `.plain.pk` its own card holds; and a Merlin card holds
+  // no story graph at all — only the files and the playlist that names them.
   let name = `${story.dirName}-${format}.zip`;
   let bytes = story.zip;
   if (format === "lunii") {
@@ -1147,6 +1156,13 @@ async function buildPack() {
   } else if (format === "lunii-pk") {
     name = packName(story.metadata.title, story.metadata.uuid);
     bytes = await buildPlainPk(story, { picture: rle4Bitmap });
+  } else if (format === "flam-pk") {
+    const pack = await buildFlamPk(story, { runtime: await runtimeFiles() });
+    name = pack.name;
+    bytes = pack.bytes;
+    if (pack.replaced.size) {
+      log(t("log_flam_fonts", { n: pack.replaced.size, chars: replacedText(pack.replaced) }));
+    }
   } else if (format === "merlin") {
     name = `${story.dirName}-merlin.zip`;
     bytes = await writeZip(await buildMerlinFiles(story, { picture: squareJpeg, titles: story.titles }));
@@ -1239,7 +1255,7 @@ async function saveTarget() {
   try {
     return await window.showSaveFilePicker({
       suggestedName:
-        format === "lunii-pk" ? `${base}.pk` : `${base}-${format}.zip`,
+        format === "lunii-pk" || format === "flam-pk" ? `${base}.pk` : `${base}-${format}.zip`,
     });
   } catch (error) {
     if (error.name === "AbortError") return null;

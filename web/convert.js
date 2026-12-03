@@ -26,7 +26,7 @@ export const CARD_SNIPPET_SECONDS = 3;
 
 // The formats whose screen is big enough to read a sentence on. A Lunii's is not,
 // and a Merlin card has no screen at all.
-export const CAPTION_FORMATS = ["telmi", "flam"];
+export const CAPTION_FORMATS = ["telmi", "flam", "flam-pk"];
 
 export const PAUSE_LEVELS = ["sentence", "paragraph", "chapter", "never"];
 
@@ -284,9 +284,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     book.chapters.map((chapter) => Boolean(chapter.inventoryReset)),
     book.chapters.map((chapter) => chapter.next ?? null),
   );
+  const notes = buildNotes(book);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });
   files.push({ name: `${dirName}/nodes.json`, data: json(nodes) });
-  files.push({ name: `${dirName}/notes.json`, data: json(buildNotes(book)) });
+  files.push({ name: `${dirName}/notes.json`, data: json(notes) });
   step(say("prog_metadata"));
 
   if (inventory.length) {
@@ -296,7 +297,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     step(say("prog_inventory"));
   }
 
-  return { dirName, uuid, book, files, metadata, nodes, titles };
+  return { dirName, uuid, book, files, metadata, nodes, notes, titles };
 }
 
 export async function buildStoryZip(entries, silentMp3, onProgress, options) {

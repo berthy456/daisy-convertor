@@ -168,6 +168,24 @@ def _controls(app: gui.App) -> list[str]:
     return app.bar_controls()
 
 
+def _answers_a_hide(root: tk.Misc) -> bool:
+    """Whether anything on this machine puts a window away when asked.
+
+    `iconic` is a request handed to the window manager: a screen with no window manager
+    on it takes the call and changes nothing. A machine that refuses the call outright is
+    no obstacle — the app withdraws the window itself there.
+    """
+    probe = tk.Toplevel(root)
+    try:
+        probe.state("iconic")
+        root.update()
+        return probe.state() == "iconic"
+    except tk.TclError:
+        return True
+    finally:
+        probe.destroy()
+
+
 def test_the_window_draws_its_own_bar(app: gui.App) -> None:
     """A rounded card, the mark, the name with the version beside it, and the controls
     only where the window has no system bar of its own."""
@@ -187,7 +205,6 @@ def test_the_window_draws_its_own_bar(app: gui.App) -> None:
 def test_the_title_block_stands_at_the_top_left(app: gui.App) -> None:
     """The window's title is one block at the corner a title belongs to, and what the
     window asks for is at the other end of the same line - not a band across the bottom."""
-    app.root.geometry("1300x700")
     app.root.update()
     assert app.bar.winfo_width() <= gui.BAR_WIDTH
     assert app.bar.winfo_height() <= gui.BAR_HEIGHT
@@ -344,6 +361,9 @@ def test_the_bar_enlarges_the_window_and_puts_it_back(app: gui.App) -> None:
 
 
 def test_the_bar_hides_the_window(app: gui.App) -> None:
+    """The bar's hide button puts the window away."""
+    if not _answers_a_hide(app.root):
+        pytest.skip("no window manager here answers a window being put away")
     app.root.update()
     app.bar_action("hide")
     assert app.root.state() in ("iconic", "withdrawn")

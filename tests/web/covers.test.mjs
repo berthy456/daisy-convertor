@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { appleBooks, findCover, googleBooks, isbnOf, openlibraryIsbn, openlibraryTitle, term } =
+const { appleBooks, findCover, googleBooks, inPack, isbnOf, openlibraryIsbn, openlibraryTitle, pictures, term } =
   await import("../../web/covers.js");
 
 // Values from the Rachel pack: dc:identifier is the DAISY edition's own number,
@@ -238,4 +238,31 @@ test("one service being down does not stop the others", async () => {
 test("an unreachable service is no error, only no cover", async () => {
   asked({}, true);
   assert.equal((await findCover(book(), "https://x/y/")).bitmap, null);
+});
+const bytes = (size) => new Uint8Array(size);
+
+test("the pictures a pack ships are the ones a player can show", () => {
+  const entries = [
+    { name: "pack/img/plate.png", data: bytes(904) },
+    { name: "pack/cover.jpg", data: bytes(3003) },
+    { name: "pack/spacer.gif", data: bytes(40) },
+    { name: "pack/ncc.html", data: bytes(300) },
+  ];
+  assert.deepEqual(pictures(entries).map((entry) => entry.name), ["pack/cover.jpg", "pack/img/plate.png"]);
+});
+
+test("the cover a pack ships is the picture named for it", () => {
+  const entries = [
+    { name: "plate1.png", data: bytes(3004) },
+    { name: "jacket.jpeg", data: bytes(904) },
+  ];
+  assert.equal(inPack(entries).name, "jacket.jpeg");
+});
+
+test("a pack shipping no cover answers none", () => {
+  const entries = [
+    { name: "plate1.png", data: bytes(904) },
+    { name: "notes.txt", data: bytes(7) },
+  ];
+  assert.equal(inPack(entries), null);
 });

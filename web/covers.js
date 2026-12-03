@@ -67,6 +67,30 @@ export function credited(value) {
   return PLACEHOLDERS.has(text.toLowerCase()) ? "" : text;
 }
 
+// The pictures a player can show, whichever way the pack spells them.
+const PICTURE_SUFFIXES = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"]);
+// A service answers a cover it does not have with a 1x1 GIF, and a pack can carry a
+// spacer of the same order: what is under this is not a picture.
+const PLACEHOLDER_BYTES = 200;
+// A pack's folder carries the images its player reads beside the one that is the
+// book's cover. The cover says so in its name.
+const PACK_COVER = /cover|jacket|front|thumb/i;
+
+const suffixOf = (name) => name.match(/\.[^.]*$/u)?.[0].toLowerCase() ?? "";
+
+/** The pictures a pack's own files hold, the biggest first. */
+export function pictures(entries) {
+  return entries
+    .filter((entry) => PICTURE_SUFFIXES.has(suffixOf(entry.name)) && entry.data.length > PLACEHOLDER_BYTES)
+    .sort((a, b) => b.data.length - a.data.length);
+}
+
+/** The cover a pack ships as one of its own files, or null when it ships none. */
+export function inPack(entries) {
+  const named = pictures(entries).filter((entry) => PACK_COVER.test(entry.name.replace(/\.[^.]*$/u, "").split("/").pop()));
+  return named.length ? named[0] : null;
+}
+
 /** The exact answer: the print book's own ISBN, when the pack carries one. */
 export function openlibraryIsbn(book) {
   const isbn = isbnOf(book);

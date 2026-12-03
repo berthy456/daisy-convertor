@@ -169,6 +169,30 @@ test("the header's name is the release page its version came from", async () => 
   assert.ok(css.includes("header h1 a:hover"), "nothing says it can be followed");
 });
 
+test("every name the page takes from its own modules is asked for by name", async () => {
+  const imports = new Map();
+  for (const match of js.matchAll(/import\s+\{([^}]*)\}\s+from\s+"(\.\/[a-z0-9.]+\.js)"/g)) {
+    const names = match[1].split(",").map((one) => one.trim().split(/\s+as\s+/)[0]).filter(Boolean);
+    imports.set(match[2], new Set(names));
+  }
+  const asked = new Set([...imports.values()].flatMap((names) => [...names]));
+  const itsOwn = new Set(
+    [...js.matchAll(/^(?:async )?function ([\w$]+)|^(?:const|let|var) ([\w$]+) =/gm)].flatMap((m) => m.slice(1).filter(Boolean)),
+  );
+  for (const [file, taken] of imports) {
+    const source = await readFile(`${ROOT}web/${file.slice(2)}`, "utf8");
+    const exports = [...source.matchAll(/^export (?:async )?(?:function|const|let|class) ([\w$]+)/gm)].map((m) => m[1]);
+    for (const name of exports) {
+      if (taken.has(name) || asked.has(name) || itsOwn.has(name)) continue;
+      assert.equal(
+        js.match(new RegExp(`(?<![.\\w$])${name}\\s*\\(`, "u")),
+        null,
+        `${name} is called by the page but never imported from ${file}`,
+      );
+    }
+  }
+});
+
 test("the opening text names the packs the page reads, and not the epub it reads badly", () => {
   const opening = `${UI.en.tagline} ${UI.en.drop_title} ${UI.en.drop_hint}`.toLowerCase();
   assert.ok(!opening.includes("epub"), "an epub is accepted, but the page is not good at reading one");

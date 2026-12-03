@@ -20,7 +20,7 @@ import {
   searchUrls,
   squareJpeg,
 } from "./cover.js";
-import { findCover } from "./covers.js";
+import { findCover, inPack } from "./covers.js";
 import { CAPTION_FORMATS, CARD_SNIPPET_SECONDS, PAUSE_LEVELS, buildStoryZip, firstSeconds, partTitle } from "./convert.js";
 import { buildFlamPk, flamRuntime, replacedText } from "./flam.js";
 import { prepare } from "./fonts.js";
@@ -824,9 +824,9 @@ function clearCover() {
 }
 
 /**
- * The cover the pack does not carry, asked for as soon as the pack is read. A
- * cover the user picked is never replaced by a suggestion, and a newer pack
- * cancels an answer that is still on its way.
+ * The cover to draw with, as soon as the pack is read: the one it carries itself,
+ * or the one a catalogue has for the book it names. A cover the user picked is
+ * never replaced by a suggestion, and a newer pack cancels an answer still on its way.
  */
 async function suggestCover() {
   const job = ++coverJob;
@@ -834,14 +834,16 @@ async function suggestCover() {
   let book = null;
   let found = { bitmap: null };
   let carried = null;
+  let own = null;
   try {
     const entries = await packEntries();
-    // A story carries the picture its own cards were drawn over; only a pack that
-    // carries none is looked up.
+    // A story carries the picture its own cards were drawn over, and a DAISY pack
+    // can ship the print book's cover as one of its own files: neither needs asking.
     carried = findStoryCover(entries);
-    if (!carried) showSearching();
+    own = carried ?? inPack(entries);
+    if (!own) showSearching();
     book = extractBook(entries, cut);
-    found = carried ? { bitmap: await coverBitmap(carried) } : await findCover(book, location.href);
+    found = own ? { bitmap: await coverBitmap(own) } : await findCover(book, location.href);
   } catch {
     found = { bitmap: null };
   }
@@ -854,9 +856,14 @@ async function suggestCover() {
   // anything: they are the words to correct when it did not.
   if (book) fillCoverWords(book);
   if (cover) return;
-  // The service names are its own, so they are not translated, only appended.
-  if (!carried) log(found.bitmap ? `${t("cover_found")} (${found.source})` : t("cover_none"));
-  if (found.bitmap) setCover(found.bitmap, true);
+  // The service names are its own, so they are not translated, only appended. A
+  // story's own cover needs no saying: it is the picture its cards were drawn over.
+  if (own) {
+    if (!carried) log(t("cover_pack"));
+  } else {
+    log(found.bitmap ? `${t("cover_found")} (${found.source})` : t("cover_none"));
+  }
+  if (found.bitmap) setCover(found.bitmap, true, Boolean(carried));
 }
 
 /**

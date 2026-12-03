@@ -6,6 +6,7 @@ import {
   captionPng,
   cardPlaces,
   cardPng,
+  coverBitmap,
   coverPng,
   screen,
 } from "./cover.js";
@@ -119,6 +120,9 @@ export function firstSeconds(segments, bytesOf, seconds) {
  * options.captions: give each part a picture of its own words, shown while its
  *   audio plays instead of the card's.
  * options.drop: 1-based part numbers to leave out of the story.
+ * options.carried: the cover in force is the story pack's own, so each part keeps the
+ *   picture its own card carries and its card is drawn over that, at this machine's
+ *   size. A cover the user picked outranks every one of them.
  */
 export async function buildStoryFiles(entries, silentMp3, onProgress = () => {}, options = {}) {
   const cut = options.cut ?? "chapter";
@@ -154,6 +158,17 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const total = book.chapters.length + 3;
   const partCount = book.chapters.length;
   const cover = options.cover ?? null;
+  // A story pack carries a picture for each of its own parts, so each card is drawn
+  // over its own part's picture, cropped the same way at this machine's size. The
+  // cover still outranks it, and a part with no picture of its own takes the cover's.
+  const grounds = options.carried ? book.chapters.map((chapter) => chapter.image ?? null) : [];
+  const decoded = new Map();
+  const ground = async (index) => {
+    const entry = grounds[index];
+    if (!entry) return null;
+    if (!decoded.has(entry.name)) decoded.set(entry.name, await coverBitmap(entry));
+    return decoded.get(entry.name);
+  };
   const view = { crop: options.crop ?? "center", zoom: options.zoom ?? 1, focus: options.focus ?? null };
   const style = options.style ?? "colour";
   // The negative belongs to the greys of a Lunii behind its plastic window; a
@@ -199,7 +214,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
         // A grey card is the Lunii's, and carries its number alone.
         style === "bw" ? String(k + 1) : cardLabel(k + 1, partCount, cut === "chapter"),
         chapter.text,
-        cover,
+        (await ground(k)) ?? cover,
         view,
         ...scene,
         style,

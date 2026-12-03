@@ -656,6 +656,99 @@ test("a story carries the picture its own cards were drawn over", async () => {
   assert.equal(findStoryCover(studioEntries()).name, "thumbnail.png");
 });
 
+/** The story the page wrote, each card carrying a picture the pack brought with it. */
+function carriedPictures(story) {
+  const files = new Map(story.files.map((file) => [file.name, file]));
+  const nodes = structuredClone(story.nodes);
+  for (let k = 0; k < 6; k += 1) {
+    const name = `${story.dirName}/images/gon${k}.png`;
+    nodes.stages[`m${k}`].image = `gon${k}.png`;
+    files.set(name, { name, data: utf8(String(k)) });
+  }
+  const graph = `${story.dirName}/nodes.json`;
+  files.set(graph, { name: graph, data: utf8(JSON.stringify(nodes)) });
+  return [...files.values()];
+}
+
+/** The Lunii archive above, with one stage renamed and its picture named beside it. */
+function studioPicture(uuid, name, image) {
+  const story = structuredClone(STUDIO);
+  const changed = story.stageNodes.find((node) => node.uuid === uuid);
+  changed.name = name;
+  changed.image = image;
+
+  const entries = [{ name: "story.json", data: utf8(JSON.stringify(story)) }, { name: "thumbnail.png", data: utf8("x") }];
+  for (const node of story.stageNodes) {
+    for (const asset of [node.image, node.audio]) {
+      if (asset) entries.push({ name: `assets/${asset}`, data: utf8("x") });
+    }
+  }
+  return entries;
+}
+
+const pictureOf = (part) => part.image?.name.split("/").pop() ?? null;
+
+test("a part keeps the picture its own card carries", async () => {
+  const book = extractBook(carriedPictures(await gonStory()), "chapter");
+
+  assert.deepEqual(book.chapters.map(pictureOf), ["gon0.png", "gon1.png", "gon2.png", "gon3.png", "gon4.png", "gon5.png"]);
+});
+
+test("a part of a story this page wrote carries no picture of its own", async () => {
+  const book = extractBook((await gonStory()).files, "chapter");
+
+  assert.deepEqual(book.chapters.map(pictureOf), [null, null, null, null, null, null]);
+});
+
+test("the picture on a story's own cover is not given to every part", () => {
+  assert.deepEqual(extractBook(studioEntries(), "chapter").chapters.map(pictureOf), [null, null]);
+});
+
+test("a Lunii part keeps the picture its archive carries", () => {
+  const book = extractBook(studioPicture("u1", "一", "C1.png"), "chapter");
+
+  assert.deepEqual(book.chapters.map(pictureOf), ["C1.png", null]);
+});
+
+test("a picture an archive drew for one of its stages is not that part's own", () => {
+  assert.deepEqual(extractBook(studioPicture("u1", "s0", "C1.png"), "chapter").chapters.map(pictureOf), [null, null]);
+});
+
+test("a part takes the picture of the card it is reached from", () => {
+  const book = extractBook(studioPicture("u0", "La carte", "B1.png"), "chapter");
+
+  assert.deepEqual(book.chapters.map(pictureOf), ["B1.png", null]);
+});
+
+/** The pictures each card was drawn over, in the order the story's parts play them. */
+async function groundsOf(entries, options = {}) {
+  const seen = [];
+  const decode = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = (source) => {
+    seen.push(source);
+    return decode(source);
+  };
+  try {
+    await buildStoryFiles(entries, await silence(), () => {}, { cut: "chapter", ...options });
+  } finally {
+    globalThis.createImageBitmap = decode;
+  }
+  return Promise.all(seen.map((blob) => blob.arrayBuffer().then((bytes) => new TextDecoder().decode(bytes))));
+}
+
+test("each card is drawn over the picture its own part carries", async () => {
+  assert.deepEqual(await groundsOf(carriedPictures(await gonStory()), { carried: true }), ["0", "1", "2", "3", "4", "5"]);
+});
+
+test("a card with no picture of its own is drawn as it was before", async () => {
+  assert.deepEqual(await groundsOf((await gonStory()).files, { carried: true }), []);
+  assert.deepEqual(await groundsOf(carriedPictures(await gonStory())), []);
+});
+
+test("dropping a part leaves every other card on its own picture", async () => {
+  assert.deepEqual(await groundsOf(carriedPictures(await gonStory()), { carried: true, drop: [2] }), ["0", "2", "3", "4", "5"]);
+});
+
 test("the written zip reads back identically", async () => {
   const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
   const story = await buildStoryFiles(await pack("gon-ruby-mp3.zip"), silent);

@@ -133,6 +133,9 @@ let cover = null;
 // second one is a setting worth carrying to the next pack. The book's name the
 // pack gave the two search boxes follows the same rule.
 let coverAuto = false;
+// Whether the cover on the page is the story pack's own. Only then does each part
+// keep the picture its own card carries, instead of every card taking the cover's.
+let coverCarried = false;
 let autoTitle = "";
 let autoAuthor = "";
 let lang = "en";
@@ -793,10 +796,11 @@ function startCrop() {
   });
 }
 
-function setCover(bitmap, lookedUp = false) {
+function setCover(bitmap, lookedUp = false, carried = false) {
   if (cover) cover.close();
   cover = bitmap;
   coverAuto = lookedUp;
+  coverCarried = carried;
   coverStamp += 1;
   coverClear.hidden = false;
   log(t("log_cover_set", { w: bitmap.width, h: bitmap.height }));
@@ -807,6 +811,7 @@ function clearCover() {
   if (cover) cover.close();
   cover = null;
   coverAuto = false;
+  coverCarried = false;
   coverStamp += 1;
   coverClear.hidden = true;
   coverUrl.value = "";
@@ -1119,6 +1124,7 @@ async function buildPack() {
           : await buildStoryZip(entries, silentMp3, progress, {
               pack: source.name,
               cover,
+              carried: coverCarried,
               zoom,
               focus,
               cut,

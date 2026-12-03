@@ -364,6 +364,44 @@ function stageOps(order, resetKey) {
   return found;
 }
 
+/**
+ * The picture a stage carries of its own, or null when this tool drew it.
+ *
+ * A stage this tool wrote has a picture this tool wrote: a card's crop, or a
+ * sentence's words on the card's ground, not an illustration the pack brought with
+ * it. Its layouts keep the name — `s0.png` for the stage `s0` — except the STUdio
+ * archive, which renames every asset and keeps the stage's own name beside it.
+ */
+function stagePicture(reader, folder, key, stage) {
+  const given = kept(stage.image);
+  if (!given) return null;
+  const name = kept(stage.name);
+  if (given.split("/").pop().replace(/\.[^.]*$/u, "") === key || (name !== null && STAGE_NAME.test(name))) return null;
+  return reader.asset(folder, given);
+}
+
+/**
+ * Each part's picture, taken from the card the player reaches it from.
+ *
+ * A story pack draws one picture per card, and the part behind that card keeps
+ * showing it, so the card is where the pack keeps the part's illustration. Only the
+ * card a part is landed on from counts: the story's own cover sits further up the
+ * graph, and every part would take that one picture.
+ */
+function cardPictures(reader, folder, order, land) {
+  const parts = new Set(storyStages(order).map(([key]) => key));
+  const found = new Map();
+  for (const [key, stage] of order) {
+    if (parts.has(key)) continue;
+    const picture = stagePicture(reader, folder, key, stage);
+    if (picture === null) continue;
+    for (const [target] of land(stage.ok || stage.okTransition)) {
+      if (parts.has(target) && !found.has(target)) found.set(target, picture);
+    }
+  }
+  return found;
+}
+
 /** The story's own inventory list, each entry's icon resolved to the file that carries it. */
 function inventoryOf(reader, raw, folder, numbers) {
   if (!Array.isArray(raw)) return [];
@@ -434,6 +472,7 @@ function telmiStory(reader) {
   const order = follow(land, nodes.startAction);
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
   const operations = stageOps(order, "inventoryReset");
+  const cards = cardPictures(reader, "images", order, land);
   const parts = storyStages(order).map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
@@ -443,6 +482,7 @@ function telmiStory(reader) {
       items: changed.items,
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
+      image: stagePicture(reader, "images", key, stage) ?? cards.get(key) ?? null,
     };
   });
   return {
@@ -465,6 +505,7 @@ function studioStory(reader) {
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, opening), land, opening));
   const stages = storyStages(order);
   const listed = [...(story.description ?? "").matchAll(LISTED_PART)].map((part) => part[1]);
+  const cards = cardPictures(reader, "assets", order, land);
   const parts = stages.map(([key, stage], index) => {
     const name = kept(stage.name) ?? "";
     // The part list under the credits is the only text a Lunii archive carries;
@@ -477,6 +518,7 @@ function studioStory(reader) {
       items: [],
       inventoryReset: false,
       next: targets.get(key) ?? null,
+      image: stagePicture(reader, "assets", key, stage) ?? cards.get(key) ?? null,
     };
   });
   return {
@@ -497,6 +539,7 @@ function plainStory(reader) {
   const order = follow(land, graph.start);
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, graph.start), land, graph.start));
   const operations = stageOps(order, "reset");
+  const cards = cardPictures(reader, "img", order, land);
   const parts = storyStages(order).map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
@@ -506,6 +549,7 @@ function plainStory(reader) {
       items: changed.items,
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
+      image: stagePicture(reader, "img", key, stage) ?? cards.get(key) ?? null,
     };
   });
   // The pack carries no credits of its own: only the id its launcher lists it under.
@@ -552,6 +596,7 @@ export function readStory(entries, level = "chapter") {
       items: part.items,
       inventoryReset: part.inventoryReset,
       next: part.next ?? null,
+      image: part.image ?? null,
     });
   });
   return {

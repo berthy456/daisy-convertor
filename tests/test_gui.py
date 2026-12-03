@@ -3335,13 +3335,21 @@ def test_a_daisy_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:
 
 
 def test_the_negative_is_offered_for_the_grey_screen_only(app: gui.App) -> None:
-    assert app.negative_box.instate(["disabled"]), "a colour player has no negative"
+    """A colour screen has nothing to turn inside out, so it is not shown a box for it."""
+    assert app.negative_box not in app.crop_side.pack_slaves(), "a colour player has no negative to tick"
+    assert app.negative_hint not in app.crop_side.pack_slaves(), "nor a sentence explaining one"
     app.format_var.set("lunii")
     app._show_negative()
-    assert app.negative_box.instate(["!disabled"]), "the B/W Lunii can be read the other way round"
+    app.root.update()
+    assert app.negative_box in app.crop_side.pack_slaves(), "the B/W Lunii can be read the other way round"
+    assert app.negative_hint in app.crop_side.pack_slaves()
+    assert app.negative_box.instate(["!disabled"])
+    assert app.negative_box.winfo_rooty() > app.cover_search_button.winfo_rooty(), (
+        "under the two words a search is made from"
+    )
     app.format_var.set("lunii-pk")
     app._show_negative()
-    assert app.negative_box.instate(["disabled"]), "a Commercial PK keeps its colours"
+    assert app.negative_box not in app.crop_side.pack_slaves(), "a Commercial PK keeps its colours"
 
 
 def test_the_card_s_words_are_greyed_for_the_card_that_draws_the_number_alone(app: gui.App) -> None:
@@ -3380,9 +3388,6 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
     assert app.luminosity_box.winfo_rooty() == app.contrast_box.winfo_rooty()
     assert app.luminosity_box.winfo_rootx() > app.contrast_box.winfo_rootx()
     assert app.negative_box.master is side, "the inversion stands with the knobs that change the picture"
-    assert app.negative_box.winfo_rooty() > app.cover_search_button.winfo_rooty(), (
-        "under the two words a search is made from"
-    )
     beside = {w for w in _walk(side) if isinstance(w, (ttk.Button, ttk.Checkbutton))}
     assert beside == {
         app.crop_zoom_out,

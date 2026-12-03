@@ -1459,7 +1459,7 @@ class App:
         self.cover_search_button.pack(side="left")
 
         # Turning the picture inside out is a thing a grey screen does, so the box is
-        # only live next to the format that has one. It stands with the knobs that
+        # only put out next to the format that has one. It stands with the knobs that
         # change the picture rather than in the card that only says where a card's
         # words go: the inversion changes what the frame shows, and the frame is never
         # folded away.
@@ -1468,8 +1468,8 @@ class App:
             side, text=self.t("card_negative"), variable=self.negative_var, command=self._pick_negative
         )
         self._labels["card_negative"] = self.negative_box
-        self.negative_box.pack(anchor="w", pady=(10, 0))
-        self._label(side, "card_negative_hint", wraplength=360).pack(anchor="w", pady=(2, 0))
+        self.negative_hint = self._label(side, "card_negative_hint", wraplength=360)
+        self._show_negative()
 
         # The words that explain the knobs read after the picture they describe, so they
         # sit under it, as wide as it is, rather than beside it.
@@ -2981,8 +2981,17 @@ class App:
         self.test_button.configure(state="normal" if cards else "disabled")
 
     def _show_negative(self) -> None:
-        """Only a grey screen can be turned inside out; the colour ones ignore it."""
-        self.negative_box.configure(state="normal" if self.format_var.get() == "lunii" else "disabled")
+        """Only a grey screen can be turned inside out; the colour ones have no such choice.
+
+        The tick is put away rather than greyed, so a colour output does not show a box
+        that would do nothing. Its saved answer is kept: going back to a Lunii finds the
+        tick where the user left it.
+        """
+        for widget in (self.negative_box, self.negative_hint):
+            widget.pack_forget()
+        if self.format_var.get() == "lunii":
+            self.negative_box.pack(anchor="w", pady=(10, 0))
+            self.negative_hint.pack(anchor="w", pady=(2, 0))
 
     def cards_lettered(self) -> bool:
         """Whether the chosen output writes words on its cards at all.

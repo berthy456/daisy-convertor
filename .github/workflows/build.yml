@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Every job of this build finishes in under 7 minutes. A runner that hangs on one
+# step would otherwise hold its job for the 6 h default and cancel the whole run
+# with it, which is what left a tag with no release.
+timeout-minutes: 20
+
 jobs:
   test:
     runs-on: ubuntu-latest

@@ -751,12 +751,23 @@ def convert(
             if announce is not None:
                 announce = replace(announce, language=code)
             log.info("the cards will be written and spoken in %s: %s", language(code).name, source)
+            story = pack if isinstance(pack, StoryPack) else None
+            # A pack that ships the print book's cover as one of its own files needs
+            # no lookup at all. A story pack is not one of those: its pictures are the
+            # cards, and each part keeps the one its own card carries.
+            if cover is None and story is None:
+                cover = covers.in_pack(pack.root)
+                if cover is not None:
+                    log.info("cover: the pack's own %s", cover.name)
             if cover is None and find_cover:
                 cover = covers.find(book, Path(scratch) / "cover.jpg")
-            if cover is None and isinstance(pack, StoryPack) and pack.cover is not None:
-                # The story's cards were drawn over this picture already.
-                cover = pack.cover
-                log.info("cover: the story's own %s", cover.name)
+            # Nothing was asked for in the user's place: the story's own cards were
+            # drawn over its own pictures, so each part keeps the one it carries.
+            carried = story is not None and cover is None
+            if carried:
+                cover = story.cover
+                if cover is not None:
+                    log.info("cover: the story's own %s", cover.name)
             if drop:
                 book = chapters.drop_chapters(book, chapters.parse_selection(drop))
                 log.info("dropped %s: converting %d chapter(s)", drop, len(book.chapters))
@@ -787,6 +798,7 @@ def convert(
                 return 2
             target.mkdir(parents=True, exist_ok=True)
             view = images.crop_view(crop, zoom, focus)
+            pictures = [chapter.image for chapter in book.chapters] if carried else []
             report = None
             if fmt == "mp3":
                 # No cards, no story graph: the pack is the chapters themselves.
@@ -815,13 +827,34 @@ def convert(
                     with tempfile.TemporaryDirectory(prefix="daisy-convertor-lunii-") as scratch:
                         grey = Path(scratch)
                         report = build_story(
-                            book, target, announce, cover, cut, crop, grey, player=fmt, view=view, negative=negative
+                            book,
+                            target,
+                            announce,
+                            cover,
+                            cut,
+                            crop,
+                            grey,
+                            player=fmt,
+                            view=view,
+                            negative=negative,
+                            pictures=pictures,
                         )
                         archive = write_studio_zip(target, image_dir=grey)
                 else:
                     # The `.pk` is the commercial layout: its pictures keep their own
                     # sixteen colours, so they are drawn from the colour cards as they are.
-                    report = build_story(book, target, announce, cover, cut, crop, player=player, view=view, captions=captions)
+                    report = build_story(
+                        book,
+                        target,
+                        announce,
+                        cover,
+                        cut,
+                        crop,
+                        player=player,
+                        view=view,
+                        captions=captions,
+                        pictures=pictures,
+                    )
                     if fmt == "lunii-pk":
                         archive = write_pack(target)
                     elif fmt == "flam-pk":

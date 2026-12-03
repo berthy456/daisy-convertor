@@ -1055,6 +1055,17 @@ class App:
         self._auto_cover = ""
         self._auto_author = ""
         self._auto_title = ""
+        # The picture the pack itself carries, when that is what the Image box was
+        # filled with: a story's own cover, or the cover file a DAISY pack ships. It
+        # is not a picture chosen in the user's place, so the run asks for none and
+        # the converter finds it in the pack again.
+        self._own_cover: Path | None = None
+        # Where this pack's own pictures were copied, so the browse button can open on
+        # them: the folder an archive was unpacked into is gone by the time it is asked.
+        self._picture_dir: Path | None = None
+        # A picture the user picked with the browse button. It is named to the converter
+        # as it is, even when it stands in the folder the lookups write into.
+        self._picked_cover: Path | None = None
         theme(root)
         set_icon(root)
         self.pack_var.trace_add("write", self._follow_pack)
@@ -2291,9 +2302,12 @@ class App:
         parts = [part if len(part) <= room else "…" + part[-room:] for part in picked if part]
         self._paths_line.configure(text=" → ".join(parts))
 
-    def _start_dir(self, current: str = "") -> str:
-        """Where a file list opens: the folder the field already names, then the
-        folder the last one ended in, then the one named in the options, then home."""
+    def _start_dir(self, current: str = "", at: Path | None = None) -> str:
+        """Where a file list opens: the folder the pack's own pictures were copied to,
+        then the folder the field already names, then the folder the last one ended in,
+        then the one named in the options, then home."""
+        if at is not None and at.is_dir():
+            return str(at)
         typed = current.strip()
         if typed:
             named = Path(typed).expanduser()
@@ -2305,13 +2319,13 @@ class App:
                 return str(remembered)
         return str(Path.home())
 
-    def _browse(self, key: str, current: str, pick: str) -> str:
+    def _browse(self, key: str, current: str, pick: str, at: Path | None = None) -> str:
         """Open the app's own file list and wait for it, as Tk's dialogs do.
 
         The folder it was last showing is kept, whether or not something was
         chosen: the next one opens where the user was looking.
         """
-        window = Browser(self, title=self.t(key), folder=Path(self._start_dir(current)), pick=pick)
+        window = Browser(self, title=self.t(key), folder=Path(self._start_dir(current, at)), pick=pick)
         chosen = window.run()
         self._remember_dir(window.current)
         return chosen
@@ -2375,6 +2389,9 @@ class App:
         The next pack gets its own. A box the user typed into or pointed at holds
         their own choice, and is left where they put it.
         """
+        self._own_cover = None
+        self._picked_cover = None
+        self._picture_dir = None
         for box, name in ((self.cover_var, "_auto_cover"), (self.author_var, "_auto_author"), (self.title_var, "_auto_title")):
             if box.get() == getattr(self, name):
                 setattr(self, name, "")
@@ -2420,6 +2437,8 @@ class App:
         """
         book = None
         own_cover: Path | None = None
+        own_grey = False
+        shipped: Path | None = None
         try:
             with open_pack(pack) as opened:
                 books = {}
@@ -2429,11 +2448,12 @@ class App:
                     except Exception as exc:  # a level that reads badly must not hide the ones that read
                         log.warning("%s gives nothing cut at %s: %s", pack.name, level, exc)
                 if isinstance(opened, StoryPack):
-                    own_cover = opened.cover
-                    log.info(
-                        "already a story: its pictures were drawn for %s",
-                        PLAYER[story_reader.player_of(opened)],
-                    )
+                    player = story_reader.player_of(opened)
+                    own_grey = player == "lunii"
+                    log.info("already a story: its pictures were drawn for %s", PLAYER[player])
+                    own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
+                else:
+                    shipped = self._pack_pictures(opened.root, dest.parent)
             book = books[min(books, key=CUT_LEVELS.index)] if books else None
         except Exception as exc:
             log.warning("nothing read from %s: %s", pack.name, exc)
@@ -2450,15 +2470,59 @@ class App:
             )
             self.events.put(("levels", job, chapters.describe_levels(books)))
         try:
-            # A story already carries the picture its cards were drawn over.
-            found = own_cover if own_cover is not None else (
-                None if typed or book is None else covers.find(book, dest)
-            )
+            # A story already carries the picture its cards were drawn over, and each
+            # part keeps the one on the card it is read from, so that pack is asked for
+            # no cover at all. The Lunii draws its pictures in greys, which read badly
+            # on a colour screen: for one of those the print cover is looked for first,
+            # and the pack's own answers only when the search found nothing. A pack that
+            # ships the print book's cover among its own files is asked for none either:
+            # its folder is nearer than any service, and holds the book's own picture.
+            carried = own_cover if own_cover is not None and not own_grey else None
+            own = carried if carried is not None else shipped
+            search = None if own is not None or typed or book is None else covers.find(book, dest)
+            found = own if own is not None else (search if search is not None else own_cover)
         except Exception as exc:  # a suggestion is worth nothing here: it must never break the window
             log.warning("no cover lookup for %s: %s", pack.name, exc)
             found = None
         title, author = (book.title, book.author or "") if book is not None else ("", "")
-        self.events.put(("cover", job, "" if found is None else str(found), title, author))
+        self.events.put(
+            (
+                "cover",
+                job,
+                "" if found is None else str(found),
+                title,
+                author,
+                found is not None and found in (own_cover, shipped),
+            )
+        )
+
+    def _pack_pictures(self, root: Path, at: Path, named: Path | None = None) -> Path | None:
+        """Copy the pictures a pack's own folder holds into a folder that outlives it, and
+        answer with the cover among them.
+
+        The folder an archive was unpacked into - and the one a `.lif` cover was redrawn
+        into - are deleted once the pack has been read, so a picture taken from either has
+        to land where the Image box can keep pointing at it and the browse button can open
+        on the rest. `named` is the cover to answer with when the caller already knows which
+        picture that is; otherwise it is whichever of the pack's files calls itself a cover.
+        """
+        folder = at / "pack"
+        shutil.rmtree(folder, ignore_errors=True)
+        for entry in covers.pictures(root):
+            target = folder / entry.relative_to(root)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(entry, target)
+        if named is not None and named.is_file():
+            shutil.copyfile(named, folder / named.name)
+        if not folder.is_dir():
+            return None
+        self._picture_dir = folder
+        if named is not None and named.is_file():
+            return folder / named.name
+        found = covers.in_pack(folder)
+        if found is not None:
+            log.info("cover: the pack's own %s", found.name)
+        return found
 
     def _search_words(self) -> None:
         """Ask the catalogues for the two words the boxes hold, and take their answer
@@ -2563,8 +2627,10 @@ class App:
         return self._typed_path(self.out_var) or Path.home()
 
     def _pick_cover(self) -> None:
-        path = self._browse("browse_cover", self.cover_var.get(), "file")
+        path = self._browse("browse_cover", self.cover_var.get(), "file", self._picture_dir)
         if path:
+            self._own_cover = None
+            self._picked_cover = Path(path)
             self.cover_var.set(path)
 
     def card_text_names(self) -> list[str]:
@@ -3299,6 +3365,24 @@ class App:
             return None
         return source, cover
 
+    def _cover_request(self, cover: Path | None) -> tuple[Path | None, bool]:
+        """What the run is asked for, given what the Image box holds: the cover to name,
+        and whether to ask for the search instead.
+
+        A cover the window looked up stands in a folder that belongs to this window and to
+        the pack it was looked up for: the command line asks the converter for the same
+        search rather than pointing at a picture that is gone by the time the words are
+        typed or the batch runs. The picture the pack carries is left out too - the
+        converter reads it from the pack, along with the picture each part carries. A
+        picture picked with the browse button is named as it is, even when it stands in
+        that same folder.
+        """
+        if cover is None or cover == self._own_cover or cover == self._picked_cover:
+            return None, False
+        if self._cover_dir is not None and cover.is_relative_to(self._cover_dir):
+            return None, True
+        return cover, False
+
     def _convert(
         self,
         source: Path,
@@ -3317,10 +3401,7 @@ class App:
         announce = replace(self.announce(), engine=engine)
         dropped = sorted(self.dropped)
         drop = ",".join(str(number) for number in dropped) if dropped else None
-        # A cover the window looked up stands in a folder of its own that goes with the
-        # window. The command line asks the converter for the same search, instead of
-        # pointing at a picture that will not be there when the words are typed.
-        found = cover is not None and self._cover_dir is not None and cover.is_relative_to(self._cover_dir)
+        given, found = self._cover_request(cover)
         self._append(
             "$ "
             + " ".join(
@@ -3329,7 +3410,7 @@ class App:
                     out_dir,
                     force=force,
                     announce=announce,
-                    cover=None if found else cover,
+                    cover=given,
                     find_cover=found,
                     drop=drop,
                     cut=self.cut,
@@ -3353,7 +3434,7 @@ class App:
                 force,
                 announce,
                 install,
-                cover,
+                given,
                 drop,
                 self.cut,
                 self.format_var.get(),
@@ -3417,10 +3498,7 @@ class App:
         if picked is None:
             return
         source, cover = picked
-        # A cover the window looked up stands in a folder that belongs to the pack it was
-        # looked up for. A job kept for a batch asks the converter for that search again,
-        # rather than pointing at a picture that is gone by the time the batch runs.
-        found = cover is not None and self._cover_dir is not None and cover.is_relative_to(self._cover_dir)
+        given, found = self._cover_request(cover)
         self.jobs.append(
             jobs.Job(
                 pack=source,
@@ -3430,7 +3508,7 @@ class App:
                 crop=self.crop_var.get() or "center",
                 zoom=self._crop_zoom_value,
                 focus=self._crop_focus,
-                cover=None if found else cover,
+                cover=given,
                 find_cover=found,
                 negative=self.negative_var.get(),
                 captions=self.captions_wanted(),
@@ -3728,7 +3806,7 @@ class App:
             return
         self._offer_levels(rows)
 
-    def _took_cover(self, job: int, path: str, title: str, author: str) -> None:
+    def _took_cover(self, job: int, path: str, title: str, author: str, own: bool = False) -> None:
         """Put a looked-up cover in the Image box.
 
         Only the newest lookup counts, and a cover the user typed or picked
@@ -3736,7 +3814,8 @@ class App:
         search they asked for, which is why the answer carries what was asked.
         The author and the title the pack's own metadata gave go into the search
         boxes, so the search is ready to make even when none of the services had
-        the book.
+        the book. `own` says the picture is the one the pack carries, which the
+        converter is asked for by name when it reuses each part's own picture.
         """
         if job != self._cover_job:
             return
@@ -3755,6 +3834,7 @@ class App:
         then, self._cover_then = self._cover_then, None
         if path:
             self._auto_cover = path
+            self._own_cover = Path(path) if own else None
             self.cover_var.set(path)
             self._append(self.t("cover_found"))
             if asked == "link" and then is not None:

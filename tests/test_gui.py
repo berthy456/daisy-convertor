@@ -21,7 +21,7 @@ tk = pytest.importorskip("tkinter")
 from tkinter import font as tkfont, ttk
 
 from daisy2telmi import cli, covers, gui, i18n, images, jobs, settings
-from daisy2telmi.detector import DaisyPackError
+from daisy2telmi.detector import DaisyPack, DaisyPackError, StoryPack
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
 
@@ -677,6 +677,139 @@ def test_a_search_the_user_asked_replaces_the_cover_the_app_had_found(app: gui.A
     assert Path(app.cover_var.get()).read_bytes().startswith(b"\xff\xd8\xff")
 
 
+def _story_lookup(app: gui.App, tmp_path: Path, monkeypatch, player: str, found: Path | None) -> tuple[Path, list[str]]:
+    """Ask the window for the cover of a story pack that carries one of its own.
+
+    Returns the cover the pack carries and the titles the catalogues were asked for.
+    """
+    cover = tmp_path / "story" / "cover.png"
+    cover.parent.mkdir()
+    cover.write_bytes(images.placeholder_png(320, 240))
+    pack = StoryPack(root=cover.parent, layout="studio", cover=cover)
+    asked: list[str] = []
+
+    def find(book, _dest: Path) -> Path | None:
+        asked.append(book.title)
+        return found
+
+    book = Book(
+        title="Le Loup",
+        chapters=(Chapter(title="Un", segments=(AudioSegment(src=cover.parent / "s0.mp3"),)),),
+        language="fr",
+    )
+    monkeypatch.setattr(gui, "open_pack", lambda _path: contextlib.nullcontext(pack))
+    monkeypatch.setattr(gui, "extract", lambda _pack, _level: book)
+    monkeypatch.setattr(gui.story_reader, "player_of", lambda _pack: player)
+    monkeypatch.setattr(covers, "find", find)
+    (tmp_path / "story.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "story.zip"))
+    app._find_cover()
+    for _ in range(100):
+        app._drain()
+        if app.cover_var.get():
+            break
+        time.sleep(0.05)
+    return cover, asked
+
+
+def test_a_story_takes_its_own_cover_without_asking_the_catalogues(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    cover, asked = _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
+
+    taken = Path(app.cover_var.get())
+    assert taken.read_bytes() == cover.read_bytes()
+    assert taken != cover, "the folder a pack was read from is gone by the time the box is used"
+    assert asked == [], "the pack already carries the picture its cards were drawn over"
+    assert app._own_cover == taken
+
+
+def test_a_lunii_story_is_asked_for_a_cover_before_its_own_is_taken(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    """The Lunii draws its pictures in greys, which read badly on a colour screen."""
+    found = tmp_path / "print.jpg"
+    found.write_bytes(b"\xff\xd8\xff")
+    cover, asked = _story_lookup(app, tmp_path, monkeypatch, "lunii", found)
+
+    assert asked == ["Le Loup"]
+    assert app.cover_var.get() == str(found)
+    assert app._own_cover is None
+
+
+def test_a_lunii_story_keeps_its_own_cover_when_nothing_was_found(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    cover, asked = _story_lookup(app, tmp_path, monkeypatch, "lunii", None)
+
+    assert asked == ["Le Loup"]
+    taken = Path(app.cover_var.get())
+    assert taken.read_bytes() == cover.read_bytes()
+    assert app._own_cover == taken
+
+
+def _shipped_lookup(app: gui.App, tmp_path: Path, monkeypatch, found: Path | None) -> tuple[Path, list[str]]:
+    """Ask the window for the cover of a pack that ships one among its own files.
+
+    Returns the cover the pack ships and the titles the catalogues were asked for.
+    """
+    root = tmp_path / "book"
+    (root / "img").mkdir(parents=True)
+    cover = root / "img" / "cover.jpg"
+    cover.write_bytes(b"\xff\xd8\xff" + b"jacket" * 60)
+    (root / "spacer.gif").write_bytes(b"GIF89a" + b" " * 40)
+    (root / "img" / "plate1.png").write_bytes(b"\x89PNG" + b"plate" * 60)
+    asked: list[str] = []
+
+    def find(book, _dest: Path) -> Path | None:
+        asked.append(book.title)
+        return found
+
+    book = Book(
+        title="Le Loup",
+        chapters=(Chapter(title="Un", segments=(AudioSegment(src=root / "s0.mp3"),)),),
+        language="fr",
+    )
+    monkeypatch.setattr(gui, "open_pack", lambda _path: contextlib.nullcontext(DaisyPack(root=root)))
+    monkeypatch.setattr(gui, "extract", lambda _pack, _level: book)
+    monkeypatch.setattr(covers, "find", find)
+    (tmp_path / "book.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "book.zip"))
+    app._find_cover()
+    for _ in range(100):
+        app._drain()
+        if app.cover_var.get():
+            break
+        time.sleep(0.05)
+    return cover, asked
+
+
+def test_a_pack_shipping_a_cover_is_not_asked_of_the_catalogues(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    cover, asked = _shipped_lookup(app, tmp_path, monkeypatch, None)
+
+    taken = Path(app.cover_var.get())
+    assert taken.name == cover.name
+    assert taken.read_bytes() == cover.read_bytes()
+    assert asked == [], "the pack carries the print book's own cover in its own folder"
+    assert app._own_cover == taken
+
+
+def test_the_picture_search_opens_on_the_pictures_the_pack_ships(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    """The browse button opens where the pack's pictures were copied, ahead of the folder
+    the last browse ended in."""
+    _shipped_lookup(app, tmp_path, monkeypatch, None)
+
+    assert app._picture_dir is not None
+    assert (app._picture_dir / "img" / "plate1.png").is_file()
+    assert not (app._picture_dir / "spacer.gif").is_file(), "a spacer is not a picture"
+    app.options["last_dir"] = str(tmp_path)
+    assert app._start_dir("", app._picture_dir) == str(app._picture_dir)
+    assert app._start_dir() == str(tmp_path)
+
+
+def test_the_cover_a_pack_ships_is_not_asked_for_again(app: gui.App, tmp_path, monkeypatch) -> None:
+    """The converter reads the pack's own cover, and each part's own picture, off the pack."""
+    _shipped_lookup(app, tmp_path, monkeypatch, None)
+
+    typed = _quiet_run(app, tmp_path, monkeypatch)
+    assert "--cover" not in typed
+    assert "--find-cover" not in typed
+
+
 def test_a_pasted_link_becomes_the_cover(app: gui.App, tmp_path: Path, monkeypatch) -> None:
     """The Image box takes a file or a link: a link is fetched and the box is left
     holding the picture it gave."""
@@ -1205,6 +1338,18 @@ def test_a_cover_the_window_found_is_asked_for_as_a_search(app: gui.App, tmp_pat
     typed = _quiet_run(app, tmp_path, monkeypatch)
     assert "--find-cover" in typed
     assert "cover-1.jpg" not in typed
+
+
+def test_the_cover_a_pack_carries_is_not_asked_for_again(app: gui.App, tmp_path, monkeypatch) -> None:
+    """The Image box holds the story's own cover. The run asks for no cover, which is
+    what lets the converter draw each card over the picture that part's card carries."""
+    carried = tmp_path / "story" / "cover.png"
+    carried.parent.mkdir()
+    carried.write_bytes(b"PNG")
+    app.cover_var.set(str(carried))
+    app._own_cover = carried
+    typed = _quiet_run(app, tmp_path, monkeypatch)
+    assert "--cover" not in typed
 
 
 def test_the_last_round_is_written_at_the_bottom_of_the_window(app: gui.App) -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import re
@@ -11,9 +12,10 @@ import subprocess
 import zipfile
 from pathlib import Path
 
+from PIL import Image
 import pytest
 
-from daisy2telmi import audio, cli, flam_device, images, lunii_device, merlin, settings, story_reader, tea
+from daisy2telmi import audio, cli, covers, flam_device, images, lunii_device, merlin, settings, story_reader, tea
 from daisy2telmi.cli import CARD_FORMATS, main
 from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import extract
@@ -603,6 +605,15 @@ def _png_size(path: Path) -> tuple[int, int]:
     return struct.unpack(">II", path.read_bytes()[16:24])
 
 
+def _average(png: Path) -> tuple[int, int, int]:
+    """The colour a whole picture averages to: one pixel, averaged by the resize."""
+    return Image.open(png).convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0))
+
+
+def _colour_distance(one: tuple[int, int, int], other: tuple[int, int, int]) -> int:
+    return sum(abs(a - b) for a, b in zip(one, other))
+
+
 def _story(out: Path) -> Path:
     """The story folder a run wrote, whichever way round the folder listing came."""
     return next(entry for entry in out.iterdir() if entry.is_dir() and not entry.name.endswith("-merlin"))
@@ -1084,6 +1095,66 @@ def test_a_story_converted_again_lands_in_the_folder_its_player_knows(story: Pat
 
     assert again.name == story.name, "re-converting a story does not make a second story"
     assert validate_story_dir(again) == []
+
+
+# One flat colour per part, far from every other one, so the nearest colour a card's
+# average has is the colour its own picture was made of.
+SCENES = ((235, 30, 30), (30, 235, 30), (30, 30, 235), (235, 235, 30), (235, 30, 235), (30, 235, 235))
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_story_keeping_its_own_pictures_draws_each_card_over_its_part_s(story: Path, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    source = tmp_path / "pack"
+    shutil.copytree(story, source)
+    nodes = json.loads((source / "nodes.json").read_text(encoding="utf-8"))
+    for index in range(EXPECTED_CHAPTERS):
+        Image.new("RGB", images.IMAGE_SIZE, SCENES[index]).save(source / "images" / f"scene{index}.png")
+        nodes["stages"][f"m{index}"]["image"] = f"scene{index}.png"
+    (source / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+
+    out = tmp_path / "again"
+    assert main([str(source), str(out)]) == 0
+    again = _story(out)
+
+    for index in range(EXPECTED_CHAPTERS):
+        card = _average(again / "images" / f"m{index}.png")
+        own = _colour_distance(card, SCENES[index])
+        others = [_colour_distance(card, colour) for colour in SCENES if colour != SCENES[index]]
+        assert own < min(others), f"card {index} was not drawn over its own picture"
+    assert validate_story_dir(again) == []
+
+
+# A cover colour nothing else in the run draws, and nothing the placeholder would average to.
+SHIPPED = (30, 200, 200)
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_pack_shipping_a_cover_uses_it_without_asking_anyone(tmp_path, monkeypatch) -> None:
+    """Some DAISY packs ship the print book's cover among their own files."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+
+    def asked(*_args, **_kwargs):
+        raise AssertionError("the pack carries the cover, so no service is asked")
+
+    monkeypatch.setattr(covers, "find", asked)
+
+    pack = tmp_path / "shipped.zip"
+    shutil.copyfile(PACK, pack)
+    picture = io.BytesIO()
+    Image.new("RGB", (600, 800), SHIPPED).save(picture, "PNG")
+    with zipfile.ZipFile(pack, "a") as archive:
+        archive.writestr("gon-ruby-mp3/cover.png", picture.getvalue())
+
+    out = tmp_path / "out"
+    assert main([str(pack), str(out)]) == 0
+    made = _story(out)
+
+    drawn = _average(made / "cover.png")
+    assert _colour_distance(drawn, SHIPPED) < _colour_distance(drawn, images.BACKGROUND)
+    assert validate_story_dir(made) == []
 
 
 @requires_pack

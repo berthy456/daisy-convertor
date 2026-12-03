@@ -1138,6 +1138,9 @@ class App:
         self._pick_mark_size = self._mark_size()
         self._pick_marks = {name: self._mark_photo(self._pick_mark_size, f"pick-{name}") for name in PICK_MARKS}
         self._crop_width = self._crop_room()
+        # Which archive box the second box is asked to show, read while the two boxes are
+        # still being filled in, so it has to exist before the window is built.
+        self._send_to: str | None = None
         self._build()
         self._show_paths()
         self._size_window()
@@ -1617,7 +1620,6 @@ class App:
         self.force_box.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self._card_mount: Path | None = None
         self._send_hint = ""
-        self._send_to: str | None = None
         self._running = False
         # How the last round ended, at the bottom right of the window, on the same line as
         # the box that answers an overwrite. The errors themselves are written out again

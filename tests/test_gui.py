@@ -3126,6 +3126,18 @@ def test_the_card_box_offers_the_two_archives_and_the_sending(app: gui.App, mach
     ]
 
 
+@pytest.mark.parametrize("fmt", ["lunii", "lunii-pk", "flam", "flam-pk", "daisy2", "daisy3"])
+def test_the_window_opens_on_the_archive_it_last_wrote(app: gui.App, fmt: str) -> None:
+    """The second box is filled while the window is still being built, so it reads the
+    archive the last run chose before anything else on the screen exists."""
+    reopened = gui.App(gui.make_root(), options={**app.options, "format": fmt})
+    try:
+        assert reopened.format_var.get() == fmt
+        assert reopened.archive_box.get() == reopened.t(f"fmt_{fmt.replace('-', '_')}")
+    finally:
+        reopened.root.destroy()
+
+
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
 def test_the_two_card_archives_stay_archives_when_the_box_is_chosen(app: gui.App, machine: str) -> None:
     app.root.update_idletasks()

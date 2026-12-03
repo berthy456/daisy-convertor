@@ -2449,14 +2449,20 @@ class App:
                         books[level] = extract(opened, level)
                     except Exception as exc:  # a level that reads badly must not hide the ones that read
                         log.warning("%s gives nothing cut at %s: %s", pack.name, level, exc)
-                if isinstance(opened, StoryPack):
-                    player = story_reader.player_of(opened)
-                    own_grey = player == "lunii"
-                    log.info("already a story: its pictures were drawn for %s", PLAYER[player])
-                    own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
-                else:
-                    shipped = self._pack_pictures(opened.root, dest.parent)
-            book = books[min(books, key=CUT_LEVELS.index)] if books else None
+                book = books[min(books, key=CUT_LEVELS.index)] if books else None
+                # The pack's own pictures are something extra the book comes with: a copy
+                # that cannot be made leaves the window with the book and no cover, rather
+                # than with nothing at all.
+                try:
+                    if isinstance(opened, StoryPack):
+                        player = story_reader.player_of(opened)
+                        own_grey = player == "lunii"
+                        log.info("already a story: its pictures were drawn for %s", PLAYER[player])
+                        own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
+                    else:
+                        shipped = self._pack_pictures(opened.root, dest.parent)
+                except Exception as exc:  # noqa: BLE001 - any picture failure leaves the book standing
+                    log.warning("%s gave no picture of its own: %s", pack.name, exc)
         except Exception as exc:
             log.warning("nothing read from %s: %s", pack.name, exc)
         if book is not None:

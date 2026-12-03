@@ -2650,7 +2650,7 @@ def three_chapters(app: gui.App, monkeypatch, tmp_path) -> Book:
             for name in ("Un", "Deux", "Trois")
         ),
     )
-    monkeypatch.setattr(gui, "open_pack", lambda path: contextlib.nullcontext(object()))
+    monkeypatch.setattr(gui, "open_pack", lambda path: contextlib.nullcontext(DaisyPack(root=tmp_path)))
     monkeypatch.setattr(gui, "extract", lambda pack, level="chapter": book)
     monkeypatch.setattr(gui.audio, "duration", lambda src: 12.5)
     return book
@@ -2676,6 +2676,22 @@ def test_a_pack_with_one_outline_level_offers_only_the_cut_it_can_give(
     assert app.cut_levels == ["chapter"]
     assert list(app.cut_box.cget("values")) == [app.t("cut_chapter")]
     assert app.cut_box.instate(["!disabled"])
+
+
+def test_a_pack_that_will_not_give_up_its_pictures_still_gives_up_its_chapters(
+    app: gui.App, three_chapters, monkeypatch, tmp_path
+) -> None:
+    """The pictures are something the book comes with, so a copy that fails must not
+    throw the book away: the window would say it read nothing at all."""
+
+    def no_pictures(_self, _root, _at, _named=None):
+        raise OSError("no room left on that folder")
+
+    monkeypatch.setattr(gui.App, "_pack_pictures", no_pictures)
+    _read_pack(app, tmp_path / "pack.zip")
+
+    assert app.cut_levels == ["chapter"], "the book was read, only its pictures were lost"
+    assert app.cover_var.get() == "", "and the window has no cover to show"
 
 
 def test_a_deeper_outline_offers_every_level_it_adds_parts_to(

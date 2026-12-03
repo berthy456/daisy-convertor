@@ -61,12 +61,17 @@ def test_the_window_is_given_the_app_icon(app: gui.App) -> None:
         assert app.root._icon is not None
 
 
-def _bar_marks(window: tk.Misc) -> dict[str, int]:
+def _bar_marks(window: tk.Misc, timeout: float = 10.0) -> dict[str, int]:
     """Every mark Windows could draw at the left of a window's own bar.
 
     A handle and a class index are both 64-bit on a 64-bit Windows, so each call is
     told the width of what it is handed: left to themselves they take a 32-bit int,
     which turns -34 into a number no class field answers to.
+
+    The window only reaches the desktop, and its mark only reaches the bar, as Tk
+    works through its own event loop, which on a runner nobody is looking at takes
+    an unknown fraction of a second; the window is pumped and the bar re-read until
+    a mark is there or the wait runs out.
     """
     import ctypes
 
@@ -78,17 +83,25 @@ def _bar_marks(window: tk.Misc) -> dict[str, int]:
     user32.GetClassLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_ssize_t]
     user32.GetClassLongPtrW.restype = ctypes.c_size_t
 
-    hwnd = user32.FindWindowW(None, window.wm_title())
-    if not hwnd:
-        raise AssertionError(f"no window on the desktop is titled {window.wm_title()!r}")
     WM_GETICON, ICON_SMALL, ICON_BIG = 0x007F, 0, 1
     GCLP_HICONSM, GCLP_HICON = -34, -14
-    return {
-        "window small": user32.SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) or 0,
-        "window big": user32.SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) or 0,
-        "class small": user32.GetClassLongPtrW(hwnd, GCLP_HICONSM) or 0,
-        "class big": user32.GetClassLongPtrW(hwnd, GCLP_HICON) or 0,
-    }
+    held = {"no window on the desktop carries this title": 0}
+    deadline = time.monotonic() + timeout
+    while True:
+        window.update()
+        hwnd = user32.FindWindowW(None, window.wm_title())
+        if hwnd:
+            held = {
+                "window small": user32.SendMessageW(hwnd, WM_GETICON, ICON_SMALL, 0) or 0,
+                "window big": user32.SendMessageW(hwnd, WM_GETICON, ICON_BIG, 0) or 0,
+                "class small": user32.GetClassLongPtrW(hwnd, GCLP_HICONSM) or 0,
+                "class big": user32.GetClassLongPtrW(hwnd, GCLP_HICON) or 0,
+            }
+            if any(held.values()):
+                return held
+        if time.monotonic() > deadline:
+            return held
+        time.sleep(0.1)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows draws the bar the mark goes in")
@@ -100,7 +113,6 @@ def test_the_bar_mark_is_the_app_icon(app: gui.App) -> None:
     window, and Windows reads the class fields only after asking the window itself,
     so a mark held in any of the four counts."""
     app.root.title("daisy-convertor bar probe")
-    app.root.update()
     held = _bar_marks(app.root)
     assert any(held.values()), f"Windows holds no mark for the window's bar: {held}"
 

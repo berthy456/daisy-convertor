@@ -395,7 +395,7 @@ pytest
 node --test tests/web/*.test.mjs
 ```
 
-1271 Python tests, 315 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
+1300 Python tests, 315 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
 
 ## Build a binary
 
@@ -491,7 +491,7 @@ Against three other books (third-party packs, not shipped in this repo):
 - `WIPO-Treaty-D202Fileset`, a text-only DAISY 2.02 pack: 22 parts, no audio anywhere. espeak-ng spoke 1280 s of scenes plus a spoken title; the folder passes `validate_story_dir`.
 - `valentin-hauy.epub`: 9 chapters, 28 paragraphs, 751 sentences. Spoken: 6716 s over 9 scenes plus a spoken title, passing `validate_story_dir`.
 
-Against a real published Telmi story (`_00_La reine des pirates_fffffd-19d14f92f57`):
+Against a real published Telmi story (`_00_La reine des pirates_fffffd-19d14f92f57`, not shipped in this repo):
 
 - `validate_story_dir` reports no problems for it, so the validator matches a pack the player accepts.
 - `story_dir_name` reproduces its folder name exactly.

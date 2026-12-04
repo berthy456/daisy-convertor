@@ -137,6 +137,22 @@ jobs:
           if ($LASTEXITCODE) { Write-Error "the exe crashed while looking the cover up"; exit 1 }
           $count = (Get-ChildItem C:\smoke\lookup\*\audios\s*.mp3).Count
           if ($count -ne 6) { Write-Error "expected 6 scene clips, found $count"; exit 1 }
+      # The cover models live outside the exe, in the app's own folder, and the exe runs
+      # them through the helper script it bundles: a build that left that helper out, or a
+      # helper that reads its job wrong, only says so when a cover is asked for. The size
+      # is the check - the card's canvas is the part the helper has to carry.
+      - name: Smoke test the Lunii cover models
+        run: |
+          python -c "from daisy2telmi import ombres; print(ombres.install())"
+          if ($LASTEXITCODE) { Write-Error "the cover tools did not install"; exit 1 }
+          $exe = "$env:LOCALAPPDATA\daisy2telmi\app\daisy-convertor.exe"
+          cmd /c "`"$exe`" gon-ruby-mp3.zip C:\smoke\cover --format lunii --ai-cover --announce off --cover src\daisy2telmi\assets\icon.png"
+          if ($LASTEXITCODE) { Write-Error "the exe could not redraw a cover"; exit 1 }
+          $drawn = Get-ChildItem "$env:LOCALAPPDATA\daisy2telmi\covers\*-ombres.png" -ErrorAction SilentlyContinue
+          if (-not $drawn) { Write-Error "the app drew no cover into its own folder"; exit 1 }
+          python -c "from PIL import Image; from daisy2telmi import images; size = Image.open(r'$($drawn[0].FullName)').size; print(size); raise SystemExit(0 if size == images.screen('lunii')[1] else 1)"
+          if ($LASTEXITCODE) { Write-Error "the cover was not drawn at the card's own size"; exit 1 }
+
       - uses: actions/upload-artifact@v4
         with:
           name: daisy-convertor-windows

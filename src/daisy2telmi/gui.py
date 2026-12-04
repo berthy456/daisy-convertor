@@ -1120,6 +1120,7 @@ class App:
         self.language_var = tk.StringVar(value=self.options["language"])
         self.cut = self.options["cut"]
         self.dropped: set[int] = set()
+        self.dropped_source: Path | None = None
         self._pack_path: Path | None = None
         # The chapters window lists the parts at its own cut, so it has to follow a
         # cut the main window changes under it.
@@ -2306,11 +2307,18 @@ class App:
 
     def _follow_pack(self, *_: object) -> None:
         """A new book is a new book: the part numbers the last one's dropped parts
-        point at mean nothing here, the same as a different cut level."""
+        point at mean nothing here, the same as a different cut level.
+
+        The Chapters card is not shut by opening another pack, so its rows are the
+        one place the window still shows the book it no longer holds.
+        """
         pack = self._typed_path(self.pack_var)
         if pack != self._pack_path:
             self.dropped.clear()
+            self.dropped_source = pack
             self._pack_path = pack
+            if self.chapter_list is not None:
+                self.chapter_list._repack(pack)
         self._show_paths()
 
     def _show_paths(self) -> None:
@@ -4024,6 +4032,7 @@ class ChapterList:
 
     def __init__(self, app: App, source: Path, parent: tk.Widget) -> None:
         self.app = app
+        self.source = source
         self.events: queue.Queue = queue.Queue()
         self.packs = contextlib.ExitStack()
         # The pack is given up when the last thread reading it is done, not when
@@ -4105,7 +4114,7 @@ class ChapterList:
         )
 
         for offset, info in enumerate(self.info):
-            box = tk.BooleanVar(value=info.number not in self.app.dropped)
+            box = tk.BooleanVar(value=info.number not in self._dropped())
             self.keep.append(box)
             self.rows.insert(
                 "",
@@ -4170,6 +4179,24 @@ class ChapterList:
         if level == self.cut:
             return
         self.cut = level
+        self._build()
+        threading.Thread(target=self._measure, daemon=True).start()
+
+    def _repack(self, source: Path) -> None:
+        """Redraw the list for the pack the main window just opened.
+
+        The card starts where the window starts, so a new pack is read the way it
+        would be if the card had been shut and opened again.
+        """
+        chapters.stop_preview(self._playing)
+        self._playing = None
+        try:
+            self.pack = self.packs.enter_context(open_pack(source))
+        except (DaisyPackError, OSError) as exc:
+            self.app._append(f"ERROR: {exc}")
+            return
+        self.source = source
+        self.cut = self.app.cut
         self._build()
         threading.Thread(target=self._measure, daemon=True).start()
 
@@ -4266,12 +4293,22 @@ class ChapterList:
         chapters.stop_preview(self._playing)
         self.frame.destroy()
 
+    def _dropped(self) -> set[int]:
+        """The parts left out of the book this card is reading.
+
+        A part number is a number in one book's part list. The window can hold a
+        pack this card was never opened on, and the numbers it left out there mean
+        nothing among these rows.
+        """
+        return self.app.dropped if self.app.dropped_source == self.source else set()
+
     def _sync(self) -> None:
         """The parts left out are the card's answer, not something kept for a Close
         button: the story is written with whatever the ticks say at that moment."""
         self.app.dropped = {
             info.number for info, box in zip(self.info, self.keep) if not box.get()
         }
+        self.app.dropped_source = self.source
 
 
 class JobList:

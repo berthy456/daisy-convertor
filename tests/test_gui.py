@@ -2828,6 +2828,70 @@ def test_clicking_a_row_s_tick_leaves_it_out(app: gui.App, three_chapters) -> No
     assert app.dropped == {2}
 
 
+def _two_packs(tmp_path: Path) -> tuple[Path, Path]:
+    """Two books the window can be pointed at, so the second one is a new pack."""
+    packs = [tmp_path / name for name in ("premiere.zip", "seconde.zip")]
+    for pack in packs:
+        pack.write_bytes(b"PK")
+    return packs[0], packs[1]
+
+
+def test_a_new_story_starts_with_every_part_kept(app: gui.App, three_chapters, tmp_path) -> None:
+    """The parts left out were counted in one book: the numbers mean nothing in
+    another, whether the card was shut before it was opened or not."""
+    first, second = _two_packs(tmp_path)
+    _read_pack(app, first)
+    app._open_chapters()
+    app.chapter_list._toggle(1)
+    app.chapter_list._toggle(2)
+    app._close_chapters()
+    assert app.dropped == {2, 3}
+
+    _read_pack(app, second)
+    assert app.dropped == set()
+
+    app._open_chapters()
+    assert [box.get() for box in app.chapter_list.keep] == [True, True, True]
+
+
+def test_the_chapters_card_follows_the_pack_the_window_just_opened(
+    app: gui.App, three_chapters, tmp_path
+) -> None:
+    """The card is not shut by opening another pack, so its rows are the one place
+    the window still shows the book it no longer holds."""
+    first, second = _two_packs(tmp_path)
+    _read_pack(app, first)
+    app._open_chapters()
+    app.chapter_list._toggle(1)
+    app.chapter_list._toggle(2)
+    assert app.dropped == {2, 3}
+
+    _read_pack(app, second)
+    page = app.chapter_list
+    assert page is not None, "the card stays open across a new pack"
+    assert [page.rows.set(iid, "keep") for iid in page.rows.get_children()] == ["☒"] * 3
+    assert app.dropped == set()
+
+
+def test_a_card_shut_after_a_new_pack_leaves_the_old_book_s_ticks_with_it(
+    app: gui.App, three_chapters, tmp_path
+) -> None:
+    """Shutting the card writes its ticks into the window. A card still drawing the
+    book the window no longer holds would write that book's numbers into the new one."""
+    first, second = _two_packs(tmp_path)
+    _read_pack(app, first)
+    app._open_chapters()
+    app.chapter_list._toggle(1)
+    app.chapter_list._toggle(2)
+
+    _read_pack(app, second)
+    app._close_chapters()
+    assert app.dropped == set()
+
+    app._open_chapters()
+    assert [box.get() for box in app.chapter_list.keep] == [True, True, True]
+
+
 def _playback(app: gui.App, monkeypatch, tmp_path) -> list:
     """Let the chapters window play without ffmpeg or a speaker, and keep what it
     started: the window can only offer Stop for a player it owns."""

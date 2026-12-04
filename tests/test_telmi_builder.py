@@ -126,12 +126,27 @@ def test_last_chapter_ends_the_story() -> None:
 
 
 def test_a_chapter_can_carry_its_own_picture() -> None:
-    """A captioned part shows its sentence while its audio plays; a part the font
-    cannot write keeps showing the card it was read from."""
+    """A captioned part shows its sentence while its audio plays; a stage left with
+    no picture keeps showing the card it was read from."""
     nodes = build_nodes(SAMPLE, chapter_images=["s0.png", None, "s2.png"])
     assert nodes["stages"]["s0"]["image"] == "s0.png"
     assert nodes["stages"]["s1"]["image"] is None
     assert validate_nodes(nodes) == []
+
+
+def test_a_chapter_plays_over_the_plain_cover(tmp_path, monkeypatch) -> None:
+    """The lettered card belongs to the node the story waits on: the stage that
+    plays names the unlettered cover, so the card never stays on screen."""
+    from daisy2telmi import audio
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    out = tmp_path / "story"
+    build_story(carried_card_book(tmp_path), out, Announce(mode="off"))
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["play.png", "play.png"]
+    assert (out / "images" / "play.png").is_file()
 
 
 def test_a_story_with_no_inventory_says_nothing_about_one() -> None:

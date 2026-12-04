@@ -351,9 +351,11 @@ def test_write_cover_crops_the_picture_and_numbers_every_card(tmp_path: Path) ->
 
     assert png_header((out / images.TITLE_IMAGE).read_bytes())[:2] == (640, 480)
     assert png_header((out / images.COVER_IMAGE).read_bytes())[:2] == (512, 512)
-    cards = sorted(p.name for p in (out / "images").glob("*.png"))
-    assert cards == ["m0.png", "m1.png", "m2.png"]
-    for name in cards:
+    # The cover a chapter plays over stands in `images/` with the cards.
+    cards = [f"m{k}.png" for k in range(3)]
+    drawn = sorted(p.name for p in (out / "images").glob("*.png"))
+    assert drawn == sorted(cards + [images.PLAY_IMAGE])
+    for name in drawn:
         assert png_header((out / "images" / name).read_bytes())[:2] == (640, 480)
     # The label is what separates the cards; identical cards mean the overlay failed.
     first = (out / "images/m0.png").read_bytes()
@@ -551,6 +553,9 @@ def test_the_crop_choice_reaches_every_image_write_cover_draws(tmp_path: Path) -
     for name in (images.TITLE_IMAGE, images.COVER_IMAGE):
         assert _band(high / name) == BANDS["top"], name
         assert _band(low / name) == BANDS["bottom"], name
+    # The cover a chapter plays over follows the same band.
+    assert _band(high / "images" / images.PLAY_IMAGE) == BANDS["top"]
+    assert _band(low / "images" / images.PLAY_IMAGE) == BANDS["bottom"]
     # The card's cover follows the same band, so it is the choice that changes it.
     assert (high / "images/m0.png").read_bytes() != (low / "images/m0.png").read_bytes()
 

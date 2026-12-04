@@ -142,14 +142,16 @@ def build_story_json(
                 # story, which is what Telmi's home button means too.
                 "homeTransition": transition(stage.get("home")),
                 "controlSettings": {
-                    # Published cards switch the wheel on wherever a picture shows, so
-                    # the chapter choices scroll and the audio plays untouched, and
-                    # switch pause on the other way round: only a stage that is nothing
-                    # but sound is a chapter you can stop.
-                    "wheel": image is not None,
+                    # Published cards switch the wheel on wherever a picture shows and
+                    # pause on the other way round, because their cards are the only
+                    # stages with a picture. A chapter here carries the cover while it
+                    # plays, so the two follow the controls instead: the wheel scrolls
+                    # where a stage waits for OK, and a stage that plays on its own is
+                    # a chapter you can stop.
+                    "wheel": bool(controls.get("ok")),
                     "ok": bool(controls.get("ok")),
                     "home": bool(controls.get("home")),
-                    "pause": image is None,
+                    "pause": not controls.get("ok"),
                     "autoplay": bool(controls.get("autoplay")),
                 },
             }

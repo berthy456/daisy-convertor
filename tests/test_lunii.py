@@ -128,6 +128,22 @@ def test_the_wheel_turns_where_a_picture_shows_and_the_pause_where_sound_plays(s
             assert on == node["controlSettings"][key], f"{node['name']} carries the {key} where the card reads it"
 
 
+def test_a_chapter_that_carries_the_cover_keeps_its_pause(story) -> None:
+    """A chapter here shows the plain cover while it plays. The wheel and the pause
+    follow the controls, not the picture: a chapter that plays on its own is still
+    a chapter you can stop, and still one the wheel does not scroll away from."""
+    metadata, nodes = read(story)
+    for key, stage in nodes["stages"].items():
+        if key.startswith("s"):
+            stage["image"] = "play.png"
+    (story / "images" / "play.png").write_bytes(PNG)
+    story_json, _ = build_story_json(metadata, nodes, story)
+    chapters = [node for node in story_json["stageNodes"] if node["name"].startswith("s")]
+
+    assert all(node["image"] is not None for node in chapters)
+    assert all(not node["controlSettings"]["wheel"] and node["controlSettings"]["pause"] for node in chapters)
+
+
 def test_the_story_offers_itself_to_the_bedtime_playlist(story) -> None:
     """The flag only says the story can be followed without touching the machine,
     and a converted audiobook never asks for anything but the next chapter."""

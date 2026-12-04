@@ -347,6 +347,15 @@ def test_a_picture_the_converter_wrote_is_not_read_back_as_a_part_picture(tmp_pa
     assert [chapter.image for chapter in book.chapters] == [None, None]
 
 
+def test_the_cover_a_part_plays_over_is_not_read_back_as_a_part_picture(tmp_path: Path) -> None:
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["s0"]["image"] = "play.png"
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    # `play.png` is the unlettered cover this tool drew for the part to play over.
+    assert [chapter.image for chapter in book.chapters] == [None, None]
+
+
 def test_a_part_takes_the_picture_of_the_card_that_leads_into_it(tmp_path: Path) -> None:
     nodes = json.loads(json.dumps(NODES))
     nodes["stages"]["m0"]["image"] = "gon.png"

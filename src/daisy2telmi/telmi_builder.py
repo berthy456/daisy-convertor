@@ -400,7 +400,10 @@ def build_nodes(
     decides whether the player waits for OK afterwards.
 
     A chapter stage shows the card it was read from until its own picture, if the
-    story has one, replaces it: `chapter_images` is that picture per chapter.
+    story has one, replaces it: `chapter_images` is that picture per chapter. A
+    story built by `build_story` names a picture for every chapter — its caption
+    or the plain cover — so the lettered card never stays on screen while the
+    chapter plays.
 
     `card_autoplay` is one answer for every card or one per card, for a story that
     runs the parts inside a chapter on their own and stops at its end.
@@ -747,8 +750,8 @@ def build_story(
     # A title is a line of its own, and only where the card can letter it.
     lettered = [images.card_title(title, scene_size) if show_title else "" for title in titles]
     texts = [chapter.text for chapter in book.chapters]
-    # A part whose words the font cannot write gets no picture: its audio plays on
-    # the card's own picture, as it does when no caption was asked for.
+    # A part whose words the font cannot write gets no caption picture: its audio
+    # plays over the plain cover, as it does when no caption was asked for.
     captioned = (
         [bool(images.caption_lines(text, *scene_size)) for text in texts] if captions else [False] * count
     )
@@ -809,6 +812,9 @@ def build_story(
         (target / images.COVER_IMAGE).write_bytes(
             images.placeholder_png(*cover_size, style=style, negative=grey)
         )
+        (target / "images" / images.PLAY_IMAGE).write_bytes(
+            images.placeholder_png(*scene, style=style, negative=grey)
+        )
 
     def draw_captions(target: Path, style: str) -> None:
         """One picture per part: its whole sentence, on the card's own ground."""
@@ -843,7 +849,7 @@ def build_story(
                 chapter_names,
                 cards,
                 [not stop for stop in pauses],
-                [f"s{k}.png" if shown else None for k, shown in enumerate(captioned)],
+                [f"s{k}.png" if shown else images.PLAY_IMAGE for k, shown in enumerate(captioned)],
                 book.inventory,
                 [chapter.items for chapter in book.chapters],
                 [chapter.inventory_reset for chapter in book.chapters],

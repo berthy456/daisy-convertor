@@ -26,6 +26,9 @@ from .proc import NO_WINDOW, UTF8
 
 TITLE_IMAGE = "title.png"
 COVER_IMAGE = "cover.png"
+# The unlettered cover inside `images/`, for a chapter stage to show while it plays:
+# a stage's picture is read from `images/`, and the root `title.png` is out of reach.
+PLAY_IMAGE = "play.png"
 IMAGE_SIZE = (640, 480)
 COVER_SIZE = (512, 512)
 
@@ -952,7 +955,7 @@ def write_cover(
     title_at: str = CARD_TITLE_PLACE,
     grounds: Sequence[Path | None] = (),
 ) -> None:
-    """`title.png`, `cover.png` and one card per part, all from `source`.
+    """`title.png`, `cover.png`, `images/play.png` and one card per part, all from `source`.
 
     `style` is the screen the pack is drawn for: `bw` flattens the picture to the
     sixteen Lunii greys and turns the card inside out, white ground and black ink.
@@ -1038,3 +1041,6 @@ def write_cover(
 
         shutil.copyfile(base, out_dir / TITLE_IMAGE)
         shutil.copyfile(square, out_dir / COVER_IMAGE)
+        # The same cover, unlettered, where a chapter stage can reach it: while a
+        # chapter plays, the screen shows this rather than the card it was read from.
+        shutil.copyfile(base, images / PLAY_IMAGE)

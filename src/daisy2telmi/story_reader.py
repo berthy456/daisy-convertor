@@ -114,16 +114,19 @@ def _asset(root: Path, folder: str, name: object) -> Path | None:
 def _stage_picture(root: Path, folder: str, key: str, stage: dict) -> Path | None:
     """The picture a stage carries of its own, or None when this tool drew it.
 
-    A stage this tool wrote has a picture this tool wrote: a card's crop, or a
-    sentence's words on the card's ground, not an illustration the pack brought with
-    it. Its layouts keep the name — `s0.png` for the stage `s0` — except the STUdio
-    archive, which renames every asset and keeps the stage's own name beside it.
+    A stage this tool wrote has a picture this tool wrote: a card's crop, a
+    sentence's words on the card's ground, or the plain cover a chapter plays over,
+    not an illustration the pack brought with it. Its layouts keep the name —
+    `s0.png` for the stage `s0` — except the STUdio archive, which renames every
+    asset and keeps the stage's own name beside it.
     """
     given = stage.get("image")
     if not isinstance(given, str):
         return None
     name = _text(stage.get("name"))
-    if Path(given).stem == key or (name is not None and _STAGE_NAME.match(name)):
+    if Path(given).stem == key or given.lower() == images.PLAY_IMAGE or (
+        name is not None and _STAGE_NAME.match(name)
+    ):
         return None
     return _asset(root, folder, given)
 

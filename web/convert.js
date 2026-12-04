@@ -112,6 +112,8 @@ export function firstSeconds(segments, bytesOf, seconds) {
  * options.cardAudio(number, count): bytes for the card to say, or null to leave it silent.
  * options.cardAudioSource: "voice" (a recorded clip), "snippet" (the part's own opening)
  *   or "off" (a silent card). A part cut below chapter level always plays its opening.
+ *   A story pack whose own cards already speak keeps that sound, whatever this is set to
+ *   except "off".
  * options.cardSeconds: how many seconds of the part a card that plays its opening plays it for.
  * options.autoplay: run on to the next part when a card's audio ends, instead of waiting
  *   for OK. Without it the story waits at its chapters, whatever pauseAfter asks for.
@@ -239,7 +241,14 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     // plays its opening whatever the card audio was set to. A card the story runs
     // straight through has nothing to say at all.
     const plays = pauses[k] && source !== "off" && (source === "snippet" || cut !== "chapter");
-    if (plays) {
+    // The card this pack was read from already speaks this part: that sound is the
+    // pack's own, so it is copied as it stands, and only the cards it left silent
+    // get one made here.
+    const carried = pauses[k] && source !== "off" ? (chapter.cardAudio ?? null) : null;
+    if (carried) {
+      files.push({ name: `${dirName}/audios/c${k}.mp3`, data: carried.data });
+      card = `c${k}.mp3`;
+    } else if (plays) {
       const snippet = firstSeconds(chapter.segments, bytesOf, seconds);
       // A part shorter than the snippet needs no second copy: its card plays the part.
       card = snippet.length === 0 ? null : snippet.length === audio.length ? `s${k}.mp3` : `c${k}.mp3`;

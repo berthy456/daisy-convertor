@@ -402,6 +402,30 @@ function cardPictures(reader, folder, order, land) {
   return found;
 }
 
+/**
+ * Each part's card sound, taken from the card the player reaches it from.
+ *
+ * A story pack speaks its own announcement on the card before each part. That sound
+ * is the pack's, and it is what the story was heard with: saying it again would put
+ * another voice over the same words, and count the parts as they stand now rather
+ * than as the story counted them. Only the card a part is landed on from counts, and
+ * the stage the story opens on is left out — its sound is the title the player
+ * already plays before any part.
+ */
+function cardAudio(reader, folder, order, land, opening = null) {
+  const parts = new Set(storyStages(order).map(([key]) => key));
+  const found = new Map();
+  for (const [key, stage] of order) {
+    if (parts.has(key) || key === opening) continue;
+    const sound = reader.asset(folder, stage.audio);
+    if (sound === null) continue;
+    for (const [target] of land(stage.ok || stage.okTransition)) {
+      if (parts.has(target) && !found.has(target)) found.set(target, sound);
+    }
+  }
+  return found;
+}
+
 /** The story's own inventory list, each entry's icon resolved to the file that carries it. */
 function inventoryOf(reader, raw, folder, numbers) {
   if (!Array.isArray(raw)) return [];
@@ -473,6 +497,7 @@ function telmiStory(reader) {
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
   const operations = stageOps(order, "inventoryReset");
   const cards = cardPictures(reader, "images", order, land);
+  const sounds = cardAudio(reader, "audios", order, land);
   const parts = storyStages(order).map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
@@ -483,6 +508,7 @@ function telmiStory(reader) {
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
       image: stagePicture(reader, "images", key, stage) ?? cards.get(key) ?? null,
+      cardAudio: sounds.get(key) ?? null,
     };
   });
   return {
@@ -506,6 +532,7 @@ function studioStory(reader) {
   const stages = storyStages(order);
   const listed = [...(story.description ?? "").matchAll(LISTED_PART)].map((part) => part[1]);
   const cards = cardPictures(reader, "assets", order, land);
+  const sounds = cardAudio(reader, "assets", order, land, cover?.uuid ?? null);
   const parts = stages.map(([key, stage], index) => {
     const name = kept(stage.name) ?? "";
     // The part list under the credits is the only text a Lunii archive carries;
@@ -519,6 +546,7 @@ function studioStory(reader) {
       inventoryReset: false,
       next: targets.get(key) ?? null,
       image: stagePicture(reader, "assets", key, stage) ?? cards.get(key) ?? null,
+      cardAudio: sounds.get(key) ?? null,
     };
   });
   return {
@@ -540,6 +568,7 @@ function plainStory(reader) {
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, graph.start), land, graph.start));
   const operations = stageOps(order, "reset");
   const cards = cardPictures(reader, "img", order, land);
+  const sounds = cardAudio(reader, "sounds", order, land);
   const parts = storyStages(order).map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
@@ -550,6 +579,7 @@ function plainStory(reader) {
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
       image: stagePicture(reader, "img", key, stage) ?? cards.get(key) ?? null,
+      cardAudio: sounds.get(key) ?? null,
     };
   });
   // The pack carries no credits of its own: only the id its launcher lists it under.
@@ -597,6 +627,7 @@ export function readStory(entries, level = "chapter") {
       inventoryReset: part.inventoryReset,
       next: part.next ?? null,
       image: part.image ?? null,
+      cardAudio: part.cardAudio ?? null,
     });
   });
   return {

@@ -46,6 +46,7 @@ class _Part:
     reset: bool = False
     next: tuple[int, ...] | None = None
     image: Path | None = None
+    card_audio: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -424,6 +425,36 @@ def _card_pictures(
     return found
 
 
+def _card_audio(
+    root: Path,
+    folder: str,
+    order: list[tuple[str, dict]],
+    lands: Callable[[object], list[tuple[str, dict, int]]],
+    opening: str | None = None,
+) -> dict[str, Path]:
+    """Each part's card sound, taken from the card the player reaches it from.
+
+    A story pack speaks its own announcement on the card before each part. That sound
+    is the pack's, and it is what the story was heard with: saying it again would put
+    another voice over the same words, and count the parts as they stand now rather
+    than as the story counted them. Only the card a part is landed on from counts, and
+    the stage the story opens on is left out — its sound is the title the player
+    already plays before any part.
+    """
+    parts = {key for key, _ in _story_stages(order)}
+    found: dict[str, Path] = {}
+    for key, stage in order:
+        if key in parts or key == opening:
+            continue
+        sound = _asset(root, folder, stage.get("audio"))
+        if sound is None:
+            continue
+        for part, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
+            if part in parts:
+                found.setdefault(part, sound)
+    return found
+
+
 def _walked_moves(order: list[tuple[str, dict]], start: object) -> list[object]:
     """Every move the story's stages make, and the one it starts on."""
     return [start] + [stage.get("ok") or stage.get("okTransition") for _, stage in order]
@@ -440,6 +471,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "inventoryReset")
     cards = _card_pictures(root, "images", order, lands)
+    sounds = _card_audio(root, "audios", order, lands)
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
         note = notes.get(key)
@@ -454,6 +486,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 reset=reset,
                 next=targets.get(key),
                 image=_stage_picture(root, "images", key, stage) or cards.get(key),
+                card_audio=sounds.get(key),
             )
         )
     return _Story(
@@ -487,6 +520,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
     stages = _story_stages(order)
     listed = [title for title in _LISTED_PART.findall(story.get("description") or "")]
     cards = _card_pictures(root, "assets", order, lands)
+    sounds = _card_audio(root, "assets", order, lands, (cover or {}).get("uuid"))
     parts: list[_Part] = []
     for index, (key, stage) in enumerate(stages):
         name = _text(stage.get("name")) or ""
@@ -500,6 +534,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
                 lines=(),
                 next=targets.get(key),
                 image=_stage_picture(root, "assets", key, stage) or cards.get(key),
+                card_audio=sounds.get(key),
             )
         )
     return _Story(
@@ -533,6 +568,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "reset")
     cards = _card_pictures(root, "img", order, lands)
+    sounds = _card_audio(root, "sounds", order, lands)
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
         ops, reset = operations.get(key, ((), False))
@@ -545,6 +581,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
                 reset=reset,
                 next=targets.get(key),
                 image=_stage_picture(root, "img", key, stage) or cards.get(key),
+                card_audio=sounds.get(key),
             )
         )
     # The pack carries no credits of its own: only the id its launcher lists it under.
@@ -602,6 +639,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 inventory_reset=part.reset,
                 next=part.next,
                 image=part.image,
+                card_audio=part.card_audio,
             )
         )
     return Book(

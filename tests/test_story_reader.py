@@ -362,6 +362,24 @@ def test_a_card_picture_the_converter_wrote_is_not_handed_to_the_part_behind_it(
     assert [chapter.image for chapter in book.chapters] == [None, None]
 
 
+def test_a_part_keeps_the_sound_its_card_already_plays(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path)))
+
+    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
+        "c0.mp3",
+        "c1.mp3",
+    ]
+    assert book.chapters[0].card_audio.parent.name == "audios"
+
+
+def test_a_card_that_plays_nothing_leaves_its_part_without_a_sound(tmp_path: Path) -> None:
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["m1"]["audio"] = None
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == ["c0.mp3", None]
+
+
 STORY_JSON = {
     "format": "v1",
     "version": 1,
@@ -486,6 +504,32 @@ def test_the_picture_on_the_cover_is_not_given_to_every_part(tmp_path: Path) -> 
 
     # The cover sits above the menu it opens, not on the way to any one part.
     assert [chapter.image for chapter in book.chapters] == [None, None]
+
+
+def test_a_studio_part_keeps_the_sound_its_card_already_plays(tmp_path: Path) -> None:
+    book = extract(pack_of(write_studio_archive(tmp_path), "studio"))
+
+    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
+        "B0.mp3",
+        "D0.mp3",
+    ]
+
+
+def test_the_sound_on_the_cover_is_not_taken_as_a_card_sound(tmp_path: Path) -> None:
+    archive = write_studio_archive(tmp_path)
+    story = json.loads((archive / "story.json").read_text(encoding="utf-8"))
+    # A published story opens straight on its first part, with no card between them.
+    story["stageNodes"] = [node for node in story["stageNodes"] if node["uuid"] != "u0"]
+    story["stageNodes"][0]["okTransition"] = {"actionNode": "s0", "optionIndex": 0}
+    story["actionNodes"][0]["options"] = ["u2"]
+    (archive / "story.json").write_text(json.dumps(story), encoding="utf-8")
+    book = extract(pack_of(archive, "studio"))
+
+    # That sound is the title the player already plays before any part of the story.
+    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
+        None,
+        "D0.mp3",
+    ]
 
 
 def branch_off(story: dict, from_uuid: str, *audio: str) -> None:

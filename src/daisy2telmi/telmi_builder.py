@@ -669,22 +669,41 @@ def build_story(
         "the story stops after %s of the %d part(s)", f"{stops} card(s)" if stops else "nothing", count
     )
 
+    chapter_card_audio = [chapter.card_audio for chapter in book.chapters]
     cards = [None] * count
     spoken = 0
     if announce is not None and announce.mode != "off":
+        # A story pack that speaks on its own cards brought that sound in with it. The
+        # card keeps it, and only the cards it left silent get one made here.
+        for k, sound in enumerate(chapter_card_audio):
+            if sound is None or not pauses[k]:
+                continue
+            try:
+                audio.render((AudioSegment(sound),), audios / f"c{k}.mp3")
+            except audio.AudioError as exc:
+                log.warning("card %d keeps no audio: %s", k + 1, exc)
+                continue
+            cards[k] = f"c{k}.mp3"
+        kept = sum(1 for card in cards if card)
+        if kept:
+            log.info("keeping the story's own card audio on %d card(s)", kept)
+        waiting = [bool(stop) and card is None for stop, card in zip(pauses, cards)]
+        to_make = sum(1 for stop in waiting if stop)
         if cut == "chapter" and announce.mode != "snippet":
             # The card is heard over the narration, so it is levelled against it:
             # one pack's audio sits at -18 LUFS, another's at -25.
             story = audio.loudness(audios / f"{chapter_names[0]}.mp3")
             where = f"; the card is levelled to {tts.card_target(story):.1f} LUFS" if story is not None else ""
-            log.info("speaking %d chapter card(s) in %s%s", count, language(announce.language).name, where)
-            cards, spoken = build_card_audio(
-                count, announce, audios, tts.card_loudness(story), [c.title for c in book.chapters], pauses
+            log.info("speaking %d chapter card(s) in %s%s", to_make, language(announce.language).name, where)
+            made, _ = build_card_audio(
+                count, announce, audios, tts.card_loudness(story), [c.title for c in book.chapters], waiting
             )
+            cards = [carried or fresh for carried, fresh in zip(cards, made)]
         else:
-            log.info("playing the first %.1f s of each of the %d stopping card(s)", announce.seconds, stops)
-            cards = build_snippets(book.chapters, audios, announce.seconds, pauses)
-            spoken = sum(1 for card in cards if card)
+            log.info("playing the first %.1f s of each of the %d stopping card(s)", announce.seconds, to_make)
+            made = build_snippets(book.chapters, audios, announce.seconds, waiting)
+            cards = [carried or fresh for carried, fresh in zip(cards, made)]
+        spoken = sum(1 for card in cards if card)
 
     # The player plays title.mp3 when the story is selected, so the pack's own
     # spoken title belongs there rather than in a second stage inside the story.

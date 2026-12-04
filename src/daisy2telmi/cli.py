@@ -1026,7 +1026,7 @@ def convert(
         }.get(report.audio_mode, f"written as {audio.SPEC}"),
     )
     log.info("title.mp3 source: %s", report.title_source)
-    log.info("chapter cards: %d spoken, autoplay %s", report.cards, "on" if announce and announce.autoplay else "off")
+    log.info("chapter cards: %d with audio, autoplay %s", report.cards, "on" if announce and announce.autoplay else "off")
     if captions:
         if report.captions == 0:
             log.info("no sentence picture: the built-in font cannot letter this book's words")

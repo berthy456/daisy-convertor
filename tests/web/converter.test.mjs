@@ -749,6 +749,97 @@ test("dropping a part leaves every other card on its own picture", async () => {
   assert.deepEqual(await groundsOf(carriedPictures(await gonStory()), { carried: true, drop: [2] }), ["0", "2", "3", "4", "5"]);
 });
 
+/** The story the page wrote, each card playing the opening of the part behind it. */
+const spokenStory = async () =>
+  buildStoryZip(await pack("gon-ruby-mp3.zip"), await silence(), () => {}, { cardAudioSource: "snippet" });
+
+const soundOf = (part) => part.cardAudio?.name.split("/").pop() ?? null;
+const cardSoundOf = (story, k) => story.nodes.stages[`m${k}`].audio;
+
+test("a part keeps the sound its own card already plays", async () => {
+  const book = extractBook((await spokenStory()).files, "chapter");
+
+  assert.deepEqual(book.chapters.map(soundOf), ["c0.mp3", "c1.mp3", "c2.mp3", "c3.mp3", "c4.mp3", "c5.mp3"]);
+});
+
+test("a card that plays nothing leaves its part without a sound", async () => {
+  const book = extractBook((await gonStory()).files, "chapter");
+
+  assert.deepEqual(book.chapters.map(soundOf), [null, null, null, null, null, null]);
+});
+
+test("a Lunii part keeps the sound its archive carries on its card", () => {
+  const book = extractBook(studioEntries(), "chapter");
+
+  assert.deepEqual(book.chapters.map(soundOf), ["B0.mp3", "D0.mp3"]);
+});
+
+/** The Lunii archive above, its cover opening straight onto its first part. */
+function studioCoverOpening() {
+  const story = structuredClone(STUDIO);
+  story.stageNodes = story.stageNodes.filter((node) => node.uuid !== "u0");
+  story.stageNodes[0].okTransition = { actionNode: "s0", optionIndex: 0 };
+  story.actionNodes[0].options = ["u2"];
+
+  const entries = [{ name: "story.json", data: utf8(JSON.stringify(story)) }, { name: "thumbnail.png", data: utf8("x") }];
+  for (const node of story.stageNodes) {
+    for (const asset of [node.image, node.audio]) {
+      if (asset) entries.push({ name: `assets/${asset}`, data: utf8("x") });
+    }
+  }
+  return entries;
+}
+
+test("the sound on a story's own cover is not taken as a card sound", () => {
+  const book = extractBook(studioCoverOpening(), "chapter");
+
+  assert.deepEqual(book.chapters.map(soundOf), [null, "D0.mp3"]);
+});
+
+test("a card the story already speaks keeps its own audio", async () => {
+  const own = await spokenStory();
+  const again = await buildStoryFiles(own.files, await silence(), () => {}, { cardAudioSource: "voice" });
+
+  assert.deepEqual(again.book.chapters.map((_, k) => cardSoundOf(again, k)), [
+    "c0.mp3",
+    "c1.mp3",
+    "c2.mp3",
+    "c3.mp3",
+    "c4.mp3",
+    "c5.mp3",
+  ]);
+  const brought = own.files.find((file) => file.name === `${own.dirName}/audios/c0.mp3`);
+  const written = again.files.find((file) => file.name === `${again.dirName}/audios/c0.mp3`);
+  assert.deepEqual([...written.data], [...brought.data]);
+});
+
+test("a silent card silences the sound the story brought", async () => {
+  const again = await buildStoryFiles((await spokenStory()).files, await silence(), () => {}, { cardAudioSource: "off" });
+
+  assert.deepEqual(again.book.chapters.map((_, k) => cardSoundOf(again, k)), [null, null, null, null, null, null]);
+});
+
+test("a card the story runs straight through keeps no sound", async () => {
+  const own = await spokenStory();
+  const run = await buildStoryFiles(own.files, await silence(), () => {}, {
+    cardAudioSource: "snippet",
+    autoplay: true,
+    pauseAfter: "never",
+  });
+
+  assert.deepEqual(run.book.chapters.map((_, k) => cardSoundOf(run, k)), [null, null, null, null, null, null]);
+});
+
+test("dropping a part leaves every other card its own sound", async () => {
+  const own = await spokenStory();
+  const kept = await buildStoryFiles(own.files, await silence(), () => {}, { cardAudioSource: "voice", drop: [2] });
+
+  assert.deepEqual(kept.book.chapters.map((_, k) => cardSoundOf(kept, k)), ["c0.mp3", "c1.mp3", "c2.mp3", "c3.mp3", "c4.mp3"]);
+  const second = kept.files.find((file) => file.name === `${kept.dirName}/audios/c1.mp3`);
+  const brought = own.files.find((file) => file.name === `${own.dirName}/audios/c2.mp3`);
+  assert.deepEqual([...second.data], [...brought.data]);
+});
+
 test("the written zip reads back identically", async () => {
   const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
   const story = await buildStoryFiles(await pack("gon-ruby-mp3.zip"), silent);

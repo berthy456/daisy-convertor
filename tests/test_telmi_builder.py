@@ -424,6 +424,113 @@ def test_one_failing_snippet_leaves_every_card_silent(tmp_path, monkeypatch) -> 
     assert build_snippets(parts, tmp_path) == [None, None]
 
 
+def carried_card_book(tmp_path) -> Book:
+    """Two parts, the first arriving on a card that already speaks."""
+    from daisy2telmi.extractor import AudioSegment
+
+    own = tmp_path / "pack" / "own0.mp3"
+    return make_book(
+        chapters=(
+            Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), card_audio=own),
+            Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),)),
+        )
+    )
+
+
+def card_audio_of(story_dir: Path) -> list:
+    nodes = json.loads((story_dir / "nodes.json").read_text(encoding="utf-8"))
+    return [nodes["stages"][f"m{k}"]["audio"] for k in range(2)]
+
+
+def test_a_card_the_story_already_speaks_keeps_its_own_audio(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, tts
+
+    asked: list = []
+
+    def render(segments, dest, limit=None):
+        asked.append((dest.name, [Path(segment.src).name for segment in segments], limit))
+        return "cut"
+
+    made: list = []
+    monkeypatch.setattr(audio, "render", render)
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(audio, "loudness", lambda path: None)
+    monkeypatch.setattr(tts, "synthesize_all", lambda phrases, language, paths, **kwargs: made.extend(paths))
+    out = tmp_path / "story"
+    report = build_story(carried_card_book(tmp_path), out, Announce(mode="number"))
+
+    assert ("c0.mp3", ["own0.mp3"], None) in asked
+    assert [Path(path).name for path in made] == ["c1.mp3"]
+    assert card_audio_of(out) == ["c0.mp3", "c1.mp3"]
+    assert report.cards == 2
+
+
+def test_a_silent_card_silences_the_one_the_story_brought(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    out = tmp_path / "story"
+    report = build_story(carried_card_book(tmp_path), out, Announce(mode="off"))
+
+    assert card_audio_of(out) == [None, None]
+    assert report.cards == 0
+
+
+def test_a_card_the_story_runs_through_keeps_no_sound(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, tts
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(audio, "loudness", lambda path: None)
+    monkeypatch.setattr(tts, "synthesize_all", lambda *args, **kwargs: None)
+    out = tmp_path / "story"
+    report = build_story(carried_card_book(tmp_path), out, Announce(autoplay=True, pause_after="never"))
+
+    assert card_audio_of(out) == [None, None]
+    assert report.cards == 0
+
+
+def test_a_snippet_card_keeps_the_sound_the_story_already_plays(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio
+    from daisy2telmi.telmi_builder import CARD_SNIPPET_SECONDS
+
+    asked: list = []
+
+    def render(segments, dest, limit=None):
+        asked.append((dest.name, [Path(segment.src).name for segment in segments], limit))
+        return "cut"
+
+    monkeypatch.setattr(audio, "render", render)
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    out = tmp_path / "story"
+    build_story(carried_card_book(tmp_path), out, Announce(mode="snippet"))
+
+    assert ("c0.mp3", ["own0.mp3"], None) in asked
+    assert ("c1.mp3", ["b.mp3"], CARD_SNIPPET_SECONDS) in asked
+
+
+def test_one_card_that_cannot_be_copied_leaves_the_others_alone(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, tts
+
+    def render(segments, dest, limit=None):
+        if dest.name == "c0.mp3":
+            raise audio.AudioError("not an audio file")
+        return "cut"
+
+    made: list = []
+    monkeypatch.setattr(audio, "render", render)
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(audio, "loudness", lambda path: None)
+    monkeypatch.setattr(tts, "synthesize_all", lambda phrases, language, paths, **kwargs: made.extend(paths))
+    out = tmp_path / "story"
+    build_story(carried_card_book(tmp_path), out, Announce(mode="number"))
+
+    # The card that could not keep its own sound gets one made instead.
+    assert [Path(path).name for path in made] == ["c0.mp3", "c1.mp3"]
+    assert card_audio_of(out) == ["c0.mp3", "c1.mp3"]
+
+
 def test_the_description_lists_only_the_first_parts() -> None:
     """A book cut to the sentence level has hundreds of them; Telmi-Sync shows this list."""
     from daisy2telmi.extractor import Chapter

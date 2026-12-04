@@ -152,6 +152,8 @@ s<k>   chapter:   audio s<k>.mp3, autoplay on, ok → m[k+1], home → m[k]
 
 A card the story stops on carries its card audio and waits for OK (`autoplay: false`); a card it runs straight through has no audio and `autoplay: true`. Which cards those are comes from `--cut` and `--pause-after`: a book cut to chapters stops at every one of them, and a finer cut stops at the end of each chapter unless it was asked to pause at its own parts.
 
+A story pack read back in carries the sound its own cards already play: that sound is copied into the new pack as `c<k>.mp3`, and only the cards it left silent get one spoken or cut here. `--announce off` silences a carried card with the rest, and a card the story runs through keeps no sound either way (`story_reader._card_audio`, `telmi_builder.build_story`; `cardAudio` and `options.cardAudioSource` in the page).
+
 With `--captions` a chapter stage carries `image: s<k>.png` too; without it the chapter has no picture and keeps showing the card it was read from.
 
 The last chapter's `ok` is `null`, which is how the published sample packs end a story.

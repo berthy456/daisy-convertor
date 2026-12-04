@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import builtins
 import json
 import re
+import symtable
 from pathlib import Path
 
 import pytest
@@ -167,3 +169,29 @@ def test_every_cover_word_the_window_asks_for_exists_in_every_language() -> None
     assert asked
     for code, words in i18n.UI.items():
         assert not sorted(asked - set(words)), f"{code} is missing {sorted(asked - set(words))}"
+
+
+def test_each_script_the_app_runs_outside_itself_binds_every_name_it_reads() -> None:
+    """These scripts are run by another Python and never imported here, so a name they
+    read without ever binding it only shows up in a published binary.
+
+    `ombres_run.py` cut, blurred and rebuilt the cover, then stopped on the `canvas` the
+    job handed it and its `main` never read out of the JSON.
+    """
+    package = Path(__file__).resolve().parents[1] / "src" / "daisy2telmi"
+    scripts = sorted(package.glob("*_run.py")) + sorted(package.glob("*_speak.py"))
+    assert scripts
+    for script in scripts:
+        top = symtable.symtable(script.read_text(encoding="utf-8"), script.name, "exec")
+        bound = {s.get_name() for s in top.get_symbols() if s.is_assigned() or s.is_imported()}
+        tables = list(top.get_children())
+        while tables:
+            table = tables.pop()
+            tables.extend(table.get_children())
+            read = {
+                s.get_name()
+                for s in table.get_symbols()
+                if s.is_referenced() and s.is_global() and not (s.is_local() or s.is_parameter())
+            }
+            missing = sorted(read - bound - set(dir(builtins)))
+            assert not missing, f"{script.name}: {table.get_name()} reads {missing}, which nothing binds"

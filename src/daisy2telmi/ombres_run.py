@@ -182,6 +182,7 @@ def draw(source: str, dest: str, cut, style, values: dict, canvas: tuple[int, in
 def main(argv: list[str]) -> int:
     job = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     values = job["params"]
+    canvas = tuple(job["canvas"])
     # Each model is loaded once for the whole list: a story's scenes are hundreds of
     # pictures, and loading 180 MB per picture would spend the run on the loading.
     cut = new_session(CUT_MODEL)

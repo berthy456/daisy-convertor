@@ -76,6 +76,12 @@ jobs:
         run: |
           $bytes = [IO.File]::ReadAllBytes("dist\daisy-convertor\daisy-convertor.exe")
           if ([Text.Encoding]::ASCII.GetString($bytes) -match "UPX!") { Write-Error "the exe is UPX-packed"; exit 1 }
+      # Neither Inno Setup nor PyInstaller complains when the icon it was told to
+      # write never lands: the exe still runs, and Windows draws its own picture.
+      - name: Check the exe icon
+        run: |
+          python tools/check_exe_icon.py dist\daisy-convertor\daisy-convertor.exe (Get-ChildItem dist\daisy-convertor-*-setup.exe).FullName
+          exit $LASTEXITCODE
       # The setup.exe is what the user runs, so the test runs it and asks the app
       # it installed to convert a book.
       - name: Install it the way a user would

@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-04. Version 1.8.3. `main` and `origin/main` are both at `d4c731d`, nothing local to push.
+State as of 2026-12-04 (evening). Version 1.8.3. `main` and `origin/main` are both at `0234f76`, nothing local to push.
 
 ## Where things stand
 
@@ -9,12 +9,116 @@ State as of 2026-12-04. Version 1.8.3. `main` and `origin/main` are both at `d4c
 | Version | `1.8.3` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.3` published 2026-12-04T07:04:14Z from `463efe6` |
-| Python tests | 1019 collected: 1016 pass + 3 skip on the Mac without the GUI file, 297 pass + 3 skip in the `gate` container |
+| Python tests | 1022 collected: 1019 pass + 3 skip on the Mac without the GUI file (261 s), 297 pass + 3 skip in the `gate` container (41 s) |
 | Browser tests | 323: 322 pass, 1 skip |
-| CI | the last `main` push (run 47304151931) is green: `test`, `linux-deb`, `windows-exe`, `macos-dmg` ×2, `web`, `appimage` success, `release` skipped |
+| CI | run 47333443050 (`0234f76`): `test`, `linux-deb`, `windows-exe` steps 1–14, `appimage`, `macos-dmg` ×2, `web` success; `windows-exe` fails at its 15th step, `release` skipped |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
-### Running the suites
+## 1. The Windows cover step fails: one bug, one line (task #405)
+
+### What the build job says
+
+`windows-exe` step 15 "Smoke test the Lunii cover models" ran 12:30:43Z → 12:32:21Z (1 min 38 s), so the 20-minute job limit is not the problem. Everything before it passed, including the install the step asks of the installed exe:
+
+```
+INFO: making a Lunii cover environment in C:\Users\runneradmin\AppData\Local\daisy2telmi\ombres
+INFO: Successfully installed ... numpy-2.2.6 onnxruntime-1.26.0 opencv-python-headless-4.12.0.88 pillow-11.3.0 rembg-2.0.66 ...
+INFO: downloading isnet-general-use.onnx
+INFO: downloading face_paint_512_v2_0.onnx
+INFO: cover: -I C:\Users\runneradmin\AppData\Local\daisy2telmi\app\_internal\ombres_run.py C:\Users\RUNNER~1\AppData\Local\Temp\ombres-smqh4d3w.json
+INFO: cover: redrawing 1/1: cropped.png
+ERROR: PermissionError: [WinError 32] The process cannot access the file because it is being used by another process: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\ombres-smqh4d3w.json'
+ERROR: a file of the same name already exists: C:\smoke\cover\_00_gon-ruby-mp3_... holds an unfinished story. Overwrite it to write the story again
+```
+
+The install half of #405 is therefore proven on Windows: the frozen exe finds the Python the setup left in the user's folder, builds the venv, pins the six packages and downloads both models. The helper script is found and bundled. The cover is drawn. Only the cleanup dies.
+
+### Why it fails
+
+`ombres.make_covers` writes its job file with `tempfile.mkstemp` (`src/daisy2telmi/ombres.py:313`) and throws the descriptor away into `_`:
+
+```python
+_, name = tempfile.mkstemp(prefix="ombres-", suffix=".json")
+```
+
+`mkstemp` leaves that descriptor open for the life of the process. The `finally` at `ombres.py:319` then calls `job_path.unlink()`, and Windows refuses to remove a file its own process still holds open — `WinError 32`. Linux and macOS allow unlinking an open file, which is why the same code runs on macOS and on the Debian box and has never said anything here.
+
+The second ERROR line is not a second bug: `_unfinished()` (`cli.py:626`) is the CLI's usual way of naming what a failed run left in the output folder.
+
+### The fix
+
+```python
+fd, name = tempfile.mkstemp(prefix="ombres-", suffix=".json")
+os.close(fd)
+```
+
+Nothing else in the cover path needs to change. `os` is already imported in `ombres.py`.
+
+### What it means for the published binaries
+
+`ombres.make_cover` is the one entry point for every cover: the GUI's **Auto Lunii cover** button, its **Advanced** popup's **Apply Changes**, the scenes button, and `--ai-cover`. All of them go through `make_covers`, so **every AI cover in the published Windows binaries fails the same way** — the models draw the cover, then the run ends in an error report. 1.8.1, 1.8.2 and 1.8.3 all carry it.
+
+### Then 1.8.4
+
+1. Apply the two-line fix, keep step 15 as its proof, push, watch `windows-exe` green.
+2. Bump `1.8.4` in the three places (`src/daisy2telmi/__init__.py:3`, `pyproject.toml:3`, `web/index.html:21`); `tests/test_version.py` fails otherwise.
+3. Tag `v1.8.4` with an annotated message, one line per change, last line the web converter link; the `release` job (tags only) publishes the five assets.
+4. Copy the build into `beta/beta14` (beta13 is the untracked dev dmg, see §7).
+
+### Still open inside #405
+
+- The **Advanced** popup has never been opened on real Windows Tk. `ttk.Scale` has no `resolution` option — it used to raise `TclError: unknown option "-resolution"` — and `CoverAdvanced._snapped()` snaps onto the step instead. The Windows GUI probe in the job is `-k "bar_mark or app_icon"`; widening it to the CoverAdvanced tests (`tests/test_gui.py:3465-3545`) is the way to prove it there. The Linux half is already run in `gate`.
+- On the Debian box: `--install-cover` exits 0 in 1.9 s and names `~/.local/share/daisy2telmi/ombres/bin/python`; `--format lunii --ai-cover` and `--cover-scenes` both ran there. An unexplained `covers/cropped.png` (296 930 B, 12:38) sits in the covers folder — not investigated.
+
+## 2. The inventory: what it is, where it travels, what proves it
+
+### The model
+
+The inventory is the Telmi story's list of items the player collects, and the operations each stage performs on them. It is not a DAISY thing: only a story pack read back in has one.
+
+| Name | Where |
+| :--- | :--- |
+| `Item(name, initial_number, max_number, display, image)` | `extractor.py:48` |
+| `Operation` — one stage's change to one item | `extractor.py:65` |
+| `Chapter.items` and `Chapter.inventory_reset` | `extractor.py:99-102` |
+| `Book.inventory` | `extractor.py:126` |
+
+### The path through the code
+
+- Read in: `story_reader.py:372 _inventory` reads a Telmi `nodes.json` (`initialNumber` / `maxNumber`, icons under `images/`) at `:501`, and a Lunii or Flam story graph (`init` / `max`, icons under `img/`) at `:597`; the per-stage operations and `inventoryReset` come from `_stage_ops` at `:346-472`.
+- Written out for Telmi: `telmi_builder.py:847` hands `book.inventory` to `build_nodes`, which writes `nodes["inventory"]` (`:466`), each stage's `items` and `inventoryReset` (`:457`), and copies each icon as `i0.png`, `i1.png` … through `_write_inventory_images` (`:356`). The count and how many carry a picture are logged at `:858-862`.
+- Written out for the Flam: `flam_pk.py:710-741` reads the list into the pack's `nodes.json`, `:341` validates each operation, `:682-687` writes the stage operations and the reset, and `:414` draws each icon inside the launcher's 128×128 `img/*.lif` box, never enlarged.
+- Web mirror: `web/story.js:520` (Telmi) and `:591` (Lunii/Flam graph) read it, `:645` carries it into the book; `web/convert.js:300-321` writes it and logs a `prog_inventory` step; `web/telmi.js:163` writes `nodes.inventory`; `web/flam.js:536-564` reads the Flam list.
+
+### The tests that cover it
+
+| Test | What it pins |
+| :--- | :--- |
+| `tests/test_story_reader.py:302` | a read-back story keeps its items, their numbers, its icon file and the stage's reset |
+| `tests/test_story_reader.py:322` | a story with no inventory carries none, and no part carries operations |
+| `tests/test_telmi_builder.py:137` | a story with no inventory says nothing about one — no `inventory` key, no `items`, no `inventoryReset` |
+| `tests/test_telmi_builder.py:143` | the list, its icons and its operations are written out |
+| `tests/test_telmi_builder.py:160` | a whole conversion keeps the list and renames the icons `i0.png`, `i1.png` |
+| `tests/test_flam_pk.py:311` | the inventory crosses into the `.plain.pk` with its `.lif` icon |
+| `tests/test_flam_pk.py:330` | an `inventory` that is not a list is refused |
+| `tests/test_flam_pk.py:338` | an inventory operation that is not one is refused |
+| `tests/test_flam_pk.py:476` | the inventory reads back out of the Flam pack, icon and reset included |
+| `tests/test_lua_table.py:114` | an inventory survives the Lua table the Flam launcher returns |
+| `tests/web/converter.test.mjs:521` | web: no inventory, nothing said about one |
+| `tests/web/converter.test.mjs:533` | web: the inventory reads back with its parts |
+| `tests/web/converter.test.mjs:562` | web: the inventory and its icons are written back |
+| `tests/web/plain.test.mjs:100` | web: the Flam pack's inventory comes back with `img/item.lif` |
+| `tests/web/flam.test.mjs:91` | web: the item reached the story graph |
+| `tests/web/flam.test.mjs:117` | web: the inventory icon fits the 128×128 box (drawn 128×85) |
+
+### What is not covered
+
+- **No GUI test names the inventory**: `grep inventory tests/test_gui.py` is empty. The window carries it through the read-back (task #371) without showing it, so nothing proves the window still converts a story with its items intact.
+- **No CLI test file exists at all** (`tests/test_cli.py` is absent). The CLI's inventory path is only reached through `tests/test_integration.py`.
+- **The card installs say nothing about it**: no test asserts that a story installed with `--install-flam` or `--install-lunii` still lists its items on the card. The installed folder is copied from the pack, so it travels — unproven.
+- **The other writers carry no inventory** — `lunii_pk.py`, `playlist.py`, `merlin.py` and `daisy_writer.py` hold zero hits. Those machines have no inventory concept, so this is a decision to keep, not a gap to fill.
+
+## 3. Running the suites
 
 ```
 cd ~/daisy
@@ -27,68 +131,154 @@ docker exec -d gate bash -lc "Xvfb :99 -screen 0 1280x1024x24 >/dev/null 2>&1"
 docker exec gate bash -lc "cd /repo && DISPLAY=:99 PYTHONPATH=/repo/src python3 -m pytest tests/test_gui.py -q -p no:cacheprovider"
 ```
 
-The CLI is `.venv/bin/python -m daisy2telmi.cli <input> <output> --format telmi`; `.venv/bin/daisy-convertor` is not created by the local install.
+- The CLI is `.venv/bin/python -m daisy2telmi.cli <input> <output> --format telmi`; `.venv/bin/daisy-convertor` is not created by the local install, and the output folder is a positional, not a flag.
+- The `gate` container's Xvfb is often a defunct process; a stale `/tmp/.X99-lock` then makes its `pgrep Xvfb` guard skip starting a server and every GUI test skips. Clear both files first.
+- The 3 Python skips are `tests/test_published_pack.py:21`, `:26` and `:34`: `published sample missing: /Users/admin/daisy/_00_La reine des pirates_fffffd-19d14f92f57`. That folder is gitignored and was deleted from disk. The 1 browser skip is in the same family.
+- Timings worth knowing: non-GUI Python ≈ 260 s, GUI in `gate` ≈ 41 s, browser ≈ 10 s. `tests/test_ombres.py` alone is 16 tests in ≈ 1 s, so it is cheap to run on its own while iterating.
 
-The `gate` container's Xvfb is often a defunct process; a stale `/tmp/.X99-lock` then makes the `pgrep Xvfb` guard skip starting a server and every GUI test skips. Clear both files first.
+## 4. How the work is done
 
-The 3 skips are `tests/test_published_pack.py:21`, `:26` and `:34`: `published sample missing: /Users/admin/daisy/_00_La reine des pirates_fffffd-19d14f92f57`. That folder is gitignored and was deleted from disk.
+### The loop for every task
 
-## 1. Install the cover tools on Windows and on Debian (task #405)
+1. Read the code that owns the behaviour before changing it — the writer, the reader and the web mirror, because a format change is three places.
+2. Write the test first when the task is a corrective: the test states the behaviour that used to break, in the file that owns that format (`test_flam_pk.py` for the Flam pack, `test_story_reader.py` for a read-back, `test_gui.py` for the window, `tests/web/*.test.mjs` for the page).
+3. Run the affected suite first, then all three suites, then the GUI suite in `gate` when any `gui.py` line moved.
+4. Prove it on the machine the bug was reported on — the Debian box over SSH, or a CI build job for Windows. A green local suite is not proof for a frozen binary.
+5. Commit with `Co-Authored-By: qwen-flash-next` (no email), push only once the fix is proven.
+6. Copy a build the user is asked to test into `beta/betaN`, numbered up, never overwritten.
 
-The shadow-and-light cover pipeline is written and runs end to end on macOS: `ombres.py`, `ombres_run.py`, pinned packages and pinned `.onnx` models, the Options install button, the GUI's **Auto Lunii cover** button with its **Advanced** popup, and `--ai-cover` on the CLI. It has never been installed or run on Windows or on the Debian box.
+### What each suite is for
 
-- Install from **Options** on each machine, then run one `--ai-cover` conversion there. `rembg[cpu]` needs a Python below 3.14, and this Mac's `python3` is 3.15.2 — what each machine has on `PATH` decides whether the install finds a usable interpreter or stops with the "Python 3.10 to 3.13" message.
-- Check the frozen binary finds `ombres_run.py`: `build_binary.py` bundles every `*_speak.py` and `*_run.py` through `_runnable_scripts()`, and `tests/test_build_binary.py` asserts the set. A Windows build that cannot find the helper is the failure to look for.
-- Open the **Advanced** popup on Windows and on Linux. `ttk.Scale` has no `resolution` option, so it used to raise `TclError: unknown option "-resolution"`; `CoverAdvanced._snapped()` snaps the slider onto its step instead.
-- The cover tools are not shipped in the binaries; they are installed on demand into the app's own folder.
+| Suite | Proves |
+| :--- | :--- |
+| `tests/test_*` (non-GUI) | the formats: readers, writers, the card installs, the CLI's words and exit codes, the settings file, i18n, the version |
+| `tests/test_gui.py` (in `gate`) | the window: cards, comboboxes, sliders, the report lines, the buttons' text, resize behaviour. It drives real Tk on Xvfb, so a `TclError` shows up here and nowhere else |
+| `tests/web/*.test.mjs` | the browser build of the same formats, run under `node --test` against the same fixtures |
+| `tests/test_integration.py` | a whole pack through to a written archive, read back with `tests/nodes_validator.py` and `tests/lunii_validator.py` |
 
-## 2. Decide what happens to `gon-ruby-mp3.zip` (task #407)
+`tests/nodes_validator.py` checks a generated story against the rules Telmi-Sync and the story teller enforce, read off their sources rather than guessed. `tests/lunii_validator.py` is a port of `StudioStory` from Lunii.QT's `pkg/api/stories.py`: it rebuilds the `ni`/`ri`/`si`/`li` index a Lunii's tools build and checks the archive against it. Both are used by the tests and never shipped.
+
+`tests/conftest.py` points `XDG_CONFIG_HOME` and `APPDATA` at a temp folder for the whole session, so no test ever reads or writes the real `~/.daisy2telmi`.
+
+### Static checks that stand in for a machine you do not have
+
+- `tests/test_ombres.py:190` walks every `*_run.py` and `*_speak.py` with `symtable` and fails when a function reads a global nothing binds. Those scripts are run by another interpreter and never imported here, so a plain import test cannot see it — this is how the `canvas` bug in `ombres_run.py` was caught.
+- `tests/test_build_binary.py:60` asserts that every script the app runs in another Python is bundled (`_runnable_scripts()` globs `*_speak.py` and `*_run.py`), because PyInstaller cannot see a path built at run time.
+- `tools/check_exe_icon.py` reads each built Windows exe's icon back out of its PE resources and fails when a size the shell reads is missing; `tests/test_exe_icon.py` proves the reader on a synthetic PE32; the `windows-exe` job runs it as its tenth step.
+- `tools/check_glibc.py` and `tests/test_check_glibc.py` keep the AppImage's declared glibc under what old hosts carry.
+- `tests/test_i18n.py` and `tests/test_ombres.py:179` gate the words: every key the GUI asks for must exist in all ten languages, so a new option cannot ship in English only.
+
+### The scripts in `tools/`
+
+| Script | What it is for |
+| :--- | :--- |
+| `make_icons.py` | redraws every icon file from the SVGs in `assets/` — the one place an icon is authored |
+| `make_appimage.py` | assembles the AppImage from the built folder (`--appimagetool PATH` when the tool is not on `PATH`) |
+| `make_deb.py` | builds the `.deb` with the standard library only, so the package can be produced and verified on any OS |
+| `make_web_voices.py` | regenerates `web/voices/`: the card phrases in every language. A browser tab can play speech but cannot capture it to a file, so the page ships clips instead of synthesising |
+| `make_web_flam_runtime.py` | copies the Flam story runtime into `web/flam_runtime/`, which the page fetches when it writes a `.plain.pk` |
+| `make_web_flam_fixture.py` | writes the story folder and the Flam pack the web tests compare against — the browser suite and the Python suite are held to the same bytes |
+| `check_exe_icon.py` | reads a built Windows exe's icon out of its PE resources and fails when a size the shell reads is missing |
+| `check_glibc.py` | fails when a bundled library needs a newer glibc than the release floor |
+| `theming_demo.py` | the Tk theming study window (`--facts` prints what this Tk offers and stops) |
+
+`tools/` scripts are run by the build jobs and by the tests that cover them (`tests/test_make_appimage.py`, `test_make_deb.py`, `test_make_web_voices.py`, `test_check_glibc.py`, `test_exe_icon.py`); they are not shipped in the binaries.
+
+### Gates a change must pass
+
+- **Version**: three places, `tests/test_version.py` fails otherwise.
+- **Parity**: every change that can apply to the other platforms goes to `web/` too. Documented exceptions, all because a browser cannot do the thing: the jobs list, TTS and AI voice (including the TTS Engine and Voice comboboxes), the AI cover pipeline, "Send to the Flam", "Send to the Lunii", the CLI-only mount fields, the GUI's drawn title band, the GUI **Browse** button opening on a pack's own pictures, and the web page already hiding the negative row.
+- **Format gates**: `--ai-cover`, the cover buttons and the negative tick belong to the `lunii` export alone (`tests/test_ombres.py:122` asserts the other four are refused).
+- **Docs**: `manual.md` and the READMEs state facts, not narrative; no explanatory comment in a config; a test report stays short.
+
+### Reading CI
+
+- The repo path for the API is `berthy456/daisy-convertor`, taken from `git config --get remote.origin.url` — never guessed.
+- Runs for one commit: `GET /repos/<repo>/actions/runs?head_sha=<sha>`.
+- Step outcomes: `GET /repos/<repo>/actions/runs/<run>/jobs`, then `job["steps"]` — numbered, each with a `conclusion`. Step names are not in the log.
+- Logs: `GET /repos/<repo>/actions/jobs/<job>/logs` answers 302, so `curl -sL`. Log groups are labelled `##[group]Run <first line of the run block>`, not by step name, so a distinctive string from the step body is what to search for.
+- A job that fails on a step is fixed by reading that step's log, not by re-running it blind. A `timeout-minutes` is raised only after a job actually fails on it.
+
+### Talking to GitHub
+
+- `gh` is not authenticated. Reads use an unauthenticated `curl`, or the token when the API rate limit needs it.
+- The token lives in the macOS keychain (inet credential, service `github.com`, account `x-access-token`) and is fetched as `TOKEN=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill | sed -n 's/^password=//p')`. Its value is never printed; only the HTTP code is. Its scopes are `repo, workflow, write:packages`.
+- Shell state does not persist between commands, so the token is fetched in the same command that uses it.
+- Releases and tags are written through the API or `git tag` + `git push`, and the `release` job (tags only) attaches the assets.
+
+### The Debian box
+
+- SSH uses the key installed once with `ssh-copy-id`; the host, user and password never appear in a report, a document or a piece of code. A card path is written `/media/<user>/LUNII`.
+- Source lives in `~/daisy-src` (a clone, kept fast-forward with `git pull --ff-only`); a local edit that turns out to be the same fix as the committed one is stashed with a message, not discarded.
+- There is no venv there: the CLI runs as `PYTHONPATH=$HOME/daisy-src/src python3 -m daisy2telmi.cli …` with `PATH=$HOME/ffmpeg-build/bin:$PATH`, ffmpeg 179 998 416 B downloaded fresh from BtbN. Python there is 3.13.5; this Mac's `python3` is 3.15.2, which is above the cover tools' ceiling (`ombres.MAX_PYTHON = (3, 14)`).
+- Binaries and models are downloaded fresh from their official source, never copied off the box.
+
+### Scratch files and untrusted packs
+
+- Anything downloaded or unpacked goes in its own new empty directory; the scripts I write stay in a different directory and take paths as arguments. Python that reads such data runs with `python3 -I`. Scratch lives in `/tmp` (`/tmp/watchcover/`, `/tmp/jobs.json`, `/tmp/winlog.txt`), never in the repo.
+- `gon-ruby-mp3.zip` at the root is a test fixture, not scratch — see §6.
+
+### Test idioms used here
+
+- A fake external run that reads the job it was handed and leaves the files it was told to leave (`tests/test_ombres.py:64 _fake_run`), so the job's own contents are asserted, not just the call.
+- `caplog` for the CLI's error words and its exit code (`main([...]) == 2`), because the CLI's contract is its words.
+- A small `argparse.Namespace` builder when a function only reads a few flags (`tests/test_ombres.py:154 _args`).
+- `monkeypatch.setattr(settings, "data_dir", lambda: tmp_path)` in an autouse fixture, so nothing touches the machine's real data folder.
+- Test names are English sentences about the behaviour ("a second run over a drawn cover replaces it"), never the function under test.
+
+## 5. Remaining features
+
+### Send a story onto a mounted Merlin card (#394)
+
+The Merlin writer exists; the card install does not.
+
+- What is already there: `merlin.py` writes `playlist.bin` as 152-byte records (`RECORD_SIZE`, `NAME_FIELD` 64, `TITLE_FIELD` 66, `MAX_NAME` 57, kinds root/folder/audio), `read_playlist`/`write_playlist`/`pack`/`unpack`, the card's own file naming (`Playlist`, `file_name()` at `:150`), the picture and audio specs (`PICTURE = 128`, `SAMPLE_RATE = 44100`), the card files to leave alone (`KEEP = ("sleep.cfg", "wifi.cfg", "default")` at `:49`), and the import note. `--merlin-merge` already reads a card's own `playlist.bin` and adds the story under it (`cli.py:416`, `:964-972`).
+- What to write: a `merlin_device.py` holding the same shape as `lunii_device.py` and `flam_device.py` — `MerlinDeviceError`, `Device`, `is_merlin(root)`, `find_mounts()`, `named_mount()`, `mount_report()`, `install(pack_path, device, root)`, `read_index()`/`add_story()` for `playlist.bin`, reusing `mounts.mount_roots()`. The card's root is flat: `playlist.bin` beside `.mp3` and `.jpg` files, no sub-folders.
+- CLI: `--install-merlin MOUNT` and `--merlin-mounts`, added to the `standalone` set in `_parse_args`, to the "pass one" guard at `cli.py:461`, to `report_mounts("merlin")`, and to `convert(..., install_on=…)` at `cli.py:1149-1167`.
+- GUI: `"merlin": merlin_device` in `CARD_DEVICES` (`gui.py:75`), which brings the **Send** name (`fmt_send_merlin`), the not-mounted report line (`merlin_not_mounted`), the archive box's third choice (the pattern is #376, `gui.py:2919-2990`), and the Options mount folder (the pattern is #379). Words in all ten languages, gated by `tests/test_i18n.py`.
+- Web: no counterpart — a browser cannot write onto a mounted card, the same documented exception as the Flam and the Lunii sends.
+- Tests: follow `tests/test_lunii_device.py` and `tests/test_flam_device.py` — a fake card tree on disk, the mount report, the record added to an existing `playlist.bin`, the card's `KEEP` files left alone, a refused mount, and the CLI's `--merlin-mounts` exit code.
+
+### Read and write the Yoto and Tonies formats (#393)
+
+Not started, and it starts with research, not code: the container each player reads (Yoto's card format and its audio/chapter packaging, Tonies' container and its UID/key handling), the official sources to read them off, and which of the two the user actually owns. Expect one study task (like #347 for the Flam, which preceded #348–#366) before any writer.
+
+### Sign the Windows setup and app exe (#317)
+
+Blocked on the user: it needs a code-signing certificate to buy. UPX is already off (`--noupx`, task #318). Once a certificate exists: sign `dist\daisy-convertor.exe` and the setup output in the `windows-exe` job (`osslsigncode` or `signtool`), keep the key out of the repository, and assert the signature back out of the built file the way `tools/check_exe_icon.py` asserts the icon.
+
+## 6. Decide what happens to `gon-ruby-mp3.zip` (#407)
 
 `gon-ruby-mp3.zip` is the only story-shaped archive left at the root, and it is load-bearing: `tests/test_integration.py`, `test_jobs.py`, `test_playlist.py`, `test_daisy_writer.py`, `test_web_converter.py`, the six `tests/web/*.test.mjs` suites, four CI smoke steps and `manual.md` all name it. The `.mjs` tests read it with no fallback, so deleting it fails the browser suite unless each gains a skip. Keeping it leaves a 2009 audiobook in a public repository.
 
-Options: keep it as it is; replace it with a generated pack built by a fixture in the tests; or delete it and give each test that reads it a skip.
+Options: keep it as it is; replace it with a generated pack built by a fixture in the tests; or delete it and give each test that reads it a skip. Needs the user's choice.
 
-## 3. Remaining features
-
-| Task | Note |
-| :--- | :--- |
-| Read and write the Yoto and Tonies formats (#393) | not started |
-| Send a story onto a mounted Merlin card (#394) | the Merlin writer exists (`playlist.py`); the card install does not. `--install-flam` and `--install-lunii` are the pattern to follow |
-| Sign the Windows setup and app exe (#317) | UPX is already off (`--noupx`); signing needs a certificate, which is the user's to buy |
-
-## 4. Upstream PRs (last priority)
+## 7. Upstream PRs (last priority)
 
 Open in other repositories, none open in `daisy-convertor`:
 
 - Telmi-Sync: read a DAISY pack and build the story (#83, in progress); import a Flam `.plain.pk` pack (#357).
 - open-story-teller: open a Telmi story (#212); read a DAISY pack (#213).
 
-## 5. Loose ends
+## 8. Loose ends
 
 - `beta/` holds `beta10`, `beta11` and `beta/README.md`, all tracked, 8 files each: the macOS arm64 and x86_64 dmgs, the AppImage and the Windows setup split into `.part1`/`.part2` under the 100 MB per-file limit, plus `join.sh` and `join.bat`. `beta1`…`beta12` are gone from the repo and from disk; the blobs stay in git history.
 - `beta/beta13/` holds `daisy-convertor-0.0.0-dev-09590ca-macos-arm64.dmg` (63 MB), untracked. `09590ca` is on `legacy/main`, not on this repo's `main`, so it is a build of an older commit than `beta11`. It is not committed and not deleted; `rm -rf beta/beta13` drops it.
 - Local tags `v1.0.0-beta1`, `v2.0.0`, `v2.5.0`, `v3.0.0` and `v3.0.1` exist on this Mac only, on `legacy/main` commits, from the versioning that was dropped for 1.x. The published repo has none of them.
-- `daisy-convertor.spec` and `daisy2telmi.spec` are written by the build and gitignored; they are not tracked.
-- Tracked files hold no host, user, password, token or private key: a search over `git grep` for the Debian box's address and credentials, the token's account name and an OpenSSH private-key header returns nothing. A card path is written `/media/<user>/LUNII`.
+- `daisy-convertor.spec` and `daisy2telmi.spec` are written by the build and gitignored; they are not tracked. `build/` and `dist/` are build output.
+- Tracked files hold no host, user, password, token or private key: a `git grep` over the Debian box's address and credentials, the token's account name and an OpenSSH private-key header returns nothing.
 - `stories/`, `_00_La reine des pirates_fffffd-19d14f92f57/` and `Rachel-Corenblit-Wesh-la-fee.zip` were deleted from disk; they were gitignored and never tracked. `manual.md` names the packs it was verified against that are not in the repo.
 
 ## Done since the last notes
 
 | Commit | |
 | :--- | :--- |
-| `0fbd034` | the resume notes, and the manual names the samples it is not shipped with |
-| `c4db3ff` | 1.8.2 |
-| `d470ff6` | a newly opened book draws its own parts: the chapter ticks no longer carry over from the previous book |
-| `99412c6` | a story pack's own card audio is copied instead of being replaced by generated or silent audio |
-| `463efe6` | 1.8.3, published as `v1.8.3` |
-| `d4c731d` | `tools/check_exe_icon.py` reads each built Windows exe's icon back out of its PE resources and fails when it is not the app's own; `tests/test_exe_icon.py` proves the reader on a synthetic PE32; the `windows-exe` job runs it as its tenth step |
+| `cbe0678` | `ombres_run.py` reads the `canvas` its job hands it (the cover was being cut at the wrong size), plus the `symtable` test over every script the app runs in another Python |
+| `bc7089a` | a `windows-exe` step that installs the cover tools and draws a cover in the built app |
+| `d7ceed7` | names the interpreter that step installs into (it failed: the setup step installs its own Python, so the build interpreter is not dependable in later steps) |
+| `0234f76` | `--install-cover` on the CLI, so the installed exe installs the cover tools through the app's own Python search; the Windows step now asks the installed exe, and checks the drawn cover at 320×240 with the cover venv's own interpreter |
 
-The icon check printed, on the 1.8.3 build:
-
-```
-dist\daisy-convertor\daisy-convertor.exe: icon 16x16 32bpp, 32x32 32bpp, 48x48 32bpp, 256x256 png
-dist\daisy-convertor-1.8.3-setup.exe: icon 16x16 32bpp, 32x32 32bpp, 48x48 32bpp, 256x256 png
-```
+Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`).
 
 ## Rules this project runs on
 
@@ -100,3 +290,4 @@ dist\daisy-convertor-1.8.3-setup.exe: icon 16x16 32bpp, 32x32 32bpp, 48x48 32bpp
 - Push a fix once it is proven, not before.
 - The Debian box's host, user and password do not appear in reports, code or documents; SSH uses the key installed once with `ssh-copy-id`. A card path is written `/media/<user>/LUNII`.
 - Binaries and models are downloaded fresh from their official source, never copied off the Debian box.
+- Keep working through the queue: work the tasks, then report.

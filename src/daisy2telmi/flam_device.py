@@ -21,7 +21,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
-from . import aes
+from . import aes, mounts
 from .mounts import mount_roots
 
 log = logging.getLogger(__name__)
@@ -177,6 +177,21 @@ def is_flam(root: Path) -> bool:
 def find_mounts() -> list[Path]:
     """The devices mounted right now: the mount roots that carry a `.mdf`."""
     return [root for root in mount_roots() if is_flam(root)]
+
+
+def auto_mount() -> list[Path]:
+    """Mount a Flam the machine left unmounted, and return the Flams it found.
+
+    A drive mounted here that turns out not to be a Flam is put back unmounted:
+    the machine asked for it only to read its root.
+    """
+    found: list[Path] = []
+    for device, point in mounts.auto_mount():
+        if is_flam(point):
+            found.append(point)
+        else:
+            mounts.auto_unmount(device)
+    return found
 
 
 def named_mount(raw: str | Path | None) -> Path | None:

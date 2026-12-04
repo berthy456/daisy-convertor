@@ -2986,7 +2986,7 @@ class App:
         self.save_button.configure(text=self.t(f"fmt_send_{machine}") if machine else self.t("save"))
         hint = "" if not machine or mounts else self.t(f"{machine}_not_mounted")
         if self._report_line.cget("text") in ("", self._send_hint):
-            self._report_line.configure(text=hint, foreground=INK)
+            self._report_line.configure(text=hint, foreground=ALERT if hint else INK)
         self._send_hint = hint
 
     def _choose_format(self) -> None:
@@ -3616,7 +3616,16 @@ class App:
             # already: the story looked sent and the device never saw it.
             self._show_save()
             if self._card_mount is None:
-                self._report_line.configure(text=self.t(f"{self._send_to}_not_mounted"), foreground=ALERT)
+                # A Linux machine that mounts nothing on its own is asked for the card
+                # here, when sending was actually asked for - not every time the
+                # format box is touched.
+                found = CARD_DEVICES[self._send_to].auto_mount()
+                if found:
+                    self._card_mount = found[0]
+            if self._card_mount is None:
+                hint = self.t(f"{self._send_to}_not_mounted")
+                self._report_line.configure(text=hint, foreground=ALERT)
+                self._append(f"ERROR: {hint}")
                 return
         if self._cover_pending(self._start):
             return

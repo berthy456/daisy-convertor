@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 from uuid import UUID
 
-from . import tea
+from . import mounts, tea
 from .mounts import mount_roots
 
 log = logging.getLogger(__name__)
@@ -123,6 +123,21 @@ def is_lunii(root: Path) -> bool:
 def find_mounts() -> list[Path]:
     """The cards mounted right now: the mount roots that carry a `.md` and a story list."""
     return [root for root in mount_roots() if is_lunii(root)]
+
+
+def auto_mount() -> list[Path]:
+    """Mount a card the machine left unmounted, and return the Lunii cards it found.
+
+    A drive mounted here that turns out not to be a card is put back unmounted:
+    the machine asked for it only to read its root.
+    """
+    found: list[Path] = []
+    for device, point in mounts.auto_mount():
+        if is_lunii(point):
+            found.append(point)
+        else:
+            mounts.auto_unmount(device)
+    return found
 
 
 def named_mount(raw: str | Path | None) -> Path | None:

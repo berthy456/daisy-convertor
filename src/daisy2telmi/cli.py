@@ -422,18 +422,18 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--install-flam",
         metavar="MOUNT",
-        type=Path,
-        help="with --format flam-pk, write the story onto the Flam mounted at MOUNT: its "
-        "folder goes in str/, its uuid joins etc/library/list and the firmware's "
-        "usr/0/library.cache is dropped so the story shows in the menu",
+        help="with --format flam-pk, write the story onto the Flam mounted at MOUNT, or at "
+        "the card found (or mounted, on Linux) when MOUNT is `auto`: its folder goes in "
+        "str/, its uuid joins etc/library/list and the firmware's usr/0/library.cache is "
+        "dropped so the story shows in the menu",
     )
     parser.add_argument(
         "--install-lunii",
         metavar="MOUNT",
-        type=Path,
-        help="with --format lunii-pk, write the story onto the Lunii mounted at MOUNT: its "
-        "ciphered folder goes in .content/, its uuid joins .pi, and bt is cut from the "
-        "ciphered ri with the key the card's .md carries, so the story shows in the menu",
+        help="with --format lunii-pk, write the story onto the Lunii mounted at MOUNT, or at "
+        "the card found (or mounted, on Linux) when MOUNT is `auto`: its ciphered folder "
+        "goes in .content/, its uuid joins .pi, and bt is cut from the ciphered ri with "
+        "the key the card's .md carries, so the story shows in the menu",
     )
     parser.add_argument(
         "--jobs",
@@ -1044,6 +1044,17 @@ def convert(
     return 0
 
 
+def card_mount(raw: str, machine: str) -> Path:
+    """The card `--install-<machine>` names: the folder given, or a real one for `auto`."""
+    if raw.lower() != "auto":
+        return Path(raw)
+    module = lunii_device if machine == "lunii" else flam_device
+    found = module.find_mounts() or module.auto_mount()
+    if not found:
+        raise SystemExit(f"no {CARDS[machine]} is mounted, and none could be mounted")
+    return found[0]
+
+
 def report_mounts(machine: str) -> int:
     """Say what this machine can see of a Flam or a Lunii, so "none mounted" has a reason under it.
 
@@ -1066,6 +1077,8 @@ def report_mounts(machine: str) -> int:
         )
     found = sum(1 for _root, mounted in seen if mounted)
     log.info("%d %s mounted", found, name)
+    if not found and sys.platform.startswith("linux"):
+        log.info("ask the machine to mount the card with --install-%s auto", machine)
     return 0 if found else 1
 
 
@@ -1147,6 +1160,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.list or args.preview:
         return inspect(args.input, args.preview, args.drop, cut_level(args))
     on_card = args.install_lunii if args.install_lunii is not None else args.install_flam
+    if on_card is not None:
+        on_card = card_mount(on_card, "lunii" if args.install_lunii is not None else "flam")
     return convert(
         args.input,
         args.output,

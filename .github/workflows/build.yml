@@ -139,22 +139,22 @@ jobs:
           if ($count -ne 6) { Write-Error "expected 6 scene clips, found $count"; exit 1 }
       # The cover models live outside the exe, in the app's own folder, and the exe runs
       # them through the helper script it bundles: a build that left that helper out, or a
-      # helper that reads its job wrong, only says so when a cover is asked for. The size
-      # is the check - the card's canvas is the part the helper has to carry.
-      # The setup installed its own Python into the user's folder, which is what `python`
-      # answers to from here on; the package was installed into the build's interpreter.
+      # helper that reads its job wrong, only says so when a cover is asked for.
+      # Both halves are asked of the installed exe, because the install has to find the
+      # Python the setup left in the user's folder - the part a source run never tests.
       - name: Smoke test the Lunii cover models
         run: |
-          $build = "$env:pythonLocation\python.exe"
-          & $build -c "from daisy2telmi import ombres; print(ombres.install())"
-          if ($LASTEXITCODE) { Write-Error "the cover tools did not install"; exit 1 }
           $exe = "$env:LOCALAPPDATA\daisy2telmi\app\daisy-convertor.exe"
+          cmd /c "`"$exe`" --install-cover"
+          if ($LASTEXITCODE) { Write-Error "the installed exe could not install the cover tools"; exit 1 }
           cmd /c "`"$exe`" gon-ruby-mp3.zip C:\smoke\cover --format lunii --ai-cover --announce off --cover src\daisy2telmi\assets\icon.png"
           if ($LASTEXITCODE) { Write-Error "the exe could not redraw a cover"; exit 1 }
           $drawn = Get-ChildItem "$env:LOCALAPPDATA\daisy2telmi\covers\*-ombres.png" -ErrorAction SilentlyContinue
           if (-not $drawn) { Write-Error "the app drew no cover into its own folder"; exit 1 }
-          & $build -c "from PIL import Image; from daisy2telmi import images; size = Image.open(r'$($drawn[0].FullName)').size; print(size); raise SystemExit(0 if size == images.screen('lunii')[1] else 1)"
-          if ($LASTEXITCODE) { Write-Error "the cover was not drawn at the card's own size"; exit 1 }
+          # The cover environment is the only interpreter on the machine holding PIL.
+          $cover = "$env:LOCALAPPDATA\daisy2telmi\ombres\Scripts\python.exe"
+          & $cover -c "from PIL import Image; size = Image.open(r'$($drawn[0].FullName)').size; print(size); raise SystemExit(0 if size == (320, 240) else 1)"
+          if ($LASTEXITCODE) { Write-Error "the cover was not drawn at the card's own 320x240"; exit 1 }
 
       - uses: actions/upload-artifact@v4
         with:

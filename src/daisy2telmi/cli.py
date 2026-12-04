@@ -203,6 +203,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "them; repeat it for each one. Names: %s, and %s=yes/no"
         % (", ".join(ombres.PARAMS), ombres.PAINT),
     )
+    parser.add_argument(
+        "--install-cover",
+        action="store_true",
+        help="instead of a pack, build the cover tools in the app's own folder - the pinned "
+        "packages and the two models - and say which interpreter now holds them; the other "
+        "options of this command are not used",
+    )
     look = parser.add_argument_group("before converting")
     look.add_argument("--list", action="store_true", help="print the pack's chapters and stop")
     look.add_argument(
@@ -454,14 +461,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     if args.install_flam is not None and args.install_lunii is not None:
         parser.error("--install-flam and --install-lunii name two different cards: pass one")
     cards = args.flam_mounts or args.lunii_mounts
-    if args.input is None and args.jobs is None and not cards:
+    standalone = cards or args.install_cover
+    if args.input is None and args.jobs is None and not standalone:
         parser.error(
-            "name a pack to convert, a --jobs file to run, or ask for --flam-mounts or --lunii-mounts"
+            "name a pack to convert, a --jobs file to run, or ask for --flam-mounts, "
+            "--lunii-mounts or --install-cover"
         )
-    if args.jobs is None and args.output is None and not (args.list or args.preview or cards):
+    if args.jobs is None and args.output is None and not (args.list or args.preview or standalone):
         parser.error(
-            "an output folder is required unless --list, --preview, --flam-mounts or "
-            "--lunii-mounts is given"
+            "an output folder is required unless --list, --preview, --install-cover, "
+            "--flam-mounts or --lunii-mounts is given"
         )
     return args
 
@@ -1060,6 +1069,16 @@ def report_mounts(machine: str) -> int:
     return 0 if found else 1
 
 
+def install_cover() -> int:
+    """Build the cover tools, the way the window's Options page does, and say where they landed."""
+    try:
+        ombres.install()
+    except ombres.CoverError as exc:
+        log.error("%s", exc)
+        return 2
+    return 0
+
+
 def run_jobs(path: Path) -> int:
     """Run the jobs a file holds, in the order they stand, each with the settings it was kept with.
 
@@ -1121,6 +1140,8 @@ def main(argv: list[str] | None = None) -> int:
         return report_mounts("flam")
     if args.lunii_mounts:
         return report_mounts("lunii")
+    if args.install_cover:
+        return install_cover()
     if args.jobs is not None:
         return run_jobs(args.jobs)
     if args.list or args.preview:

@@ -125,6 +125,22 @@ def test_the_cover_is_only_drawn_for_the_grey_lunii_export(tmp_path, caplog) -> 
     assert "grey Lunii card's own look" in caplog.text
 
 
+def test_the_command_line_installs_the_cover_tools_without_a_pack(monkeypatch) -> None:
+    asked: list = []
+    monkeypatch.setattr(ombres, "install", lambda python=None: asked.append(python) or "python")
+    assert main(["--install-cover"]) == 0
+    assert asked == [None]
+
+
+def test_a_cover_install_that_fails_says_why(monkeypatch, caplog) -> None:
+    def fail(python=None):
+        raise ombres.CoverError("no Python")
+
+    monkeypatch.setattr(ombres, "install", fail)
+    assert main(["--install-cover"]) == 2
+    assert "no Python" in caplog.text
+
+
 def test_a_cover_param_names_a_value_the_models_know() -> None:
     assert cli._cover_param("blur=2.5") == ("blur", 2.5)
     assert cli._cover_param("outline=4") == ("outline", 4.0)

@@ -1215,3 +1215,25 @@ def test_narration_joins_its_pieces_into_one_scene(tmp_path: Path) -> None:
     )
     assert audio.probe(scene) == ("mp3", 44100, "mono")
     assert audio.duration(scene) > 3.0
+
+
+def test_a_python_named_in_the_options_that_is_not_one_is_dropped(monkeypatch) -> None:
+    """A path left over from an older install is not a Python: handing it to the
+    environment step is how an install stops with no word said about it."""
+    monkeypatch.setattr(tts, "_names", lambda: [])
+    monkeypatch.setattr(tts, "_installs", lambda: [])
+    monkeypatch.setattr(tts, "_which", lambda name: None)
+    assert tts._python("/no/such/python") is None
+    assert tts._bounded("/no/such/python", (3, 14)) is None
+
+
+def test_an_environment_is_not_made_with_a_python_that_cannot_start(tmp_path, monkeypatch) -> None:
+    env = tmp_path / "ombres"
+
+    def fail(argv, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(tts.subprocess, "run", fail)
+    monkeypatch.setattr(tts, "_python", lambda python=None: "/usr/bin/python3")
+    with pytest.raises(tts.TtsError, match="does not start"):
+        tts.make_env(env, "Lunii cover")

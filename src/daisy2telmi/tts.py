@@ -411,8 +411,13 @@ def _names() -> list[str]:
 
 
 def _python(python: str | None = None) -> str | None:
-    """A Python the user can install models into; a frozen app has none of its own."""
-    if python:
+    """A Python the user can install models into; a frozen app has none of its own.
+
+    A Python named in the options is used only when it answers: a path left over
+    from an older install would otherwise be handed to `subprocess` and die there,
+    which is how an install can stop with no word said about it.
+    """
+    if python and _version(python):
         return python
     for exe in _names():
         version = _version(exe) if exe else None
@@ -426,8 +431,9 @@ def _bounded(python: str | None, maximum: tuple[int, int]) -> str | None:
 
     rembg will not install on 3.14, and a machine whose `python3` is newer still has
     its older installs under their versioned names, so those names are asked too.
+    A named Python that is not one is dropped the same way `_python` drops it.
     """
-    if python:
+    if python and _version(python):
         return python
     older = [f"python3.{minor}" for minor in range(maximum[1] - 1, MIN_PYTHON[1] - 1, -1)]
     for exe in (*_names(), *(_which(name) for name in older)):
@@ -593,9 +599,9 @@ def make_env(env: Path, label: str, python: str | None = None, maximum: tuple[in
         )
     env.parent.mkdir(parents=True, exist_ok=True)
     log.info("making a %s environment in %s", label, env)
-    result = subprocess.run(
-        [base, "-m", "venv", str(env)], capture_output=True, env=_external_env(), creationflags=NO_WINDOW, **UTF8
-    )
+    result = _venv(base, env, [])
+    if result is None:
+        raise TtsError(f"could not run {base} to build the {label} environment: it does not start")
     if result.returncode == 0 and _has_pip(exe):
         return exe
     # Half an environment is worse than none: the retry has to start clean. A
@@ -605,13 +611,9 @@ def make_env(env: Path, label: str, python: str | None = None, maximum: tuple[in
         "this Python cannot make an environment with pip: %s",
         _reason(result) if result.returncode else "the environment it made has no pip",
     )
-    result = subprocess.run(
-        [base, "-m", "venv", "--without-pip", str(env)],
-        capture_output=True,
-        env=_external_env(),
-        creationflags=NO_WINDOW,
-        **UTF8,
-    )
+    result = _venv(base, env, ["--without-pip"])
+    if result is None:
+        raise TtsError(f"could not run {base} to build the {label} environment: it does not start")
     if result.returncode:
         raise TtsError(f"could not make a Python environment: {_reason(result)}")
     try:
@@ -629,6 +631,25 @@ def make_env(env: Path, label: str, python: str | None = None, maximum: tuple[in
     return exe
 
 
+def _venv(base: str, env: Path, extra: list[str]) -> subprocess.CompletedProcess | None:
+    """`python -m venv` on `base`, or None when the interpreter cannot be started.
+
+    A Python that answers the app's probe and is gone by the time the environment
+    is made fails as an OSError inside `subprocess`; read as a command that failed,
+    it becomes one sentence in the journal instead of a thread that dies quietly.
+    """
+    try:
+        return subprocess.run(
+            [base, "-m", "venv", *extra, str(env)],
+            capture_output=True,
+            env=_external_env(),
+            creationflags=NO_WINDOW,
+            **UTF8,
+        )
+    except OSError:
+        return None
+
+
 def _reason(result: subprocess.CompletedProcess) -> str:
     """What a failed command said, as one line: its own words, from the end."""
     text = " ".join((result.stderr or result.stdout or "").split())
@@ -638,14 +659,8 @@ def _reason(result: subprocess.CompletedProcess) -> str:
 def _shared_pip(base: str, env: Path) -> bool:
     """Rebuild `env` reading the system's packages, if that gives it a working pip."""
     shutil.rmtree(env, ignore_errors=True)
-    result = subprocess.run(
-        [base, "-m", "venv", "--without-pip", "--system-site-packages", str(env)],
-        capture_output=True,
-        env=_external_env(),
-        creationflags=NO_WINDOW,
-        **UTF8,
-    )
-    if result.returncode:
+    result = _venv(base, env, ["--without-pip", "--system-site-packages"])
+    if result is None or result.returncode:
         return False
     exe = speech_python(env)
     if not _has_pip(exe):
@@ -656,12 +671,15 @@ def _shared_pip(base: str, env: Path) -> bool:
 
 def _has_pip(exe: str) -> bool:
     """Whether that interpreter can run pip as a module."""
-    return (
-        subprocess.run(
-            [exe, "-m", "pip", "--version"], capture_output=True, env=_external_env(), creationflags=NO_WINDOW
-        ).returncode
-        == 0
-    )
+    try:
+        return (
+            subprocess.run(
+                [exe, "-m", "pip", "--version"], capture_output=True, env=_external_env(), creationflags=NO_WINDOW
+            ).returncode
+            == 0
+        )
+    except OSError:
+        return False
 
 
 def _bootstrap_pip(exe: str) -> None:
@@ -677,6 +695,8 @@ def _bootstrap_pip(exe: str) -> None:
         result = subprocess.run(
             [exe, str(script)], capture_output=True, env=_external_env(), creationflags=NO_WINDOW, **UTF8
         )
+    except OSError as exc:
+        raise TtsError(f"the environment's Python cannot run: {exc}") from exc
     finally:
         script.unlink(missing_ok=True)
     if result.returncode:
@@ -690,14 +710,17 @@ def _stream(exe: str, args: list[str], label: str) -> None:
     minute and a half.
     """
     log.info("%s: %s", label, " ".join(args[:4]))
-    process = subprocess.Popen(
-        [exe, *args],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=_external_env(),
-        creationflags=NO_WINDOW,
-        **UTF8,
-    )
+    try:
+        process = subprocess.Popen(
+            [exe, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=_external_env(),
+            creationflags=NO_WINDOW,
+            **UTF8,
+        )
+    except OSError as exc:
+        raise TtsError(f"could not run {exe}: {exc}") from exc
     assert process.stdout is not None
     for line in process.stdout:
         if line.strip():

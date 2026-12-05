@@ -1068,6 +1068,9 @@ class App:
         # cover. Only a story pack read back in does, and only for one of those is the
         # cover models' work on every picture worth offering.
         self._own_scenes = False
+        # Whether the pack carries a cover of its own at all, whatever the Image box
+        # ended up showing: only such a pack has an original to keep.
+        self._own_pack_cover: Path | None = None
         self._picture_count = 0
         # A picture the user picked with the browse button. It is named to the converter
         # as it is, even when it stands in the folder the lookups write into.
@@ -1101,6 +1104,8 @@ class App:
         self._part_code = ""
         self.story_language_keys: list[str | None] = [None, *LANGUAGES]
         self.crop_var = tk.StringVar(value=self.options["cover_crop"])
+        self.cover_original_var = tk.BooleanVar(value=bool(self.options["cover_original"]))
+        self.cover_audio_original_var = tk.BooleanVar(value=bool(self.options["cover_audio_original"]))
         self.format_var = tk.StringVar(value=self.options["format"])
         # The cover drawn at the frame's ratio: the file it came from, the player it
         # was drawn for, the zoom it was drawn at, then the picture and its size.
@@ -1398,7 +1403,27 @@ class App:
         side = ttk.Frame(display.head)
         side.grid(row=0, column=1, sticky="n", padx=(12, 0))
         self.crop_side = side
-        self._label(side, "cover_crop_label").pack(anchor="w")
+        # A story pack carries its own cover, and a sound of its own for it. Asked to
+        # keep them, the run takes both as the pack carries them: the frame, the zoom and
+        # the two levels below have nothing left to change, so they grey out with the tick.
+        self.original_frame = ttk.Frame(side)
+        self.cover_original_box = ttk.Checkbutton(
+            self.original_frame,
+            text=self.t("cover_original"),
+            variable=self.cover_original_var,
+            command=self._pick_cover_original,
+        )
+        self.cover_original_box.pack(anchor="w")
+        self._labels["cover_original"] = self.cover_original_box
+        self.cover_audio_original_box = ttk.Checkbutton(
+            self.original_frame,
+            text=self.t("cover_audio_original"),
+            variable=self.cover_audio_original_var,
+            command=self._pick_cover_audio_original,
+        )
+        self.cover_audio_original_box.pack(anchor="w")
+        self._labels["cover_audio_original"] = self.cover_audio_original_box
+        self._label(side, "cover_crop_label").pack(anchor="w", pady=(10, 0))
 
         # How far in is a number worth typing: a cover that has to land on one band is
         # asked for as a percentage, and the two buttons step it the way the wheel does.
@@ -1503,6 +1528,7 @@ class App:
         self.ai_cover_hint = self._label(side, "cover_auto_hint", wraplength=360)
         self._show_negative()
         self._show_cover_tools()
+        self._show_original_tools()
 
         # The words that explain the knobs read after the picture they describe, so they
         # sit under it, as wide as it is, rather than beside it.
@@ -2177,6 +2203,9 @@ class App:
             announce.title_at,
             float(self.options["card_contrast"]),
             float(self.options["card_luminosity"]),
+            bool(self.options["cover_scenes"]),
+            self.cover_original_var.get(),
+            self.cover_audio_original_var.get(),
         )
 
     def _test_story(self) -> None:
@@ -2437,6 +2466,7 @@ class App:
         self._picked_cover = None
         self._picture_dir = None
         self._own_scenes = False
+        self._own_pack_cover = None
         for box, name in ((self.cover_var, "_auto_cover"), (self.author_var, "_auto_author"), (self.title_var, "_auto_title")):
             if box.get() == getattr(self, name):
                 setattr(self, name, "")
@@ -2509,6 +2539,9 @@ class App:
                     log.warning("%s gave no picture of its own: %s", pack.name, exc)
         except Exception as exc:
             log.warning("nothing read from %s: %s", pack.name, exc)
+        # Whatever the search ends up showing, this is the picture the pack carries, and
+        # the one the two "keep the original" boxes are offered for.
+        self._own_pack_cover = own_cover if own_cover is not None else shipped
         if book is not None:
             code = card_language(self.announce(), book)[0]
             self.events.put(
@@ -3063,6 +3096,24 @@ class App:
         self._crop_cover = None
         self._show_crop()
 
+    def _pick_cover_original(self) -> None:
+        self.options["cover_original"] = self.cover_original_var.get()
+        settings.save(self.options)
+        if self.cover_original_var.get() and self._own_pack_cover is not None:
+            # The box has to show the picture the run will use, so a cover the services
+            # found for the book makes way for the one the pack carries.
+            self._own_cover = self._own_pack_cover
+            self.cover_var.set(str(self._own_pack_cover))
+        self._show_crop_knobs()
+        # The frame is the card's own picture: keeping the cover redraws it uncropped,
+        # and the frame the user moved is put back where the whole picture fits.
+        self._clear_crop()
+        self._show_crop()
+
+    def _pick_cover_audio_original(self) -> None:
+        self.options["cover_audio_original"] = self.cover_audio_original_var.get()
+        settings.save(self.options)
+
     def _show_captions(self) -> None:
         """Only a Telmi or a Flam screen is big enough to read a sentence on."""
         self.captions_box.configure(state="normal" if self.format_var.get() in CAPTION_FORMATS else "disabled")
@@ -3166,8 +3217,10 @@ class App:
         style = "bw" if self.format_var.get() == "lunii" else "colour"
         # A colour card has nothing to invert, so the preview inverts with the card.
         negative = self.negative_var.get() and style == "bw"
-        contrast = float(self.options["card_contrast"])
-        luminosity = float(self.options["card_luminosity"])
+        # Kept as the pack carries it: the frame shows the picture the run will write.
+        keeping = self.cover_original_var.get()
+        contrast = 1.0 if keeping else float(self.options["card_contrast"])
+        luminosity = 1.0 if keeping else float(self.options["card_luminosity"])
         self.crop_frame.configure(width=size[0], height=size[1], background=images.band_colour(style, negative))
         self._draw_osd(size, style, negative)
         source = self._typed_path(self.cover_var)
@@ -3241,7 +3294,7 @@ class App:
             return
         png, picture = self._crop_cover[6]
         frame = images.preview_size(self.format_var.get(), self._crop_width)
-        focus = self._crop_focus or images.CROP_FOCUS.get(self.crop_var.get(), images.CROP_FOCUS["center"])
+        focus = self._crop_focus or images.CROP_FOCUS.get(self._crop_band(), images.CROP_FOCUS["center"])
         self._crop_photo = tk.PhotoImage(master=self.root, data=png)
         self.crop_frame.itemconfigure(self._crop_item, image=self._crop_photo)
         self.crop_frame.coords(
@@ -3280,7 +3333,7 @@ class App:
     def _move_crop(
         self, dx: float, dy: float, start: tuple[float, float] | None = None
     ) -> None:
-        if self._crop_cover is None:
+        if self._crop_cover is None or self.cover_original_var.get():
             return
         frame = images.preview_size(self.format_var.get(), self._crop_width)
         picture = self._crop_cover[6][1]
@@ -3297,9 +3350,11 @@ class App:
 
     def _current_focus(self) -> tuple[float, float]:
         """The frame's place over the cover: the chosen band until it is moved."""
-        return self._crop_focus or images.CROP_FOCUS.get(
-            self.crop_var.get(), images.CROP_FOCUS["center"]
-        )
+        return self._crop_focus or images.CROP_FOCUS.get(self._crop_band(), images.CROP_FOCUS["center"])
+
+    def _crop_band(self) -> str:
+        """Keeping the cover leaves no band to choose: the frame is the whole picture."""
+        return "center" if self.cover_original_var.get() else self.crop_var.get() or "center"
 
     def _wheel_crop(self, event: tk.Event, factor: float | None = None) -> str:
         """The wheel enlarges the cover, and stops there: the picture stands in sections
@@ -3334,6 +3389,8 @@ class App:
         self._set_crop_zoom(percent / 100)
 
     def _set_crop_zoom(self, value: float) -> None:
+        if self.cover_original_var.get():
+            return
         zoom = images.clamp_zoom(value)
         if abs(zoom - self._crop_zoom_value) < 0.005:
             self._show_crop_zoom()
@@ -3359,6 +3416,33 @@ class App:
         else:
             self.ai_cover_frame.pack_forget()
             self.ai_cover_hint.pack_forget()
+        self._show_crop_knobs()
+
+    def _show_original_tools(self) -> None:
+        """Only a pack that carries a cover of its own has an original to keep.
+
+        The ticks are put away rather than greyed, as the grey screen's inversion is: a
+        box that would keep nothing reads as a box that is broken.
+        """
+        if self._own_pack_cover:
+            self.original_frame.pack(anchor="w")
+        else:
+            self.original_frame.pack_forget()
+        self._show_crop_knobs()
+
+    def _show_crop_knobs(self) -> None:
+        """Keeping the cover as the pack carries it leaves the knobs nothing to change."""
+        state = ["disabled"] if self.cover_original_var.get() else ["!disabled"]
+        for widget in (
+            self.crop_zoom_out,
+            self.crop_zoom_box,
+            self.crop_zoom_in,
+            self.contrast_box,
+            self.luminosity_box,
+            self.ai_cover_button,
+            self.ai_advanced_button,
+        ):
+            widget.state(state)
 
     def _cropped_cover(self) -> tuple[Path, Path] | None:
         """Write the picture the crop frame keeps, and answer with the file the models
@@ -3559,9 +3643,10 @@ class App:
         typed or the batch runs. The picture the pack carries is left out too - the
         converter reads it from the pack, along with the picture each part carries. A
         picture picked with the browse button is named as it is, even when it stands in
-        that same folder.
+        that same folder - except when the cover is to be kept, which asks for the pack's
+        own and nothing else.
         """
-        if cover is None or cover == self._own_cover or cover == self._picked_cover:
+        if cover is None or self.cover_original_var.get() or cover == self._own_cover or cover == self._picked_cover:
             return None, False
         if self._cover_dir is not None and cover.is_relative_to(self._cover_dir):
             return None, True
@@ -3586,6 +3671,10 @@ class App:
         dropped = sorted(self.dropped)
         drop = ",".join(str(number) for number in dropped) if dropped else None
         given, found = self._cover_request(cover)
+        keeping = self.cover_original_var.get()
+        crop, zoom, focus = (
+            ("center", 1.0, None) if keeping else (self._crop_band(), self._crop_zoom_value, self._crop_focus)
+        )
         self._append(
             "$ "
             + " ".join(
@@ -3599,14 +3688,16 @@ class App:
                     drop=drop,
                     cut=self.cut,
                     fmt=self.format_var.get(),
-                    crop=self.crop_var.get() or "center",
-                    zoom=self._crop_zoom_value,
-                    focus=self._crop_focus,
+                    crop=crop,
+                    zoom=zoom,
+                    focus=focus,
                     negative=self.negative_var.get(),
                     captions=self.captions_wanted(),
                     install=card,
                     install_on=send_on,
                     cover_scenes=self.options["cover_scenes"],
+                    cover_original=keeping,
+                    cover_audio_original=self.cover_audio_original_var.get(),
                 )
             ),
             counted=False,
@@ -3623,14 +3714,16 @@ class App:
                 drop,
                 self.cut,
                 self.format_var.get(),
-                self.crop_var.get() or "center",
-                self._crop_zoom_value,
-                self._crop_focus,
+                crop,
+                zoom,
+                focus,
                 self.negative_var.get(),
                 self.captions_wanted(),
                 card,
                 send_on,
                 bool(self.options["cover_scenes"]),
+                keeping,
+                self.cover_audio_original_var.get(),
             ),
             daemon=True,
         ).start()
@@ -3708,6 +3801,8 @@ class App:
                 negative=self.negative_var.get(),
                 captions=self.captions_wanted(),
                 cover_scenes=bool(self.options["cover_scenes"]),
+                cover_original=self.cover_original_var.get(),
+                cover_audio_original=self.cover_audio_original_var.get(),
                 force=self.force_var.get(),
                 drop=tuple(sorted(self.dropped)),
                 announce=self.announce(),
@@ -3921,6 +4016,8 @@ class App:
         card: Path | None = None,
         send_on: str = "flam",
         scenes: bool = False,
+        original: bool = False,
+        original_audio: bool = False,
     ) -> None:
         try:
             if install:
@@ -3949,6 +4046,8 @@ class App:
                         install=card,
                         install_on=send_on,
                         cover_scenes=scenes,
+                        cover_original=original,
+                        cover_audio_original=original_audio,
                     ),
                 )
             )
@@ -4020,6 +4119,7 @@ class App:
         if job != self._cover_job:
             return
         self._spin_off()
+        self._show_original_tools()
         asked = self._cover_asked
         if asked == "pack":
             self._pack_title = title
@@ -4033,6 +4133,10 @@ class App:
             return
         then, self._cover_then = self._cover_then, None
         if path:
+            if self.cover_original_var.get() and self._own_pack_cover is not None:
+                # Keeping the cover: the pack's own picture is the one the cards get,
+                # whatever a search found for the book.
+                path, own = str(self._own_pack_cover), True
             self._auto_cover = path
             self._own_cover = Path(path) if own else None
             self.cover_var.set(path)

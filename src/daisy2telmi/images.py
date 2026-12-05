@@ -54,7 +54,6 @@ def screen(player: str) -> tuple[tuple[int, int], tuple[int, int]]:
 
 BACKGROUND = (26, 30, 42)
 BAND = (78, 92, 122)
-FOREGROUND = (214, 222, 238)
 
 # A Lunii that is not a Flam has no colour panel: sixteen greys, and the light end
 # of them, so its cards are drawn the other way round — white ground, black ink.

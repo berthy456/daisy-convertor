@@ -135,7 +135,6 @@ OFF = "#3a3750"
 OFF_EDGE = "#4c4866"
 OFF_INK = "#6f6a86"
 SLOT = "#2a2f3a"
-SLOT_INK = "#f2f4f8"
 
 
 # clam draws a scrollbar exactly as thick as its arrows, and its own arrows are 12 px:

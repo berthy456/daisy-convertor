@@ -97,9 +97,6 @@ CAPTION_FORMATS = ("telmi", "flam", "flam-pk")
 # The two machines a story is written onto its own card, each by the format named after it.
 CARDS = {"flam": "Flam", "lunii": "Lunii"}
 
-# The Merlin writes itself, with no official SDK and no way to try a card on the
-# machine that made the format, so it is offered but not promised.
-BETA = ("merlin",)
 # What a run says when the folder it would write already holds a story. The window reads
 # these words to answer with its own short lines instead of repeating the log's whole one.
 OVERWRITE = "a file of the same name already exists"

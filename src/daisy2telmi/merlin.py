@@ -43,10 +43,6 @@ MAX_NAME = 57
 KIND_ROOT = 0x0001
 KIND_FOLDER = 0x0002
 KIND_AUDIO = 0x0004
-KIND_FOLDER_FAVOURITE = 0x000A
-
-# Files the device made for itself: a cleanup must leave them alone.
-KEEP = ("sleep.cfg", "wifi.cfg", "default")
 
 
 class MerlinError(Exception):

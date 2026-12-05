@@ -41,7 +41,6 @@ MD_KEY_OFFSET = 0x100
 MD_KEY_LEN = 0x100
 LUNII_V1 = 1
 LUNII_V2 = 2
-LUNII_V3 = 3
 USB_IDS = {
     (0x0C45, 0x6820): LUNII_V1,
     (0x0C45, 0x6840): LUNII_V1,
@@ -51,7 +50,6 @@ GENERIC_KEY = bytes.fromhex("0a7abd91a94054a76c9dd4bbe3c0dce0")
 BT_SOURCE = 0x40
 
 CONTENT_DIR = ".content"
-HIDDEN_DIR = ".content.hidden"
 INDEX_FILE = ".pi"
 HIDDEN_INDEX_FILE = ".pi.hidden"
 UUID_BYTES = 16

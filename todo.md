@@ -1,20 +1,22 @@
 # Work to resume
 
-State as of 2026-12-04 (evening). Version 1.8.3. `main` and `origin/main` are both at `0234f76`, nothing local to push.
+State as of 2026-12-05 (morning). Version 1.8.4. `main` and `origin/main` are both at `d63b90e`, nothing local to push.
 
 ## Where things stand
 
 | | |
 | :--- | :--- |
-| Version | `1.8.3` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
-| Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3` on the remote. `v1.8` was deleted, tag and release |
-| Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.3` published 2026-12-04T07:04:14Z from `463efe6` |
-| Python tests | 1022 collected: 1019 pass + 3 skip on the Mac without the GUI file (261 s), 297 pass + 3 skip in the `gate` container (41 s) |
+| Version | `1.8.4` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
+| Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4` on the remote. `v1.8` was deleted, tag and release |
+| Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.4` published 2026-12-05T10:21:07Z from `d63b90e`, its tag's message carries a beta-test warning at the top |
+| Python tests | 1342 pass + 11 skip in the `gate` container with the GUI file (320 s), 1036 pass + 8 skip without it (311 s) |
 | Browser tests | 323: 322 pass, 1 skip |
-| CI | run 47333443050 (`0234f76`): `test`, `linux-deb`, `windows-exe` steps 1–14, `appimage`, `macos-dmg` ×2, `web` success; `windows-exe` fails at its 15th step, `release` skipped |
+| CI | run 47507982535 (`v1.8.4`): every job success, `release` published. Run 47507961494 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.4 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
 ## 1. The Windows cover step fails: one bug, one line (task #405)
+
+Fixed in `f164722`, the one line this section proposes. `windows-exe` step 15 "Smoke test the Lunii cover models" passes in run 47507982535, and `release` published 1.8.4. The same leak in `_bootstrap_pip` is shut in the same commit, with a test each.
 
 ### What the build job says
 

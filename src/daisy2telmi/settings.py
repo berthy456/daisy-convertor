@@ -251,6 +251,17 @@ def cover_out() -> Path:
     return data_dir() / "covers"
 
 
+LANGUAGE_CHOSEN_SINCE = (1, 8, 5)
+
+
+def _written_before(raw: object) -> bool:
+    """Whether the file says it was written by a version older than `LANGUAGE_CHOSEN_SINCE`.
+
+    A file that says nothing is the oldest kind there is."""
+    parts = tuple(int(part) for part in re.findall(r"\d+", str(raw or "")))
+    return parts < LANGUAGE_CHOSEN_SINCE
+
+
 def load() -> dict:
     """The saved options, with the machine's own language where nothing was saved."""
     # Each run gets its own copy of each mapping: the ones in DEFAULTS are shared by
@@ -272,6 +283,13 @@ def load() -> dict:
         options.update({key: value for key, value in stored.items() if key in DEFAULTS})
         if not options.get("frameless_chosen"):
             options["frameless"] = DEFAULTS["frameless"]
+    if isinstance(stored, dict) and options["language_chosen"] and options["language"] == "en":
+        # Up to 1.8.4 the flag was written at the close of the Options page from a
+        # comparison with the machine's own language. A window left in English by a run
+        # that had not read the machine was pinned by that comparison, and stayed English
+        # on a machine that answers in another language.
+        if _written_before(stored.get("written_by")):
+            options["language_chosen"] = False
     if not options.get("language_chosen"):
         # A language this file only guessed - written on another machine, or on this one
         # before its own language was read - is not a choice, so the machine is asked again.

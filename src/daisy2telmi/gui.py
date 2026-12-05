@@ -4973,9 +4973,12 @@ class Options(Settings):
         self._save(
             {
                 "language": language,
-                # Leaving the machine's own language in the box is not a choice: the next
-                # launch is free to follow the machine again.
-                "language_chosen": language != settings.system_language(),
+                # A choice is a box that moved away from both what the window was showing
+                # and the machine's own language. Up to 1.8.4 this was only the second
+                # half, which pinned whatever a run that had not read the machine had left
+                # in the box, on every launch after it.
+                "language_chosen": bool(self.app.options.get("language_chosen"))
+                or (language != self.app.options["language"] and language != settings.system_language()),
                 "python": self.python_box.get().strip() or None,
                 "input_dir": input_dir,
                 "output_dir": output_dir,

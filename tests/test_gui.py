@@ -1673,6 +1673,21 @@ def test_the_machine_s_own_language_stays_free_to_change(app: gui.App, tmp_path,
     assert settings.load()["language"] == "de"
 
 
+def test_closing_the_options_page_leaves_an_untouched_language_free(
+    app: gui.App, tmp_path, monkeypatch
+) -> None:
+    """A window left in English by a run that had not read the machine is not a choice.
+    Up to 1.8.4 closing the Options page made it one, because the box disagreed with the
+    machine's own language, and the window stayed English for good."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    app.options["language"] = "en"
+    monkeypatch.setattr(settings, "system_language", lambda: "fr")
+    gui.Options(app)._close()
+
+    assert app.options["language_chosen"] is False
+    assert settings.load()["language"] == "fr", "and the next launch follows the machine again"
+
+
 def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
     """A box parented to the window instead of its frame is drawn outside the window."""
     options = gui.Options(app)

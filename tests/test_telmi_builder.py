@@ -149,6 +149,23 @@ def test_a_chapter_plays_over_the_plain_cover(tmp_path, monkeypatch) -> None:
     assert (out / "images" / "play.png").is_file()
 
 
+def test_a_card_with_its_osd_switched_off_is_the_plain_cover(tmp_path, monkeypatch) -> None:
+    """Nothing lettered tells two cards apart when the OSD is off: the number was
+    the only difference between cards drawn from one picture."""
+    from daisy2telmi import audio
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    off, on = tmp_path / "off", tmp_path / "on"
+    build_story(carried_card_book(tmp_path), off, Announce(mode="off", show_osd=False))
+    build_story(carried_card_book(tmp_path), on, Announce(mode="off"))
+
+    cards = [(off / "images" / f"m{k}.png").read_bytes() for k in range(2)]
+    assert cards[0] == cards[1]
+    lettered = [(on / "images" / f"m{k}.png").read_bytes() for k in range(2)]
+    assert lettered[0] != lettered[1]
+
+
 def test_a_story_with_no_inventory_says_nothing_about_one() -> None:
     nodes = build_nodes(SAMPLE)
     assert "inventory" not in nodes

@@ -105,6 +105,9 @@ class Announce:
     show_word: bool = True
     # Whether the drawn card letters the part's own name beside its number.
     show_title: bool = False
+    # Whether the drawn card carries its on-screen lettering at all: switched off,
+    # the card is the plain cover, its number and title included.
+    show_osd: bool = True
     # Where the two lettered lines sit on the card: two of images.CARD_PLACES.
     number_at: str = images.CARD_NUMBER_PLACE
     title_at: str = images.CARD_TITLE_PLACE
@@ -731,6 +734,7 @@ def build_story(
     # chapter, and the part is a piece of it.
     titles = [part_title(c.title, code) for c in book.chapters] if cut == "chapter" else [""] * count
     show_title = bool(announce.show_title) if announce is not None else False
+    show_osd = bool(announce.show_osd) if announce is not None else True
     number_at, title_at = images.card_places(
         announce.number_at if announce is not None else images.CARD_NUMBER_PLACE,
         announce.title_at if announce is not None else images.CARD_TITLE_PLACE,
@@ -763,6 +767,12 @@ def build_story(
         scene, cover_size = images.screen(player)
         # A four-grey card is the Lunii's, and carries its number alone.
         cards = [str(k + 1) for k in range(count)] if style == "bw" else labels
+        # A card with its on-screen lettering switched off is the plain cover: no
+        # number, no opening words, no title.
+        if show_osd:
+            words = texts
+        else:
+            cards, words = [""] * count, [""] * count
         # The negative is asked for where the screen is hard to read: the greys of
         # a Lunii behind its plastic window. A colour card has nothing to invert.
         grey = negative and style == "bw"
@@ -772,7 +782,7 @@ def build_story(
                     cover,
                     target,
                     cards,
-                    texts,
+                    words,
                     crop,
                     style,
                     scene,
@@ -793,7 +803,7 @@ def build_story(
                 # the placeholder and the pack still plays.
                 log.error("drawing without the cover: %s", exc)
         (target / "images").mkdir(parents=True, exist_ok=True)
-        for index, text in enumerate(texts):
+        for index, text in enumerate(words):
             (target / "images" / f"m{index}.png").write_bytes(
                 images.card_png(
                     cards[index],

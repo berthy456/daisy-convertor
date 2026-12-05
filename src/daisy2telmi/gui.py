@@ -1416,6 +1416,17 @@ class App:
             self.crop_zoom_box.bind(event, lambda _e: self._type_crop_zoom())
         self._show_crop_zoom()
 
+        # Whether the card carries its on-screen lettering at all: switched off, the
+        # card and the frame showing it are the plain cover. It stands with the knobs
+        # that change what the frame shows, on the line that never folds away, so the
+        # answer is reached with the picture in sight and redrawn on it at once.
+        self.osd_var = tk.BooleanVar(value=bool(self.options["card_osd"]))
+        self.osd_box = ttk.Checkbutton(
+            side, text=self.t("card_osd"), variable=self.osd_var, command=self._pick_card_osd
+        )
+        self._labels["card_osd"] = self.osd_box
+        self.osd_box.pack(anchor="w", pady=(10, 0))
+
         # How far apart the picture's lights and shadows are pulled, and how high the
         # whole picture sits. The player's screen is small and its greys are not a
         # monitor's, so a cover that reads on this one can be mud on that one. The two
@@ -2285,6 +2296,7 @@ class App:
             show_total=self.options["card_total"],
             show_word=self.options["card_word"],
             show_title=self.options["card_title"],
+            show_osd=bool(self.options["card_osd"]),
             number_at=number_at,
             title_at=title_at,
             contrast=float(self.options["card_contrast"]),
@@ -2699,7 +2711,7 @@ class App:
         titles = self.card_title_names()
         self.card_title_box.configure(values=titles)
         self.card_title_box.set(titles[1 if self.options["card_title"] else 0])
-        lettered = self.cards_lettered()
+        lettered = self.cards_lettered() and self.osd_var.get()
         for box in (self.card_text_box, self.card_title_box):
             box.configure(state="readonly" if lettered else "disabled")
         for key in ("card_text_label", "card_text_next"):
@@ -2729,7 +2741,7 @@ class App:
 
     def _show_card_at(self) -> None:
         number, title = self._card_at()
-        lettered = self.cards_lettered()
+        lettered = self.cards_lettered() and self.osd_var.get()
         self.card_number_at_box.configure(values=self.card_at_names())
         self.card_number_at_box.set(self.t(f"card_at_{number}"))
         self.card_title_at_box.configure(values=self.card_at_names(number))
@@ -3056,6 +3068,14 @@ class App:
         conversion."""
         return bool(self.captions_var.get()) and self.format_var.get() in CAPTION_FORMATS
 
+    def _pick_card_osd(self) -> None:
+        self.options["card_osd"] = self.osd_var.get()
+        settings.save(self.options)
+        # The frame is the card's own picture: switching the lettering off takes it
+        # off the frame too, and the boxes that place it have nothing left to place.
+        self._show_card_text()
+        self._show_crop()
+
     def _pick_captions(self) -> None:
         self.options["captions"] = self.captions_var.get()
         if self.captions_var.get() and self.cut != "sentence":
@@ -3195,8 +3215,9 @@ class App:
         It is drawn once per card, not once per move: the cover slides under it.
         """
         number_at, title_at = self._card_at()
-        label = "1" if style == "bw" else self._card_words(size)
-        title = "" if style == "bw" else self._card_title(size)
+        lettered = self.osd_var.get()
+        label = ("1" if style == "bw" else self._card_words(size)) if lettered else ""
+        title = "" if style == "bw" or not lettered else self._card_title(size)
         key = (label, title, number_at, title_at, size, style, negative)
         if self._crop_osd == key:
             return

@@ -3578,11 +3578,12 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
     assert beside == {
         app.crop_zoom_out,
         app.crop_zoom_in,
+        app.osd_box,
         app.cover_search_button,
         app.negative_box,
         app.ai_cover_button,
         app.ai_advanced_button,
-    }, "the two zoom steps, the search the two words feed, the inversion and the cover tools stand there"
+    }, "the two zoom steps, the OSD tick, the search the two words feed, the inversion and the cover tools stand there"
     assert app.cover_search_button.master.master is side, "the words and their button stand on the same column"
 
 
@@ -4316,6 +4317,25 @@ def test_the_grey_preview_carries_a_number_alone(app: gui.App) -> None:
     app.format_var.set("lunii")
     app._pick_format()
     assert app._crop_osd[0] == "1"
+
+
+def test_the_osd_box_takes_the_lettering_off_the_preview_and_back(app: gui.App) -> None:
+    """The tick stands on the line that never folds, beside the frame it changes:
+    unchecked the frame is the plain cover, checked again the number is redrawn."""
+    assert app.osd_var.get(), "the card carries its OSD text by default"
+    assert app.osd_box.master is app.crop_side, "the tick stands with the knobs beside the frame"
+    assert app.crop_side.master is app.display_card.head, "on the line that never folds away"
+    lettered = app._crop_osd[0]
+    assert lettered, "the preview shows the number"
+
+    app.osd_var.set(False)
+    app._pick_card_osd()
+    assert app._crop_osd[:2] == ("", ""), "the frame is the plain cover"
+    assert str(app.card_text_box.cget("state")) == "disabled", "and the boxes have nothing to place"
+
+    app.osd_var.set(True)
+    app._pick_card_osd()
+    assert app._crop_osd[0] == lettered, "the number is back without reopening anything"
 
 
 def test_the_zoom_and_a_moved_frame_reach_the_conversion(app: gui.App, monkeypatch, tmp_path) -> None:

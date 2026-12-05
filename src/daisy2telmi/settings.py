@@ -45,6 +45,9 @@ DEFAULTS: dict = {
     "card_total": True,
     "card_word": True,
     "card_title": True,
+    # Whether the cards carry their on-screen lettering at all. Off, a card is the
+    # plain cover, and so is the preview that shows it.
+    "card_osd": True,
     # Where the two lettered lines sit on the card: two of images.CARD_PLACES.
     "card_number_at": "top_right",
     "card_title_at": "top_left",

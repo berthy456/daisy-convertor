@@ -273,6 +273,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "(--no-card-title for the number alone)",
     )
     speech.add_argument(
+        "--card-osd",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="draw the on-screen lettering on the chapter cards at all "
+        "(--no-card-osd for the plain cover, number included)",
+    )
+    speech.add_argument(
         "--card-number-at",
         choices=images.CARD_PLACES,
         default=None,
@@ -489,6 +496,7 @@ def announce_options(args: argparse.Namespace) -> Announce:
         show_total=saved["card_total"] if args.card_total is None else args.card_total,
         show_word=saved["card_word"] if args.card_word is None else args.card_word,
         show_title=saved["card_title"] if args.card_title is None else args.card_title,
+        show_osd=saved["card_osd"] if args.card_osd is None else args.card_osd,
         number_at=args.card_number_at or saved["card_number_at"],
         title_at=args.card_title_at or saved["card_title_at"],
         engine=args.tts or saved["tts"],
@@ -723,6 +731,7 @@ def _announce_flags(got: Announce) -> list[str]:
         ("card-total", got.show_total, plain.show_total),
         ("card-word", got.show_word, plain.show_word),
         ("card-title", got.show_title, plain.show_title),
+        ("card-osd", got.show_osd, plain.show_osd),
     ):
         if value != default:
             words.append(f"--{flag}" if value else f"--no-{flag}")

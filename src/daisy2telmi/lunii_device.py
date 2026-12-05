@@ -114,8 +114,16 @@ def read_md(path: Path) -> Device:
 
 
 def is_lunii(root: Path) -> bool:
-    """A folder is a mounted Lunii when its `.md` sits at its root beside a story list."""
-    return (root / MD_FILE).is_file() and ((root / INDEX_FILE).is_file() or (root / CONTENT_DIR).is_dir())
+    """A folder is a mounted Lunii when its `.md` sits at its root beside a story list.
+
+    A folder the machine will not let this user look into is not a card, and says so by
+    refusing rather than by being empty: the mount table holds `/boot/efi`, readable by
+    the machine's owner alone.
+    """
+    try:
+        return (root / MD_FILE).is_file() and ((root / INDEX_FILE).is_file() or (root / CONTENT_DIR).is_dir())
+    except OSError:
+        return False
 
 
 def find_mounts() -> list[Path]:

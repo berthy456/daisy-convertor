@@ -3396,6 +3396,50 @@ def test_the_button_that_says_send_writes_the_story_on_the_card(
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_mount_this_user_cannot_read_does_not_stop_the_send(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """Debian mounts the EFI partition at `/boot/efi`, readable by its owner alone, and
+    answers a request for a card's file inside it with a refusal rather than an absence.
+    The mount table holds it first: the refusal ended the search before the card that was
+    really mounted, and the button did nothing at all, without a word in the journal."""
+    device = gui.CARD_DEVICES[machine]
+    card = tmp_path / machine.upper()
+    card.mkdir()
+    (card / (device.MDF_FILE if machine == "flam" else device.MD_FILE)).write_bytes(b"")
+    if machine == "lunii":
+        (card / device.INDEX_FILE).write_bytes(b"")
+    efi = tmp_path / "efi"
+    efi.mkdir()
+    real = Path.is_file
+
+    def refused(self: Path) -> bool:
+        if self.parent == efi:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    seen: list = []
+    monkeypatch.setattr(Path, "is_file", refused)
+    monkeypatch.setattr(device, "mount_roots", lambda: [efi, card])
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append(kwargs) or 0)
+    monkeypatch.setattr(gui.settings, "save", lambda options: None)
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set(f"{machine}-pk")
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
+    app._choose_archive()
+
+    assert app._card_mount == card, "the card behind the refused folder is still the one found"
+    assert app.save_button.cget("text") == app.t(f"fmt_send_{machine}")
+
+    app._start()
+    app._drain()
+    assert seen and seen[0]["install"] == card, "and the button that says Send still sends"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
 def test_the_card_box_offers_the_two_archives_and_the_sending(app: gui.App, machine: str) -> None:
     """The third name is not an archive: it is the run that writes onto the device. The
     window offers it beside the two files because the two files are never read by it."""

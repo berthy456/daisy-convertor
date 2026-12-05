@@ -169,8 +169,17 @@ def read_mdf(path: Path) -> Device:
 
 
 def is_flam(root: Path) -> bool:
-    """A folder is a mounted Flam when the device's `.mdf` sits at its root."""
-    return (root / MDF_FILE).is_file()
+    """A folder is a mounted Flam when the device's `.mdf` sits at its root.
+
+    A folder the machine will not let this user look into is not a card, and says so by
+    refusing rather than by being empty. Debian mounts the EFI partition at `/boot/efi`,
+    readable by its owner alone: the refusal ended the walk over the mount table before
+    it reached the Flam that was really mounted, and the window said nothing at all.
+    """
+    try:
+        return (root / MDF_FILE).is_file()
+    except OSError:
+        return False
 
 
 def find_mounts() -> list[Path]:
@@ -276,7 +285,7 @@ def install(pack_path: Path, device: Device, root: Path) -> Path:
     """
     pack_path = Path(pack_path)
     root = Path(root)
-    if not (root / MDF_FILE).is_file():
+    if not is_flam(root):
         raise FlamDeviceError(f"{root} has no {MDF_FILE}: it is not a mounted Flam")
     stories = root / STORIES_DIR
     if not stories.is_dir():

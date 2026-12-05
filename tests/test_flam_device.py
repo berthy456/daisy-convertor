@@ -412,6 +412,26 @@ def test_a_folder_holding_the_keys_is_a_flam(tmp_path: Path, monkeypatch) -> Non
     assert flam_device.mount_report() == [(card, True), (other, False)]
 
 
+def test_a_folder_this_user_cannot_read_is_not_a_flam(tmp_path: Path, monkeypatch) -> None:
+    """Debian mounts the EFI partition at `/boot/efi`, readable by its owner alone, and
+    answers a request for a `.mdf` inside it with a refusal. That refusal ended the walk
+    over the mount table before it reached the Flam that was mounted."""
+    card = _card(tmp_path)
+    efi = tmp_path / "efi"
+    efi.mkdir()
+    real = Path.is_file
+
+    def refused(self: Path) -> bool:
+        if self.parent == efi:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+    monkeypatch.setattr(flam_device, "mount_roots", lambda: [efi, card])
+    assert flam_device.find_mounts() == [card]
+    assert flam_device.mount_report() == [(efi, False), (card, True)]
+
+
 def test_a_folder_named_by_hand_is_taken_only_when_it_holds_the_keys(tmp_path: Path) -> None:
     card = _card(tmp_path)
     (tmp_path / "OTHER").mkdir()

@@ -916,6 +916,9 @@ def build_story(
         log.info("keeping the book's text in text/book.txt")
     byline = book.author or book.narrator or ""
     timed = 0
+    audio.prefetch(
+        audios / f"{name}.mp3" for name, chapter in zip(chapter_names, book.chapters) if chapter.spans
+    )
     for name, chapter in zip(chapter_names, book.chapters):
         if not chapter.spans:
             continue

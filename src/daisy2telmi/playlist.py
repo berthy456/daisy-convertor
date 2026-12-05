@@ -178,6 +178,7 @@ def _interludes(book: Book, announce: Announce | None, folder: Path, chapters: l
         # reported, not a reason to throw the pack away.
         log.error("the chapter names could not be spoken: %s", exc)
         return []
+    audio.prefetch(dests)
     return [Track(dest.name, phrase, audio.duration(dest)) for dest, phrase in zip(dests, phrases)]
 
 

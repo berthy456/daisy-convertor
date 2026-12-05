@@ -57,6 +57,7 @@ class LevelInfo:
 
 def chapter_seconds(chapter: Chapter) -> float | None:
     """How long one part plays, or None when ffmpeg cannot read one of its clips."""
+    audio.prefetch(segment.src for segment in chapter.segments)
     total = 0.0
     for segment in chapter.segments:
         seconds = audio.duration(segment.src)

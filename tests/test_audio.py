@@ -92,6 +92,47 @@ def test_probe_reads_the_stream_header(tmp_path: Path) -> None:
 
 
 @requires_ffmpeg
+def test_a_batch_of_clips_is_probed_in_one_run(tmp_path: Path, monkeypatch) -> None:
+    """Starting ffmpeg costs more than the header it prints, so a chapter's clips are asked for at once."""
+    clips = [_clip(tmp_path, f"c{index}.mp3", 1.0 + index) for index in range(5)]
+    asked: list[list[str]] = []
+    real = audio.subprocess.run
+
+    def counted(args, **kwargs):
+        asked.append(args)
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(audio.subprocess, "run", counted)
+
+    audio.prefetch(clips)
+    assert len(asked) == 1, "one run answered for every clip"
+    assert [audio.duration(clip) for clip in clips] == [
+        pytest.approx(1.0 + index, abs=0.2) for index in range(5)
+    ]
+    assert [audio.probe(clip) for clip in clips] == [("mp3", 44100, "mono")] * 5
+    assert len(asked) == 1, "a clip that already answered is not asked again"
+
+
+@requires_ffmpeg
+def test_a_batch_ffmpeg_could_not_answer_for_is_asked_again_one_by_one(tmp_path: Path, monkeypatch) -> None:
+    clips = [_clip(tmp_path, "a.mp3", 1.0), tmp_path / "not-here.mp3"]
+    asked: list[list[str]] = []
+    real = audio.subprocess.run
+
+    def counted(args, **kwargs):
+        asked.append(args)
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(audio.subprocess, "run", counted)
+
+    audio.prefetch(clips)
+    assert len(asked) == 1, "the batch was asked, and answered for no file of it"
+    assert audio.duration(clips[1]) is None
+    assert audio.duration(clips[0]) == pytest.approx(1.0, abs=0.2)
+    assert len(asked) == 3, "each file was then asked for on its own"
+
+
+@requires_ffmpeg
 def test_whole_clips_are_joined_without_re_encoding(tmp_path: Path, monkeypatch) -> None:
     clips = [_clip(tmp_path, "a.mp3", 1.0), _clip(tmp_path, "b.mp3", 1.5)]
     joined: list[list[Path]] = []

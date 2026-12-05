@@ -305,6 +305,19 @@ jobs:
             --find-cover --announce off
           count=$(ls /tmp/appimage-story/*/audios/s*.mp3 | wc -l)
           [ "$count" -eq 6 ] || { echo "expected 6 scene clips, found $count"; exit 1; }
+          # The cover models live outside the AppImage, in the user's own folder, and the
+          # binary runs them through the helper script it bundles: a build that left that
+          # helper out, or an install that cannot find a Python from inside the mount,
+          # only says so when a cover is asked for. The Windows job has asked both halves
+          # of its setup since the models landed; the AppImage never has.
+          ./squashfs-root/AppRun --install-cover
+          ./squashfs-root/AppRun "$GITHUB_WORKSPACE/gon-ruby-mp3.zip" /tmp/appimage-cover \
+            --format lunii --ai-cover --announce off --cover "$GITHUB_WORKSPACE/src/daisy2telmi/assets/icon.png"
+          drawn=$(ls ~/.local/share/daisy2telmi/covers/*-ombres.png 2>/dev/null | head -1)
+          [ -n "$drawn" ] || { echo "the AppImage drew no cover into its own folder"; exit 1; }
+          ~/.local/share/daisy2telmi/ombres/bin/python -c \
+            "from PIL import Image; size = Image.open('$drawn').size; raise SystemExit(0 if size == (320, 240) else 1)" \
+            || { echo "the cover was not drawn at the card's own 320x240"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: daisy-convertor-appimage

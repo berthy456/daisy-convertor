@@ -97,11 +97,23 @@ test("the fields that letter a card are greyed for the player that draws the num
   );
 });
 
-test("the extract length is out of reach for the pack that plays no extract", () => {
+test("the extract length is put away for the pack that plays no extract", () => {
+  assert.ok(html.includes('id="card-seconds-line"'), "the page has no line of its own to put away");
   assert.ok(
-    js.includes('cardSecondsInput.disabled = cards.audio !== "snippet" || NO_CARDS.includes(format)'),
-    "a pack of audio alone has no card to play an opening on, so its seconds box must be greyed too",
+    js.includes('cardSecondsLine.hidden = cards.audio !== "snippet" || NO_CARDS.includes(format)'),
+    "a card that says a title or a number, and a pack of audio alone, have no opening to be asked the length of",
   );
+});
+
+test("the page asks for the extract length in the window's own words", async () => {
+  const words = await readFile(`${ROOT}web/i18n.js`, "utf8");
+  const desktop = await readFile(`${ROOT}src/daisy2telmi/i18n.py`, "utf8");
+  for (const key of ["card_extract_first", "card_extract_of"]) {
+    const page = [...words.matchAll(new RegExp(`^\\s*${key}: "(.*)",$`, "gm"))].map((match) => match[1]);
+    const window = [...desktop.matchAll(new RegExp(`"${key}": "(.*)",`, "g"))].map((match) => match[1]);
+    assert.equal(page.length, 10, `the page names ${key} in every language`);
+    assert.deepEqual(page, window, `the page asks for ${key} another way than the window does`);
+  }
 });
 
 test("the cover link is fetched from its own box", () => {

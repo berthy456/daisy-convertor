@@ -1307,12 +1307,16 @@ class App:
         self.announce_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_announce())
         self.announce_try_button = self._button(audio.head, "announce_try", self._try_announce)
         self.announce_try_button.grid(row=1, column=1, sticky="w", padx=(8, 0))
-        # How long a card plays when it has nothing of its own to say, asked on the same
-        # line as the choice that decides whether a card has anything of its own.
-        self._label(audio.head, "opt_card_seconds").grid(row=0, column=2, sticky="w", padx=(10, 0))
-        self.seconds_box = ttk.Entry(audio.head, width=6)
+        # How long the opening is belongs inside the sentence that says a card plays one:
+        # the box is the number the sentence asks for, and the sentence is put away whole
+        # for every card that plays no opening.
+        self.seconds_line = ttk.Frame(audio.head)
+        self.seconds_line.grid(row=1, column=2, sticky="w", padx=(10, 0))
+        self._label(self.seconds_line, "card_extract_first").pack(side="left")
+        self.seconds_box = ttk.Entry(self.seconds_line, width=5)
         self.seconds_box.insert(0, f"{self.options['card_seconds']:g}")
-        self.seconds_box.grid(row=1, column=2, sticky="w", padx=(10, 0))
+        self.seconds_box.pack(side="left", padx=(6, 6))
+        self._label(self.seconds_line, "card_extract_of").pack(side="left")
         for event in ("<Return>", "<FocusOut>"):
             self.seconds_box.bind(event, lambda _e: self._type_seconds())
 
@@ -2822,7 +2826,7 @@ class App:
         return [self.t(ANNOUNCE_KEYS[mode]) for mode in self.announce_keys]
 
     def _show_announce(self) -> None:
-        """Refill the box in this language, and grey the extract length out for every
+        """Refill the box in this language, and put the extract length away for every
         pattern that plays no extract."""
         names = self.announce_names()
         self.announce_box.configure(values=names)
@@ -2830,8 +2834,10 @@ class App:
         self.announce_box.set(names[self.announce_keys.index(chosen) if chosen in self.announce_keys else 0])
         # A playlist's interlude is always spoken: it has no card to play an opening on.
         plays = chosen == "snippet" and self.format_var.get() in CARD_FORMATS
-        self.seconds_box.configure(state="normal" if plays else "disabled")
-        self._labels["opt_card_seconds"].configure(foreground=INK if plays else MUTED)
+        if plays:
+            self.seconds_line.grid()
+        else:
+            self.seconds_line.grid_remove()
         # A silent card has nothing to hear.
         self.announce_try_button.state(["!disabled"] if chosen != "off" else ["disabled"])
 

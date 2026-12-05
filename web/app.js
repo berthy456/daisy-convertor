@@ -79,6 +79,7 @@ const cardTitleAtSelect = document.getElementById("card-title-at");
 const cardLanguageSelect = document.getElementById("card-language");
 const cardAudioSelect = document.getElementById("card-audio");
 const cardSecondsInput = document.getElementById("card-seconds");
+const cardSecondsLine = document.getElementById("card-seconds-line");
 const cardTestButton = document.getElementById("card-audio-test");
 const autoplayBox = document.getElementById("autoplay");
 const pauseLabel = document.getElementById("pause-label");
@@ -430,8 +431,9 @@ function chooseCardPlace(key) {
 
 /** The extract length belongs to the one card audio that plays the part's own opening. */
 function showCardSeconds() {
-  // A pack written as audio alone has no card to play an opening on.
-  cardSecondsInput.disabled = cards.audio !== "snippet" || NO_CARDS.includes(format);
+  // Every other card says a title or a number and plays nothing of its own, and a pack
+  // written as audio alone has no card at all: neither has a length to be asked for.
+  cardSecondsLine.hidden = cards.audio !== "snippet" || NO_CARDS.includes(format);
   // A silent card has nothing to hear, and a card of no pack has nothing to build.
   cardTestButton.disabled = cards.audio === "off" || !source;
 }

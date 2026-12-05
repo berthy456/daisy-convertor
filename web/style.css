@@ -250,15 +250,10 @@ input[type="file"] {
   color: var(--muted);
 }
 
+/* A card that says a title or a number plays no extract, so the whole line that asks
+   how long one would be is put away with it. */
 .cards-seconds input {
   width: 5rem;
-}
-
-/* A card that says a title or a number plays no extract, so the length it would
-   play it for is left on the line and greyed out. */
-.cards-seconds input:disabled {
-  color: var(--muted);
-  background: var(--bg);
 }
 
 .cover-head {

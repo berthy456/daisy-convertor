@@ -2674,28 +2674,34 @@ def test_every_card_pattern_is_offered_in_the_language_of_the_window(
     assert app.announce().phrase(1, 3, "Le lapin") == "1. Le lapin"
 
 
-def test_the_extract_length_is_greyed_when_no_card_plays_an_extract(app: gui.App, tmp_path, monkeypatch) -> None:
+def test_the_extract_length_is_put_away_when_no_card_plays_an_extract(app: gui.App, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    assert str(app.seconds_box.cget("state")) == "disabled"
-    assert str(app._labels["opt_card_seconds"].cget("foreground")) == gui.MUTED
+    assert app.seconds_line.grid_info() == {}, "the window opens on a card that says its title"
 
     shown = list(app.announce_box.cget("values"))
     app.announce_box.set(shown[gui.ANNOUNCE_MODES.index("snippet")])
     app._choose_announce()
-    assert str(app.seconds_box.cget("state")) == "normal"
-    assert str(app._labels["opt_card_seconds"].cget("foreground")) == gui.INK
+    assert app.seconds_line.grid_info(), "a card that plays an opening is asked how long it plays it"
     assert app.options["announce"] == "snippet"
 
     # A playlist has no card to play an opening on: its interlude is always spoken.
     app.format_var.set("mp3")
     app._show_announce()
-    assert str(app.seconds_box.cget("state")) == "disabled"
-    assert str(app._labels["opt_card_seconds"].cget("foreground")) == gui.MUTED
+    assert app.seconds_line.grid_info() == {}
 
     app.format_var.set("telmi")
     app._show_announce()
-    assert str(app.seconds_box.cget("state")) == "normal"
-    assert str(app._labels["opt_card_seconds"].cget("foreground")) == gui.INK
+    assert app.seconds_line.grid_info(), "and it comes back where it stood"
+
+
+def test_the_extract_length_is_asked_inside_the_sentence_that_asks_for_it(app: gui.App) -> None:
+    """Not a field named above its box: the number is one of the words of the line."""
+    assert app.seconds_box.master is app.seconds_line
+    assert app.seconds_line.pack_slaves() == [
+        app._labels["card_extract_first"],
+        app.seconds_box,
+        app._labels["card_extract_of"],
+    ]
 
 
 def test_the_card_audio_length_is_typed_in_seconds(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -2737,14 +2743,16 @@ def test_the_announcement_setting_reaches_the_converter(app: gui.App) -> None:
 
 
 def test_the_card_test_stands_beside_the_card_audio_box(app: gui.App) -> None:
+    shown = list(app.announce_box.cget("values"))
+    app.announce_box.set(shown[gui.ANNOUNCE_MODES.index("snippet")])
+    app._choose_announce()
     box = app.announce_box.grid_info()
     button = app.announce_try_button.grid_info()
-    seconds = app.seconds_box.grid_info()
+    seconds = app.seconds_line.grid_info()
     assert button["row"] == box["row"]
     assert int(button["column"]) == int(box["column"]) + 1
     assert seconds["row"] == box["row"], "how long a card plays its opening is asked on the same line"
     assert int(seconds["column"]) == int(button["column"]) + 1
-    assert int(app._labels["opt_card_seconds"].grid_info()["row"]) == 0, "named above its box, like the other fields"
 
 
 def test_the_card_test_goes_away_for_a_silent_card(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -3654,9 +3662,10 @@ def test_a_daisy_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:
     assert not app.display_card.grid_info(), "the pack is read by the player's own outline"
     assert not app.crop_preview.grid_info(), "there is no screen to fit a cover into"
     assert app.test_button.instate(["disabled"]), "there is no story to test"
+    app.options["announce"] = "snippet"
     app._show_announce()
     assert app.announce_box.instate(["!disabled"]), "a book with no audio is spoken"
-    assert app.seconds_box.instate(["disabled"]), "and there is no card to open on an extract"
+    assert app.seconds_line.grid_info() == {}, "and there is no card to open on an extract"
 
 
 def test_the_negative_is_offered_for_the_grey_screen_only(app: gui.App) -> None:

@@ -116,6 +116,19 @@ test("the page asks for the extract length in the window's own words", async () 
   }
 });
 
+test("the page reads a pack's language by the window's own rule", async () => {
+  const page = await readFile(`${ROOT}web/i18n.js`, "utf8");
+  const desktop = await readFile(`${ROOT}src/daisy2telmi/i18n.py`, "utf8");
+  assert.ok(
+    page.includes("best[0] >= 3 && best[0] - runnerUp[0] >= 2"),
+    "the page calls a pack a language only when one language wins its words clearly",
+  );
+  assert.ok(
+    desktop.includes("best[0] >= 3 and best[0] - runner_up[0] >= 2"),
+    "so does the window",
+  );
+});
+
 test("the cover link is fetched from its own box", () => {
   assert.equal(html.includes('id="cover-use"'), false, "the box has no separate button any more");
   assert.ok(at('id="cover-url"') < at('id="cover-clear"'), "the box comes before the clear button");

@@ -1760,8 +1760,10 @@ const words = (page) => page.toLowerCase().replace(/\p{M}/gu, "").match(/\p{L}+/
 /**
  * The language a page of the pack's own text reads as, among the ten the page has
  * words for. Two of them give themselves away by their letters; the rest are
- * counted by their handful of constant words, and a page that no language clearly
- * wins is not a page this page has words for.
+ * counted by their handful of constant words, and a page no language wins by at
+ * least two of them is not a page this page has words for: `de` and `que` are
+ * counted for French, Spanish and Portuguese alike, so a one-hit lead says the page
+ * is short, not which language it is.
  */
 export function guess(page) {
   const letters = [...page.replace(/\s/gu, "")];
@@ -1776,7 +1778,7 @@ export function guess(page) {
     .map(([code, markers]) => [counted.filter((word) => markers.has(word)).length, code])
     .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1));
   const [runnerUp, best] = scored.slice(-2);
-  return best[0] >= 3 && best[0] > runnerUp[0] ? best[1] : null;
+  return best[0] >= 3 && best[0] - runnerUp[0] >= 2 ? best[1] : null;
 }
 
 /**

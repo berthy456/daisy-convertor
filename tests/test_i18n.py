@@ -139,6 +139,17 @@ def test_a_pack_whose_only_text_is_its_own_labels_is_not_a_language() -> None:
     assert guess(NAVIGATION) is None
 
 
+def test_a_language_one_hit_ahead_is_not_a_language() -> None:
+    """`de` and `que` are counted for French, Spanish and Portuguese alike. A page where
+    one of them wins by a single hit is a short page, not evidence of a language — this
+    is the outline of a French book read as Portuguese."""
+    labels = (
+        "Le tresor de Calico Jack A propos A propos 4 ème de couv 4 ème de couv Copyright Copyright "
+        "Chapitre 1 Chapitre 1 Chapitre 2 Chapitre 2"
+    )
+    assert guess(labels) is None
+
+
 def test_a_pack_of_labels_alone_is_read_as_the_language_it_declares() -> None:
     assert story_language("fr", NAVIGATION, "en") == ("fr", "the pack's metadata")
 

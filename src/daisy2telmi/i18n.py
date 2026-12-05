@@ -2521,8 +2521,10 @@ def guess(page: str) -> str | None:
     """The language a page of the pack's own text reads as, among the ten the app has words for.
 
     Two of them give themselves away by their letters; the rest are counted by their
-    handful of constant words, and a page that no language clearly wins is not a page
-    this app has words for.
+    handful of constant words, and a page no language wins by at least two of them is
+    not a page this app has words for: `de` and `que` are counted for French, Spanish
+    and Portuguese alike, so a one-hit lead says the page is short, not which language
+    it is.
     """
     letters = [character for character in page if not character.isspace()]
     if not letters:
@@ -2537,7 +2539,7 @@ def guess(page: str) -> str | None:
         return None
     scored = sorted((sum(word in markers for word in words), code) for code, markers in _MARKERS.items())
     best, runner_up = scored[-1], scored[-2]
-    return best[1] if best[0] >= 3 and best[0] > runner_up[0] else None
+    return best[1] if best[0] >= 3 and best[0] - runner_up[0] >= 2 else None
 
 
 def story_language(declared: str | None, page: str, fallback: str) -> tuple[str, str]:

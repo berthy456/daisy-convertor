@@ -184,6 +184,15 @@ test("a pack whose only text is its own labels is not a language", () => {
   assert.equal(guess(NAVIGATION), null);
 });
 
+test("a language one hit ahead is not a language", () => {
+  // `de` and `que` are counted for French, Spanish and Portuguese alike. This is the
+  // outline of a French book, and it read as Portuguese.
+  const labels =
+    "Le tresor de Calico Jack A propos A propos 4 ème de couv 4 ème de couv Copyright Copyright " +
+    "Chapitre 1 Chapitre 1 Chapitre 2 Chapitre 2";
+  assert.equal(guess(labels), null);
+});
+
 test("a pack of labels alone is read as the language it declares", () => {
   assert.deepEqual(storyLanguage("fr", NAVIGATION, "en"), { code: "fr", source: "metadata" });
 });

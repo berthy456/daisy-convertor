@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import re
+import shutil
 import unicodedata
 import uuid
 import zipfile
@@ -609,6 +610,8 @@ def build_story(
     negative: bool = False,
     captions: bool = False,
     pictures: Sequence[Path | None] = (),
+    keep_cover: bool = False,
+    keep_cover_audio: bool = False,
 ) -> StoryReport:
     """Render every chapter to `audios/` and write the story's JSON files and images.
 
@@ -630,6 +633,11 @@ def build_story(
     `pictures` is the picture a story pack carries for each of its parts: each card
     is then drawn over its own part's picture, at `player`'s size. `cover` still
     outranks it, and a part with no picture of its own takes the cover's.
+
+    `keep_cover` draws `cover` as the pack that carries it carries it: the frame is
+    the whole picture, centred, at the player's size, with no contrast or luminosity
+    pulled out of it. `keep_cover_audio` writes the sound the pack carries for its
+    cover into title.mp3 as that pack carries it, copied rather than re-encoded.
     """
     if not book.chapters:
         raise StoryError("the pack contains no chapter with audio or text")
@@ -714,18 +722,28 @@ def build_story(
     # The player plays title.mp3 when the story is selected, so the pack's own
     # spoken title belongs there rather than in a second stage inside the story.
     title_path = out_dir / "title.mp3"
-    if book.front_matter:
-        log.info("rendering title.mp3 from the pack's front matter")
-        modes.add(audio.render(book.front_matter, title_path))
-        title_source = "front matter"
-    elif all(not chapter.segments for chapter in book.chapters):
-        log.info("a spoken story has no recorded title; speaking %r as title.mp3", book.title)
-        narrate(book.title, announce, title_path)
-        title_source = "spoken title"
+    own_title = book.front_matter[0].src if keep_cover_audio and len(book.front_matter) == 1 else None
+    if own_title is not None and own_title.resolve() != title_path.resolve():
+        # Kept as the pack carries it: the file itself, so it reaches the player at the
+        # bitrate and length the pack's own cover sound was made at.
+        shutil.copyfile(own_title, title_path)
+        log.info("title.mp3: the pack's own %s, copied as it is", own_title.name)
+        title_source = "the pack's own cover sound"
     else:
-        log.info("pack has no front-matter audio; writing 1s of silence as title.mp3")
-        audio.render_silence(title_path, 1.0)
-        title_source = "generated silence"
+        if keep_cover_audio:
+            log.warning("keeping the pack's cover sound: %s carries none to copy", out_dir.name)
+        if book.front_matter:
+            log.info("rendering title.mp3 from the pack's front matter")
+            modes.add(audio.render(book.front_matter, title_path))
+            title_source = "front matter"
+        elif all(not chapter.segments for chapter in book.chapters):
+            log.info("a spoken story has no recorded title; speaking %r as title.mp3", book.title)
+            narrate(book.title, announce, title_path)
+            title_source = "spoken title"
+        else:
+            log.info("pack has no front-matter audio; writing 1s of silence as title.mp3")
+            audio.render_silence(title_path, 1.0)
+            title_source = "generated silence"
 
     code = announce.language if announce is not None else "en"
     show_total = announce.show_total if announce is not None else True
@@ -761,6 +779,12 @@ def build_story(
     )
     grounds = list(pictures)[:count]
     own = sum(1 for picture in grounds if picture is not None)
+    contrast = announce.contrast if announce is not None else 1.0
+    luminosity = announce.luminosity if announce is not None else 1.0
+    if keep_cover:
+        # Nothing is taken out of the picture and nothing is pushed up in it: the frame
+        # is the whole cover, centred, at the size the player that carries it uses.
+        crop, view, contrast, luminosity = "center", None, 1.0, 1.0
 
     def draw(target: Path, style: str) -> None:
         """The title image, the cover and every card, at one player's sizes."""
@@ -789,8 +813,8 @@ def build_story(
                     cover_size,
                     view,
                     grey,
-                    announce.contrast if announce is not None else 1.0,
-                    announce.luminosity if announce is not None else 1.0,
+                    contrast,
+                    luminosity,
                     lettered,
                     number_at,
                     title_at,

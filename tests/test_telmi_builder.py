@@ -563,6 +563,68 @@ def test_one_card_that_cannot_be_copied_leaves_the_others_alone(tmp_path, monkey
     assert card_audio_of(out) == ["c0.mp3", "c1.mp3"]
 
 
+def test_keeping_the_cover_sound_copies_the_file_the_pack_carries(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio
+
+    own = tmp_path / "own-title.mp3"
+    own.write_bytes(b"the pack's own cover sound")
+
+    def render(segments, dest, limit=None):
+        assert Path(dest).name != "title.mp3", "the pack's own cover sound was rewritten"
+        return "cut"
+
+    monkeypatch.setattr(audio, "render", render)
+    book = make_book(
+        chapters=(Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),),),),
+        front_matter=(AudioSegment(own),),
+    )
+    out = tmp_path / "story"
+    report = build_story(book, out, Announce(mode="off"), keep_cover_audio=True)
+
+    assert (out / "title.mp3").read_bytes() == own.read_bytes()
+    assert report.title_source == "the pack's own cover sound"
+
+
+def test_keeping_a_cover_sound_the_pack_does_not_carry_says_so(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    silence: list = []
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: silence.append(Path(dest).name))
+    book = make_book(chapters=(Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),),),))
+    out = tmp_path / "story"
+    report = build_story(book, out, Announce(mode="off"), keep_cover_audio=True)
+
+    # title.mp3 is one of the entries Telmi-Sync deletes a story folder without, so a
+    # pack with nothing to keep still gets one - and the run says which one it wrote.
+    assert silence == ["title.mp3"]
+    assert report.title_source == "generated silence"
+
+
+def test_keeping_the_cover_draws_it_as_the_pack_carries_it(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, images
+
+    seen: list = []
+
+    def write_cover(cover, target, cards, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest):
+        seen.append((crop, view, contrast, luminosity))
+
+    monkeypatch.setattr(images, "write_cover", write_cover)
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    book = make_book(chapters=(Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),),),))
+    asked = dict(
+        cover=tmp_path / "cover.png",
+        crop="top",
+        view={"zoom": 1.5, "focus": [0.2, 0.9]},
+    )
+    announce = Announce(mode="off", contrast=1.4, luminosity=0.7)
+    build_story(book, tmp_path / "kept", announce, **asked, keep_cover=True)
+    build_story(book, tmp_path / "framed", announce, **asked)
+
+    assert seen == [("center", None, 1.0, 1.0), ("top", {"zoom": 1.5, "focus": [0.2, 0.9]}, 1.4, 0.7)]
+
+
 def test_the_description_lists_only_the_first_parts() -> None:
     """A book cut to the sentence level has hundreds of them; Telmi-Sync shows this list."""
     from daisy2telmi.extractor import Chapter

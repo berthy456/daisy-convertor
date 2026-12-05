@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import cli, i18n, images, jobs, ombres, settings
+from daisy2telmi import cli, i18n, images, jobs, ombres, settings, tts
 from daisy2telmi.cli import main
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -211,3 +211,15 @@ def test_each_script_the_app_runs_outside_itself_binds_every_name_it_reads() -> 
             }
             missing = sorted(read - bound - set(dir(builtins)))
             assert not missing, f"{script.name}: {table.get_name()} reads {missing}, which nothing binds"
+
+
+def test_a_python_that_cannot_start_arrives_as_a_cover_error(monkeypatch) -> None:
+    """The GUI reads only CoverError: an environment step handed a Python that is
+    not there has to say so as one, not as an OSError that stops it with no word."""
+
+    def fail(env, label, python=None, maximum=None):
+        raise OSError(2, "No such file or directory", "/usr/bin/python3")
+
+    monkeypatch.setattr(tts, "make_env", fail)
+    with pytest.raises(ombres.CoverError, match="No such file"):
+        ombres.install()

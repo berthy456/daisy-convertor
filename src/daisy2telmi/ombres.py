@@ -148,11 +148,19 @@ def _state() -> tuple[bool, str | None]:
         f"print(all(u.find_spec(n) is not None for n in {MODULES!r}))\n"
         f"try:\n    print(m.version({VERSION_OF!r}))\nexcept Exception:\n    pass\n"
     )
-    result = subprocess.run(
-        [exe, "-I", "-c", probe], capture_output=True, env=tts._external_env(), creationflags=NO_WINDOW, **UTF8
-    )
+    try:
+        result = subprocess.run(
+            [exe, "-I", "-c", probe], capture_output=True, env=tts._external_env(), creationflags=NO_WINDOW, **UTF8
+        )
+    except OSError as exc:
+        log.info("%s cannot run the cover probe: %s", exe, exc)
+        return False, None
     answer = result.stdout.split()
     found = answer[:1] == ["True"]
+    if not found and result.returncode:
+        # An environment that is there but cannot answer reads as one that is not,
+        # so the reason has to be left somewhere a reader can find it.
+        log.info("%s failed the cover probe: %s", exe, " ".join((result.stderr or result.stdout).split())[-200:])
     return found, (answer[1] if found and len(answer) > 1 else None)
 
 
@@ -227,7 +235,10 @@ def install(python: str | None = None) -> str:
     try:
         exe = tts.make_env(env(), LABEL, python, MAX_PYTHON)
         tts._stream(exe, ["-m", "pip", "install", *PACKAGES, *tts.PIP_RETRIES], "pip")
-    except tts.TtsError as exc:
+    except (tts.TtsError, OSError) as exc:
+        # A Python that cannot be started fails as an OSError, not a TtsError; the
+        # GUI reads only CoverError, so an unwrapped one stops the install with no
+        # word said about it.
         raise CoverError(str(exc)) from exc
     log.info("%s is installed in %s", " and ".join(PACKAGES), exe)
     models()

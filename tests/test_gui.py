@@ -2734,6 +2734,51 @@ def test_the_card_test_plays_the_opening_of_a_chapter(app: gui.App, three_chapte
     assert len(cut[0][0]) == 1
 
 
+def test_the_card_test_plays_the_sound_the_pack_card_carries(
+    app: gui.App, monkeypatch, tmp_path
+) -> None:
+    """A pack whose own cards speak carries that sound, and its card keeps it: the test
+    plays what the machine would play instead of speaking a sentence over it."""
+    own = tmp_path / "c1.mp3"
+    own.write_bytes(b"the pack's own card sound")
+    book = Book(
+        "Wesh la fee",
+        tuple(
+            Chapter(
+                name,
+                (AudioSegment(tmp_path / f"{name}.mp3"),),
+                card_audio=own if name == "Deux" else None,
+            )
+            for name in ("Un", "Deux", "Trois")
+        ),
+    )
+    monkeypatch.setattr(gui, "open_pack", lambda path: contextlib.nullcontext(DaisyPack(root=tmp_path)))
+    monkeypatch.setattr(gui, "extract", lambda pack, level="chapter": book)
+    monkeypatch.setattr(
+        gui.tts, "synthesize", lambda *args, **kwargs: pytest.fail("the card was spoken again")
+    )
+
+    heard: list[Path] = []
+    played: list[Path] = []
+
+    def render(segments, dest, limit=None):
+        heard.append(segments[0].src)
+        Path(dest).write_bytes(segments[0].src.read_bytes())
+        return "joined"
+
+    monkeypatch.setattr(gui.audio, "render", render)
+    monkeypatch.setattr(gui.chapters, "open_preview", lambda path, resume=0.0: played.append(path))
+    app.options.update({"announce": "number_of", "language": "en", "speech_language": "en"})
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.dropped = {1, 3}
+    app._try_announce()
+
+    _settled_window(app, lambda: played, "the card never played")
+    assert heard == [own]
+    assert played[0].read_bytes() == own.read_bytes()
+
+
 @pytest.fixture()
 def three_chapters(app: gui.App, monkeypatch, tmp_path) -> Book:
     """A pack whose chapters are already known, so the window needs no real pack."""

@@ -57,7 +57,7 @@ from .cli import (
     convert,
 )
 from .detector import DaisyPackError, StoryPack, open_pack
-from .extractor import CUT_LEVELS, extract
+from .extractor import CUT_LEVELS, AudioSegment, extract
 from .i18n import LANGUAGES, Language, text
 from .proc import NO_WINDOW
 from .telmi_builder import ANNOUNCE_MODES, PAUSE_LEVELS, Announce, card_language, part_title, slugify
@@ -2873,7 +2873,12 @@ class App:
                 number, chapter = random.choice(kept)
                 announce = replace(announce, language=card_language(announce, book)[0])
                 dest = Path(tempfile.mkdtemp(prefix="daisy2telmi-card-")) / "card.mp3"
-                if announce.mode == "snippet":
+                if chapter.card_audio is not None and announce.mode != "off":
+                    # A pack whose own cards speak carries that sound, and the card keeps
+                    # it: the test plays what the machine would play, not a new sentence.
+                    log.info("card %d: the pack's own %s", number, chapter.card_audio.name)
+                    audio.render((AudioSegment(chapter.card_audio),), dest)
+                elif announce.mode == "snippet":
                     audio.render(chapter.segments, dest, limit=announce.seconds)
                 else:
                     phrase = announce.phrase(number, len(book.chapters), chapter.title)

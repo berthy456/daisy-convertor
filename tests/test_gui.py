@@ -2038,6 +2038,68 @@ def test_a_machine_with_a_python_keeps_the_get_python_button_out(app: gui.App, m
     page.top.destroy()
 
 
+def test_a_cover_page_whose_probe_dies_still_answers(app: gui.App, monkeypatch) -> None:
+    """A probe thread that dies with the event unposted leaves the page silent and
+    the Install button disabled: the answer has to come back even when asking fails."""
+
+    def fail(python=None):
+        raise OSError(2, "No such file or directory", "/usr/bin/python3")
+
+    monkeypatch.setattr(gui.ombres, "status", fail)
+    page = gui.Options(app)
+    for _ in range(300):
+        page.grid.update()
+        if page.cover_state.cget("text"):
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("the cover page never answered")
+    assert page.cover_button.cget("state") == "!disabled"
+    page.top.destroy()
+
+
+def test_a_cover_install_that_dies_says_why_and_gives_the_button_back(app: gui.App, monkeypatch) -> None:
+    def fail(python=None):
+        raise RuntimeError("the cover models cannot be fetched")
+
+    monkeypatch.setattr(gui.ombres, "available", lambda: False)
+    monkeypatch.setattr(gui.ombres, "install", fail)
+    monkeypatch.setattr(gui.ombres, "status", lambda python=None: (False, None, True))
+    page = gui.Options(app)
+    page._cover_install(app.t("cover_installing"), None)
+    for _ in range(300):
+        page.grid.update()
+        app._drain()
+        if page.cover_state.cget("text"):
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("the install never reported back")
+    assert "cannot be fetched" in app.log_view.get("1.0", "end")
+    assert page.cover_button.cget("state") == "!disabled"
+    page.top.destroy()
+
+
+def test_an_auto_cover_that_dies_gives_the_button_back_and_says_why(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    source, dest = tmp_path / "source.png", tmp_path / "ombres.png"
+    monkeypatch.setattr(gui.ombres, "available", lambda: True)
+
+    def fail(source, dest, values=None):
+        raise RuntimeError("the cover models cannot start")
+
+    monkeypatch.setattr(gui.ombres, "make_cover", fail)
+    handler = gui.attach_log_handler(app)
+    try:
+        app._ai_answers(source, dest, app.t("cover_installing"), {})
+        app._drain()
+        assert app.ai_cover_button.instate(["!disabled"]), "the button comes back"
+        assert "cannot start" in app.log_view.get("1.0", "end"), "and the journal says why"
+    finally:
+        gui.log.removeHandler(handler)
+
+
 def test_picking_an_engine_the_machine_lacks_asks_to_install_it(app: gui.App, monkeypatch) -> None:
     installed: list[tuple[str, str | None, str]] = []
     monkeypatch.setattr(gui.tts, "available", lambda name, python=None: False)

@@ -3422,7 +3422,10 @@ class App:
                 log.info(notice)
                 ombres.install(self.options.get("python") or None)
             ombres.make_cover(source, dest, values)
-        except ombres.CoverError as exc:
+        except Exception as exc:
+            # Anything this thread can die on has to say so and hand the button back:
+            # a thread that dies with the event unposted leaves the button disabled
+            # with no word in the journal.
             log.error("%s", exc)
             self.events.put(("ombres", None))
             return
@@ -4775,7 +4778,12 @@ class Options(Settings):
         ).start()
 
     def _cover_answers(self, token: int, python: str | None) -> None:
-        self.events.put(("cover", (token, *ombres.status(python))))
+        try:
+            status = ombres.status(python)
+        except Exception as exc:
+            log.error("%s", exc)
+            status = (False, None, False)
+        self.events.put(("cover", (token, *status)))
 
     def _install_cover(self) -> None:
         """pip and the two model downloads run in the background: 180 MB is not
@@ -4791,7 +4799,7 @@ class Options(Settings):
             if not ombres.available():
                 log.info(notice)
                 ombres.install(python)
-        except ombres.CoverError as exc:
+        except Exception as exc:
             log.error("%s", exc)
             failure = str(exc)
         self.events.put(("cover_installed", failure))

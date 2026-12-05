@@ -863,6 +863,63 @@ def test_the_cover_a_pack_ships_is_not_asked_for_again(app: gui.App, tmp_path, m
     assert "--find-cover" not in typed
 
 
+def test_the_window_offers_to_keep_a_cover_only_for_a_pack_that_carries_one(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    assert app.original_frame.winfo_manager() == "", "nothing was read from any pack yet"
+    _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
+    assert app.original_frame.winfo_manager() == "pack"
+
+
+def test_keeping_the_cover_asks_the_converter_for_no_picture_at_all(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
+    app.cover_original_var.set(True)
+    app._pick_cover_original()
+    app.cover_audio_original_var.set(True)
+    app._pick_cover_audio_original()
+
+    typed = _quiet_run(app, tmp_path, monkeypatch)
+    assert "--cover-original" in typed
+    assert "--cover-audio-original" in typed
+    assert "--cover " not in typed
+    assert "--find-cover" not in typed
+
+
+def test_keeping_the_cover_puts_the_pack_s_own_picture_back_in_the_box(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    """A Lunii's own greys read badly on a monitor, so the window looked for a print
+    cover; keeping the cover asks for the one the pack carries instead."""
+    found = tmp_path / "print.jpg"
+    found.write_bytes(b"\xff\xd8\xff")
+    cover, _ = _story_lookup(app, tmp_path, monkeypatch, "lunii", found)
+    assert app.cover_var.get() == str(found)
+
+    app.cover_original_var.set(True)
+    app._pick_cover_original()
+
+    taken = Path(app.cover_var.get())
+    assert taken.read_bytes() == cover.read_bytes()
+    assert app._own_cover == taken
+
+
+def test_keeping_the_cover_leaves_the_crop_knobs_nothing_to_change(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
+    app.cover_original_var.set(True)
+    app._pick_cover_original()
+
+    for widget in (app.crop_zoom_box, app.crop_zoom_in, app.crop_zoom_out, app.contrast_box, app.luminosity_box):
+        assert "disabled" in widget.state()
+    app.cover_original_var.set(False)
+    app._pick_cover_original()
+    for widget in (app.crop_zoom_box, app.contrast_box):
+        assert "disabled" not in widget.state()
+
+
 def test_a_pasted_link_becomes_the_cover(app: gui.App, tmp_path: Path, monkeypatch) -> None:
     """The Image box takes a file or a link: a link is fetched and the box is left
     holding the picture it gave."""
@@ -2573,13 +2630,19 @@ def test_the_reading_try_box_speaks_with_the_reading_settings(app: gui.App, monk
     app.options["tts"] = "piper"
     page = _speech_page(app)
 
+    # A voice the cards chose, so "Same as the cards" has an answer to fall back on
+    # whatever this machine happens to have installed.
+    page.voice_keys = [None, "cards-voice"]
+    page.voice_box.configure(values=[page._label_text(k) for k in page.voice_keys])
+    page.voice_box.set(page._label_text("cards-voice"))
+
     page.read_speed_box.set(app.t("speed_fast"))
     page.read_device_box.set("cpu")
     page.read_try_box.delete(0, "end")
     page.read_try_box.insert(0, "Le lapin")
     page._try_reading()
     _settled(app, page.read_try_button)
-    assert spoken == [(None, "cpu", "fast", "natural")], "the cards' answer is kept where nothing was chosen"
+    assert spoken == [("cards-voice", "cpu", "fast", "natural")], "the cards' answer is kept where nothing was chosen"
     page._close()
 
 
@@ -3690,7 +3753,10 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
         app.negative_box,
         app.ai_cover_button,
         app.ai_advanced_button,
-    }, "the two zoom steps, the OSD tick, the search the two words feed, the inversion and the cover tools stand there"
+        app.cover_original_box,
+        app.cover_audio_original_box,
+    }, "the two keep-the-original ticks, the two zoom steps, the OSD tick, the search the two " \
+       "words feed, the inversion and the cover tools stand there"
     assert app.cover_search_button.master.master is side, "the words and their button stand on the same column"
 
 

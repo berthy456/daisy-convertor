@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import wave
 from pathlib import Path
 
@@ -552,6 +553,47 @@ def test_an_environment_left_without_pip_is_given_its_pip(tmp_path, monkeypatch)
     assert tts.make_speech_env(tts.PIPER) == exe
     assert started[0] == [exe, "-m", "pip", "--version"]
     assert started[1][0] == exe and started[1][1].endswith(".py"), "pip goes into the environment left behind"
+
+
+def test_the_fetched_pip_script_is_shut_before_it_is_removed(tmp_path, monkeypatch) -> None:
+    """The same shape as the cover's job file: Windows will not delete a file its own
+    process still holds open, and this one is removed in a `finally`."""
+    handles: list[int] = []
+    real = tempfile.mkstemp
+
+    def kept(*args, **kwargs):
+        handle, name = real(*args, **kwargs)
+        handles.append(handle)
+        return handle, name
+
+    env = tmp_path / "piper"
+    exe = tts.speech_python(env)
+    Path(exe).parent.mkdir(parents=True)
+    Path(exe).write_text("")
+
+    class FakeDownload:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def read(self) -> bytes:
+            return b"#!/usr/bin/env python\n"
+
+    monkeypatch.setattr(tempfile, "mkstemp", kept)
+    monkeypatch.setattr(
+        tts.subprocess, "run", lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, "", "")
+    )
+    monkeypatch.setattr(tts.urllib.request, "urlopen", lambda *a, **k: FakeDownload())
+    monkeypatch.setattr(tts.settings, "speech_env", lambda engine: env)
+
+    tts._bootstrap_pip(exe)
+
+    assert handles, "the script came from mkstemp"
+    for handle in handles:
+        with pytest.raises(OSError):
+            os.fstat(handle)
 
 
 def test_a_failed_install_says_so(monkeypatch) -> None:

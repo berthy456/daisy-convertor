@@ -687,7 +687,11 @@ def _bootstrap_pip(exe: str) -> None:
     log.info("this Python has no ensurepip: fetching pip")
     try:
         with urllib.request.urlopen(GET_PIP, timeout=60) as response:
-            script = Path(tempfile.mkstemp(prefix="get-pip-", suffix=".py")[1])
+            handle, name = tempfile.mkstemp(prefix="get-pip-", suffix=".py")
+            # The descriptor mkstemp leaves open is what makes Windows refuse to
+            # delete the file afterwards.
+            os.close(handle)
+            script = Path(name)
             script.write_bytes(response.read())
     except OSError as exc:
         raise TtsError(f"could not reach {GET_PIP}: {exc}") from exc

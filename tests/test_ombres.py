@@ -5,8 +5,10 @@ from __future__ import annotations
 import argparse
 import builtins
 import json
+import os
 import re
 import symtable
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -91,6 +93,30 @@ def test_the_models_get_one_job_and_the_folder_they_write_into(monkeypatch, tmp_
     assert len(seen) == 1
     assert seen[0]["covers"] == [[str(source), str(out)]]
     assert seen[0]["canvas"] == list(images.screen("lunii")[1])
+
+
+def test_the_job_file_is_shut_before_it_is_removed(monkeypatch, tmp_path) -> None:
+    """Windows refuses to delete a file its own process still holds open, so a job
+    left open drew the cover and then ended the run in a PermissionError there."""
+    handles: list[int] = []
+    real = tempfile.mkstemp
+
+    def kept(*args, **kwargs):
+        handle, name = real(*args, **kwargs)
+        handles.append(handle)
+        return handle, name
+
+    _fake_run(monkeypatch, tmp_path)
+    monkeypatch.setattr(tempfile, "mkstemp", kept)
+    source = tmp_path / "cover.png"
+    source.write_bytes(b"original")
+
+    ombres.make_covers([(source, tmp_path / "cover-ombres.png")])
+
+    assert handles, "the job came from mkstemp"
+    for handle in handles:
+        with pytest.raises(OSError):
+            os.fstat(handle)
 
 
 def test_every_picture_the_pack_carries_is_redrawn_once(monkeypatch, tmp_path) -> None:

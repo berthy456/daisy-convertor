@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import subprocess
 import sys
 import tempfile
@@ -321,7 +322,11 @@ def make_covers(pairs: Sequence[tuple[Path, Path]], values: dict | None = None) 
         "canvas": list(images.screen("lunii")[1]),
         "params": params(values),
     }
-    _, name = tempfile.mkstemp(prefix="ombres-", suffix=".json")
+    # mkstemp leaves its descriptor open for the life of the process, and Windows
+    # refuses to delete a file its own process still holds open: the job file was
+    # drawn, then the run ended in a PermissionError on its removal.
+    handle, name = tempfile.mkstemp(prefix="ombres-", suffix=".json")
+    os.close(handle)
     job_path = Path(name)
     try:
         job_path.write_text(json.dumps(job), encoding="utf-8")

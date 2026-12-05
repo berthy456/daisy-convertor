@@ -2265,9 +2265,9 @@ class App:
         return self.options["speech_language"] or self.options["language"]
 
     def story_code(self) -> str:
-        """The language this book's cards are written and spoken in: the one its own pack
-        was read as, or the one pinned over it on the story language box."""
-        return self._part_code or self.speech_language()
+        """The language this book's cards are written and spoken in: the one pinned on the
+        story language box, else the one its own pack was read as, else the window's own."""
+        return self.options["speech_language"] or self._part_code or self.options["language"]
 
     def _story_language_label(self, code: str | None) -> str:
         """One line of the story language box. Auto names the language the opened

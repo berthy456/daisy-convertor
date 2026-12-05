@@ -4511,6 +4511,30 @@ def test_the_preview_carries_the_cards_own_words(app: gui.App, tmp_path: Path, m
     )
 
 
+def test_the_preview_follows_the_language_pinned_over_the_packs_own(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    """A pack read as Portuguese: the language pinned on the story language box outranks
+    that reading, and the lettering on the preview is the first place it shows."""
+    monkeypatch.setattr(
+        app,
+        "_cover_lookup",
+        lambda *args: app.events.put(("pack", args[1], 23, "L'Aiguille creuse", "pt")),
+    )
+    (tmp_path / "aiguille.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "aiguille.zip"))
+    app._find_cover()
+    app._drain()
+
+    size = (int(app.crop_frame.cget("width")), int(app.crop_frame.cget("height")))
+    assert app._crop_osd[0] == images.card_label("pt", 1, 23, True, True, size)
+
+    app.story_language_box.set(app._story_language_label("fr"))
+    app._choose_story_language()
+    assert app._crop_osd[0] == images.card_label("fr", 1, 23, True, True, size), "the preview is redrawn"
+    assert app.card_text_names()[0] == f"{i18n.LANGUAGES['fr'].card.upper()} 1", "and so are the words offered for the card"
+
+
 def test_the_preview_letters_no_total_for_a_cut_that_has_none(app: gui.App, tmp_path: Path, monkeypatch) -> None:
     """The part count and the names come from a chapter-level reading. A paragraph or
     sentence cut has neither, so its card carries its number rather than a wrong total."""

@@ -522,6 +522,19 @@ def test_the_language_sample_of_an_audio_pack_is_its_titles(book) -> None:
     assert language_sample(book) == "Sample Un Deux"
 
 
+def test_the_language_sample_of_a_pack_that_is_only_its_outline_reads_it_once() -> None:
+    """Some packs store a part's own heading as its text. Read twice, `A propos` and
+    `4 ème de couv` were enough words to call such a French book Portuguese."""
+    book = Book(
+        title="L'aiguille creuse",
+        chapters=(
+            Chapter("A propos", (), body="A propos"),
+            Chapter("4 ème de couv", (), body="4 ème de couv"),
+        ),
+    )
+    assert language_sample(book) == "L'aiguille creuse A propos 4 ème de couv"
+
+
 def test_the_language_sample_of_a_text_pack_is_its_prose(text_only) -> None:
     sample = language_sample(extract(text_only))
     assert sample.startswith("Treaty Article 1 Le loup sortit de la foret.")

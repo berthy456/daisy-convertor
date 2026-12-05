@@ -553,11 +553,17 @@ export function extractBook(entries, level = "chapter") {
  * A page of the words the pack carries beside its audio: the title, the part
  * titles, the parts. Enough of a book to read a language off, and no more: a whole
  * novel is a megabyte of text a handful of common words does not need.
+ *
+ * A part whose text is its own heading is read once. Such a pack carries nothing
+ * but its own outline, and its labels — `A propos`, `4 ème de couv` — are spelled
+ * alike in several languages; read twice they were enough to call a French book
+ * Portuguese.
  */
 export function languageSample(book, limit = 4000) {
   const parts = [book.title];
   for (const chapter of book.chapters) {
-    parts.push(chapter.title, chapter.body || chapter.text);
+    const body = chapter.body || chapter.text || "";
+    parts.push(chapter.title, body.trim() === chapter.title.trim() ? "" : body);
     if (parts.reduce((total, part) => total + part.length, 0) >= limit) break;
   }
   return parts.filter(Boolean).join(" ").slice(0, limit);

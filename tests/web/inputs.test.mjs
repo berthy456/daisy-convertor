@@ -179,6 +179,17 @@ test("the language sample of a text pack is its prose", () => {
   );
 });
 
+test("the language sample of a pack that is only its outline reads it once", () => {
+  const book = {
+    title: "L'aiguille creuse",
+    chapters: [
+      { title: "A propos", body: "A propos", text: "" },
+      { title: "4 ème de couv", body: "4 ème de couv", text: "" },
+    ],
+  };
+  assert.equal(languageSample(book), "L'aiguille creuse A propos 4 ème de couv");
+});
+
 test("the language sample stops at its own length", () => {
   const book = {
     title: "Long",

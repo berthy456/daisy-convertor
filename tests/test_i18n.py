@@ -125,6 +125,24 @@ def test_a_page_too_short_to_tell_is_not_guessed() -> None:
     assert guess("Chapter One. The house on the hill.") is None
 
 
+# A pack whose only text is its own outline: no prose, only the labels of its parts,
+# which several languages spell alike.
+NAVIGATION = (
+    "L'aiguille creuse Annonce 4 ème de couv A propos Chap 1 Chap 2 Chap 3 Chap 4 Chap 5 "
+    "Chap 6 Chap 7 Chap 8 Chap 9 Chap 10 Désannonce"
+)
+
+
+def test_a_pack_whose_only_text_is_its_own_labels_is_not_a_language() -> None:
+    """`A propos` and `de couv` are the only words such a pack offers, and they belong
+    to half the languages here."""
+    assert guess(NAVIGATION) is None
+
+
+def test_a_pack_of_labels_alone_is_read_as_the_language_it_declares() -> None:
+    assert story_language("fr", NAVIGATION, "en") == ("fr", "the pack's metadata")
+
+
 def test_a_capitalised_turkish_letter_still_counts() -> None:
     """Lowercasing Turkish İ leaves a second dot sitting on the i that no Turkish word
     is spelled with."""

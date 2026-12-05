@@ -155,10 +155,17 @@ def language_sample(book: Book, limit: int = 4000) -> str:
 
     Enough of a book to read a language off, and no more: a whole novel is a
     megabyte of text a handful of common words does not need.
+
+    A part whose text is its own heading is read once. Such a pack carries nothing but
+    its own outline, and its labels — `A propos`, `4 ème de couv` — are spelled alike in
+    several languages; read twice they were enough to call a French book Portuguese.
     """
     parts = [book.title]
     for chapter in book.chapters:
-        parts.extend((chapter.title, chapter.body or chapter.text))
+        text = chapter.body or chapter.text
+        if text.strip() == chapter.title.strip():
+            text = ""
+        parts.extend((chapter.title, text))
         if sum(len(part) for part in parts) >= limit:
             break
     return " ".join(part for part in parts if part)[:limit]

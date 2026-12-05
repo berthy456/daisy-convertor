@@ -50,6 +50,12 @@ const PAGES = {
   zh: "狐狸看着那个女孩，她也看着他，他们走过了树林。",
 };
 
+// A pack whose only text is its own outline: no prose, only the labels of its parts,
+// which several languages spell alike.
+const NAVIGATION =
+  "L'aiguille creuse Annonce 4 ème de couv A propos Chap 1 Chap 2 Chap 3 Chap 4 Chap 5 " +
+  "Chap 6 Chap 7 Chap 8 Chap 9 Chap 10 Désannonce";
+
 test("every language translates every key", () => {
   const keys = Object.keys(UI.en).sort();
   for (const code of LANGUAGES) {
@@ -172,6 +178,14 @@ test("a page with no words in it gives nothing to read", () => {
 
 test("a page too short to tell is not guessed", () => {
   assert.equal(guess("the fox"), null);
+});
+
+test("a pack whose only text is its own labels is not a language", () => {
+  assert.equal(guess(NAVIGATION), null);
+});
+
+test("a pack of labels alone is read as the language it declares", () => {
+  assert.deepEqual(storyLanguage("fr", NAVIGATION, "en"), { code: "fr", source: "metadata" });
 });
 
 test("a capitalised turkish letter still counts", () => {

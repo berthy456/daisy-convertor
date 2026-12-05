@@ -1,17 +1,17 @@
 # Work to resume
 
-State as of 2026-12-05 (morning). Version 1.8.4. `main` and `origin/main` are both at `d63b90e`, nothing local to push.
+State as of 2026-12-05 (evening). Version 1.8.5. `main` and `origin/main` are both at `04d9f2c`, nothing local to push.
 
 ## Where things stand
 
 | | |
 | :--- | :--- |
-| Version | `1.8.4` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
-| Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4` on the remote. `v1.8` was deleted, tag and release |
-| Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.4` published 2026-12-05T10:21:07Z from `d63b90e`, its tag's message carries a beta-test warning at the top |
-| Python tests | 1342 pass + 11 skip in the `gate` container with the GUI file (320 s), 1036 pass + 8 skip without it (311 s) |
-| Browser tests | 323: 322 pass, 1 skip |
-| CI | run 47507982535 (`v1.8.4`): every job success, `release` published. Run 47507961494 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.4 |
+| Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
+| Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
+| Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
+| Python tests | 1356 pass + 11 skip in the `gate` container with the GUI file (348 s), 1045 pass + 8 skip without it (292 s) |
+| Browser tests | 327: 326 pass, 1 skip |
+| CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
 ## 1. The Windows cover step fails: one bug, one line (task #405)
@@ -62,10 +62,7 @@ Nothing else in the cover path needs to change. `os` is already imported in `omb
 
 ### Then 1.8.4
 
-1. Apply the two-line fix, keep step 15 as its proof, push, watch `windows-exe` green.
-2. Bump `1.8.4` in the three places (`src/daisy2telmi/__init__.py:3`, `pyproject.toml:3`, `web/index.html:21`); `tests/test_version.py` fails otherwise.
-3. Tag `v1.8.4` with an annotated message, one line per change, last line the web converter link; the `release` job (tags only) publishes the five assets.
-4. Copy the build into `beta/beta14` (beta13 is the untracked dev dmg, see §7).
+Done. The two-line fix is `f164722`, `windows-exe` is green in run 47507982535, `1.8.4` was bumped in the three places and `v1.8.4` tagged and published. No `beta/beta14` copy was made: `beta/` holds builds that are not a release (see `beta/README.md`), and 1.8.4 and 1.8.5 are releases the user downloads from the release page.
 
 ### Still open inside #405
 
@@ -129,14 +126,15 @@ node --test tests/web/*.test.mjs
 
 docker start gate
 docker exec gate bash -lc "rm -f /tmp/.X99-lock /tmp/.X11-unix/X99"
-docker exec -d gate bash -lc "Xvfb :99 -screen 0 1280x1024x24 >/dev/null 2>&1"
-docker exec gate bash -lc "cd /repo && DISPLAY=:99 PYTHONPATH=/repo/src python3 -m pytest tests/test_gui.py -q -p no:cacheprovider"
+docker exec -d gate bash -lc "Xvfb :99 -screen 0 1440x1000x24 >/dev/null 2>&1"
+docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate python3 -m pytest tests -q -p no:cacheprovider
 ```
 
 - The CLI is `.venv/bin/python -m daisy2telmi.cli <input> <output> --format telmi`; `.venv/bin/daisy-convertor` is not created by the local install, and the output folder is a positional, not a flag.
 - The `gate` container's Xvfb is often a defunct process; a stale `/tmp/.X99-lock` then makes its `pgrep Xvfb` guard skip starting a server and every GUI test skips. Clear both files first.
-- The 3 Python skips are `tests/test_published_pack.py:21`, `:26` and `:34`: `published sample missing: /Users/admin/daisy/_00_La reine des pirates_fffffd-19d14f92f57`. That folder is gitignored and was deleted from disk. The 1 browser skip is in the same family.
-- Timings worth knowing: non-GUI Python ≈ 260 s, GUI in `gate` ≈ 41 s, browser ≈ 10 s. `tests/test_ombres.py` alone is 16 tests in ≈ 1 s, so it is cheap to run on its own while iterating.
+- `gate`'s PID 1 is `sleep 7200`: the container stops two hours after it starts, and `docker exec` on a stopped container answers "is not running" — that is a container to restart, not a test failure.
+- The 8 Python skips in `gate` are all a sample that is not on the machine, never skipped code: 3 in `tests/test_published_pack.py:21`, `:26`, `:34` (`_00_La reine des pirates_fffffd-19d14f92f57`, gitignored and deleted from disk), 2 in `tests/test_lunii_pk.py:159`, `:164` (a published Lunii pack that is not here), 3 in `tests/test_web_converter.py:44`, `:80`, `:122` (`gate` has no node). The 1 browser skip is in the same family.
+- Timings worth knowing: the whole Python suite in `gate` 348 s, the same suite without `tests/test_gui.py` 292 s, browser ≈ 10 s. `tests/test_ombres.py` alone is 16 tests in ≈ 1 s, so it is cheap to run on its own while iterating.
 
 ## 4. How the work is done
 
@@ -249,6 +247,22 @@ Not started, and it starts with research, not code: the container each player re
 
 Blocked on the user: it needs a code-signing certificate to buy. UPX is already off (`--noupx`, task #318). Once a certificate exists: sign `dist\daisy-convertor.exe` and the setup output in the `windows-exe` job (`osslsigncode` or `signtool`), keep the key out of the repository, and assert the signature back out of the built file the way `tools/check_exe_icon.py` asserts the icon.
 
+### One environment for the speech engines and the cover tools (#9)
+
+Asked on 2026-12-05: why a venv of a venv rather than one venv, and whether installing Coqui or Chatterbox reuses the Piper environment or makes a new one.
+
+- Each speech engine makes its own environment: `settings.speech_env(engine)` is `data_dir()/<engine>` (`settings.py:225`), the cover tools get `settings.cover_env()`, `data_dir()/"ombres"` (`settings.py:239`). Installing Coqui or Chatterbox after Piper builds a second and a third one; nothing is reused.
+- They cannot be merged into one. `tts.RUNTIMES` (`tts.py:60`) pins Piper to `onnxruntime`, Coqui to `torch` + `six`, Chatterbox to `torch`; `tts.COQUI_TORCH` (`tts.py:75`) is `("torch<2.9", "torchaudio<2.9")` because Coqui refuses torch ≥2.9 without torchcodec, which wants FFmpeg shared libraries the app never ships, while Chatterbox installs the current `torch` (`tts.py:763`). Either install undoes the other's pin. Piper and the cover tools, which both need `onnxruntime`, are the only pair that could share one environment.
+- The wart is which interpreter builds an environment, not how many there are. `gui.py:3976-3979` writes the speech environment the window just built into `options["python"]` when the app made that Python itself; `gui.py:3517` and `gui.py:4915` then hand `options["python"]` to `ombres.install`, which builds the cover environment with it (`ombres.py:237`). The cover environment's `pyvenv.cfg` `home` then points inside `~/.local/share/daisy2telmi/<engine>`.
+- `ombres.MAX_PYTHON = (3, 14)` (`ombres.py:53`): rembg will not install on 3.14 or newer, which is why the search for a base interpreter is bounded (`tts._bounded`).
+- Decision wanted: keep one environment per engine and stop reusing `options["python"]` as the cover install's base, or share one environment between the two `onnxruntime` users only.
+
+### One copy of the Chinese font (#8)
+
+Every file in `web/fonts/` is a byte-identical copy of one in `src/daisy2telmi/assets/` — `Arimo.ttf`, `NotoSansArabic.ttf`, `NotoSansSC-Regular.otf` (8 331 336 B) and their three `*-OFL.txt`: 9,5 MB tracked twice. The web page reads its copy through `web/fonts.js`, the app reads its own through `images.py:440` and bundles it. Deferred past the 1.8.5 test release on purpose, so a broken `@font-face` or a missing bundled asset could not land in the build being tested.
+
+The two copies serve two distributions, so deduping means moving the file to one folder and pointing the other side at it: the `web` job uploads `path: web` as it is (`.github/workflows/build.yml:417-419`), so either the job copies the font from `src/daisy2telmi/assets/` before `actions/upload-pages-artifact`, or the app's spec bundles it from `web/fonts/`.
+
 ## 6. Decide what happens to `gon-ruby-mp3.zip` (#407)
 
 `gon-ruby-mp3.zip` is the only story-shaped archive left at the root, and it is load-bearing: `tests/test_integration.py`, `test_jobs.py`, `test_playlist.py`, `test_daisy_writer.py`, `test_web_converter.py`, the six `tests/web/*.test.mjs` suites, four CI smoke steps and `manual.md` all name it. The `.mjs` tests read it with no fallback, so deleting it fails the browser suite unless each gains a skip. Keeping it leaves a 2009 audiobook in a public repository.
@@ -279,8 +293,15 @@ Open in other repositories, none open in `daisy-convertor`:
 | `bc7089a` | a `windows-exe` step that installs the cover tools and draws a cover in the built app |
 | `d7ceed7` | names the interpreter that step installs into (it failed: the setup step installs its own Python, so the build interpreter is not dependable in later steps) |
 | `0234f76` | `--install-cover` on the CLI, so the installed exe installs the cover tools through the app's own Python search; the Windows step now asks the installed exe, and checks the drawn cover at 320×240 with the cover venv's own interpreter |
+| `3684ef3` | the 1.8.4 state, written down |
+| `0e910f0` | a pack whose parts carry nothing but their own headings is read once, not twice, when its language is guessed |
+| `d868d32` | a folder this user cannot read is not a mounted card — **Send to the Flam** wrote nothing and logged nothing |
+| `0e0cc4b` | the language pinned on **Story language** outranks the pack's own reading, and the Display preview follows it |
+| `74a5eba` | the machine's own language is asked again unless one was ever picked; `LANGUAGE_CHOSEN_SINCE = (1, 8, 5)` in `settings.py:254` re-asks a file written by an older version |
+| `db049cd` | the extract length is asked inside the sentence **Play the first** [box] **seconds of the part**, and the whole line is put away for every card that plays no opening; the web page puts it away the same way |
+| `04d9f2c` | 1.8.5 |
 
-Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`).
+Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 
 ## Rules this project runs on
 

@@ -60,6 +60,11 @@ DEFAULTS: dict = {
     # cover. A story built from a book has no picture per part, so this changes nothing
     # for one.
     "cover_scenes": False,
+    # Whether the cover a story pack carries is used as that pack carries it: no crop,
+    # no zoom, no contrast or luminosity, and no search for another picture.
+    "cover_original": False,
+    # Whether the sound a story pack carries for its cover is kept as it is.
+    "cover_audio_original": False,
     # Whether anyone ever ticked the bar box. A settings file written by a version
     # that had its own default for it carries that default, not a choice, so an
     # unchosen box follows whatever the current default is.

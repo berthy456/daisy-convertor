@@ -195,6 +195,21 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "was just redrawn",
     )
     parser.add_argument(
+        "--cover-original",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="keep the cover a story pack carries exactly as that pack carries it: no "
+        "crop, no zoom, no contrast or luminosity, and no search for another picture. "
+        "Only a story this tool wrote carries a cover of its own",
+    )
+    parser.add_argument(
+        "--cover-audio-original",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="keep the sound a story pack carries for its cover as it carries it: "
+        "title.mp3 is that file copied, never re-spoken nor replaced by silence",
+    )
+    parser.add_argument(
         "--cover-param",
         action="append",
         type=_cover_param,
@@ -538,6 +553,20 @@ def cover_scenes(args: argparse.Namespace) -> bool:
     return settings.load()["cover_scenes"] if args.cover_scenes is None else args.cover_scenes
 
 
+def cover_original(args: argparse.Namespace) -> bool:
+    """Saved keep-the-cover choice, overridden by --cover-original or --no-cover-original."""
+    return settings.load()["cover_original"] if args.cover_original is None else args.cover_original
+
+
+def cover_audio_original(args: argparse.Namespace) -> bool:
+    """Saved keep-the-cover-sound choice, overridden by --cover-audio-original or its --no- form."""
+    return (
+        settings.load()["cover_audio_original"]
+        if args.cover_audio_original is None
+        else args.cover_audio_original
+    )
+
+
 def cover_params(args: argparse.Namespace) -> dict:
     """Saved cover values, with each --cover-param NAME=VALUE set over them."""
     values = dict(settings.load()["cover_params"])
@@ -672,6 +701,8 @@ def command_line(
     install: Path | None = None,
     install_on: str = "flam",
     cover_scenes: bool = False,
+    cover_original: bool = False,
+    cover_audio_original: bool = False,
 ) -> list[str]:
     """The command line that runs this same conversion.
 
@@ -702,6 +733,10 @@ def command_line(
         words.append("--card-negative")
     if cover_scenes:
         words.append("--cover-scenes")
+    if cover_original:
+        words.append("--cover-original")
+    if cover_audio_original:
+        words.append("--cover-audio-original")
     if merge is not None:
         words += ["--merlin-merge", _quoted(merge)]
     if fmt != "telmi":
@@ -786,6 +821,8 @@ def convert(
     ai_cover: bool = False,
     cover_params: dict | None = None,
     cover_scenes: bool = False,
+    cover_original: bool = False,
+    cover_audio_original: bool = False,
 ) -> int:
     """Convert one pack. Logs through this module's logger so a GUI can follow along."""
     announce = speech(announce)
@@ -794,6 +831,30 @@ def convert(
         audio.require_ffmpeg()
         if cover is not None and not cover.is_file():
             log.error("no such cover image: %s", cover)
+            return 2
+        if cover_original and cover is not None:
+            log.error(
+                "--cover-original keeps the cover the pack carries; --cover names another "
+                "one. Ask for one of them"
+            )
+            return 2
+        if cover_original and ai_cover:
+            log.error(
+                "--cover-original keeps the cover as the pack carries it; --ai-cover redraws "
+                "it. Ask for one of them"
+            )
+            return 2
+        if cover_original and find_cover:
+            log.error(
+                "--cover-original keeps the cover the pack carries; --find-cover looks for "
+                "another one. Ask for one of them"
+            )
+            return 2
+        if cover_original and cover_scenes:
+            log.error(
+                "--cover-original keeps the pictures the pack carries; --cover-scenes redraws "
+                "them. Ask for one of them"
+            )
             return 2
         if ai_cover and fmt != "lunii":
             log.error(
@@ -856,6 +917,15 @@ def convert(
                 cover = story.cover
                 if cover is not None:
                     log.info("cover: the story's own %s", cover.name)
+            if cover_original and cover is None:
+                log.error(
+                    "--cover-original keeps the cover the pack carries: %s carries none of its "
+                    "own",
+                    input_path.name,
+                )
+                return 2
+            if cover_original:
+                log.info("cover: kept as the pack carries it, uncropped and untouched")
             if drop:
                 book = chapters.drop_chapters(book, chapters.parse_selection(drop))
                 log.info("dropped %s: converting %d chapter(s)", drop, len(book.chapters))
@@ -949,6 +1019,8 @@ def convert(
                             view=view,
                             negative=negative,
                             pictures=pictures,
+                            keep_cover=cover_original,
+                            keep_cover_audio=cover_audio_original,
                         )
                         archive = write_studio_zip(target, image_dir=grey)
                 else:
@@ -965,6 +1037,8 @@ def convert(
                         view=view,
                         captions=captions,
                         pictures=pictures,
+                        keep_cover=cover_original,
+                        keep_cover_audio=cover_audio_original,
                     )
                     if fmt == "lunii-pk":
                         archive = write_pack(target)
@@ -1133,6 +1207,8 @@ def run_jobs(path: Path) -> int:
             negative=job.negative,
             captions=job.captions,
             cover_scenes=job.cover_scenes,
+            cover_original=job.cover_original,
+            cover_audio_original=job.cover_audio_original,
         ):
             failed.append(job.pack.name)
     if failed:
@@ -1192,6 +1268,8 @@ def main(argv: list[str] | None = None) -> int:
         ai_cover=args.ai_cover,
         cover_params=cover_params(args),
         cover_scenes=cover_scenes(args),
+        cover_original=cover_original(args),
+        cover_audio_original=cover_audio_original(args),
     )
 
 

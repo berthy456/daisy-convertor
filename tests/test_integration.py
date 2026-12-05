@@ -480,6 +480,50 @@ def test_the_card_luminosity_comes_from_the_flag_or_from_the_saved_slider(tmp_pa
 
 @requires_pack
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_keeping_the_cover_leaves_the_picture_the_story_carries_alone(story: Path, tmp_path: Path) -> None:
+    def run(name: str, *flag: str) -> Path:
+        out = tmp_path / name
+        assert main([str(story), str(out), *flag]) == 0
+        return _story(out)
+
+    kept = run("kept", "--cover-original", "--cover-crop", "top", "--cover-zoom", "1.5")
+    plain = run("plain")
+    framed = run("framed", "--cover-crop", "top", "--cover-zoom", "1.5")
+
+    assert (kept / images.TITLE_IMAGE).read_bytes() == (plain / images.TITLE_IMAGE).read_bytes()
+    assert (kept / images.TITLE_IMAGE).read_bytes() != (framed / images.TITLE_IMAGE).read_bytes()
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_keeping_the_cover_sound_copies_the_file_the_story_carries(story: Path, tmp_path: Path) -> None:
+    out = tmp_path / "sound"
+    assert main([str(story), str(out), "--cover-audio-original"]) == 0
+    assert (_story(out) / "title.mp3").read_bytes() == (story / "title.mp3").read_bytes()
+
+
+@requires_pack
+def test_keeping_a_cover_the_pack_does_not_carry_is_refused(tmp_path: Path, caplog) -> None:
+    out = tmp_path / "out"
+    with caplog.at_level(logging.ERROR):
+        assert main([str(PACK), str(out), "--cover-original"]) == 2
+    assert "carries none of its own" in caplog.text
+    assert not out.exists()
+
+
+@requires_pack
+def test_keeping_the_cover_refuses_the_run_that_asked_for_another(tmp_path: Path, caplog) -> None:
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(b"\x89PNG\r\n\x1a\nnot a real png")
+    for other in ("--cover", "--find-cover", "--cover-scenes"):
+        flag = [str(cover)] if other == "--cover" else []
+        with caplog.at_level(logging.ERROR):
+            assert main([str(PACK), str(tmp_path / "out"), "--cover-original", other, *flag]) == 2
+        assert "Ask for one of them" in caplog.text
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 def test_a_preview_writes_one_playable_file_per_chapter(tmp_path: Path) -> None:
     listen = tmp_path / "listen"
     assert main(["--preview", str(listen), str(PACK)]) == 0

@@ -392,6 +392,7 @@ def build_nodes(
     chapter_items: Sequence[Sequence[ItemOp]] | None = None,
     chapter_resets: Sequence[bool] | None = None,
     chapter_next: Sequence[Sequence[int] | None] | None = None,
+    chapter_autoplay: bool | Sequence[bool] = True,
 ) -> dict:
     """Chapter-menu `nodes.json`, mirroring Telmi-Sync's own audio-list generator.
 
@@ -411,6 +412,11 @@ def build_nodes(
 
     `card_autoplay` is one answer for every card or one per card, for a story that
     runs the parts inside a chapter on their own and stops at its end.
+
+    `chapter_autoplay` is one answer for every chapter or one per chapter, for a
+    story whose parts differ: a chapter that runs on by itself is reached from the
+    one before it, and a chapter that waits stays on its own picture until the
+    player presses OK. A waiting chapter has to take OK, or nothing carries on.
 
     A story that had an inventory of its own keeps it: `inventory` is its list,
     `chapter_items` the operations each chapter's stage performs on it, and
@@ -435,6 +441,8 @@ def build_nodes(
         chapter_resets = [False] * len(chapter_names)
     if chapter_next is None:
         chapter_next = [None] * len(chapter_names)
+    if isinstance(chapter_autoplay, bool):
+        chapter_autoplay = [chapter_autoplay] * len(chapter_names)
 
     # A card one of several branches begins on is reached by scrolling the wheel onto
     # it, which only works while that card is waiting for OK.
@@ -456,7 +464,7 @@ def build_nodes(
             "audio": f"{chapter_names[k]}.mp3",
             "ok": _next_move(k, chapter_next[k], len(chapter_names), actions),
             "home": {"action": "m", "index": k},
-            "control": {"ok": False, "home": True, "autoplay": True},
+            "control": {"ok": not chapter_autoplay[k], "home": True, "autoplay": chapter_autoplay[k]},
         }
         if chapter_items[k]:
             stage["items"] = [_operation(op) for op in chapter_items[k]]
@@ -901,6 +909,7 @@ def build_story(
                 [chapter.items for chapter in book.chapters],
                 [chapter.inventory_reset for chapter in book.chapters],
                 [chapter.next for chapter in book.chapters],
+                [chapter.autoplay for chapter in book.chapters],
             ),
             ensure_ascii=False,
             indent=2,

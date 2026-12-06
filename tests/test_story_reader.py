@@ -410,6 +410,17 @@ def test_a_card_that_plays_nothing_leaves_its_part_without_a_sound(tmp_path: Pat
     assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == ["c0.mp3", None]
 
 
+def test_a_part_that_waits_for_an_answer_reads_back_as_waiting(tmp_path: Path) -> None:
+    """Each stage says whether the story runs on when its audio ends. A game asks a
+    question and stays on its picture for the answer; a chapter of a linear story
+    plays on to the next one."""
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["s0"]["control"]["autoplay"] = True
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    assert [chapter.autoplay for chapter in book.chapters] == [True, False]
+
+
 STORY_JSON = {
     "format": "v1",
     "version": 1,

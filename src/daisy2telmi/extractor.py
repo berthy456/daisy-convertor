@@ -110,6 +110,10 @@ class Chapter:
     # The sound the pack's own card plays before this part. Only a story pack that
     # speaks its announcements on its cards has one.
     card_audio: Path | None = None
+    # Whether the story runs on when this part's audio ends. A story pack says so on
+    # each of its stages: a game node that asks a question waits for the answer, and
+    # a chapter of a linear story plays on to the next one.
+    autoplay: bool = True
 
 
 @dataclass(frozen=True)

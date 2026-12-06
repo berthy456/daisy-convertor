@@ -125,6 +125,16 @@ def test_last_chapter_ends_the_story() -> None:
     assert build_nodes(SAMPLE)["stages"]["s2"]["ok"] is None
 
 
+def test_a_part_that_waits_for_an_answer_waits_for_ok() -> None:
+    """A game node asks its question, plays it, and stays on its picture until the
+    player answers. `ok` has to be live there: a stage that waits for nothing and
+    advances by nothing is a dead end."""
+    nodes = build_nodes(SAMPLE, chapter_autoplay=[True, False, True])
+    assert nodes["stages"]["s1"]["control"] == {"ok": True, "home": True, "autoplay": False}
+    assert nodes["stages"]["s0"]["control"] == {"ok": False, "home": True, "autoplay": True}
+    assert validate_nodes(nodes) == []
+
+
 def test_a_chapter_can_carry_its_own_picture() -> None:
     """A captioned part shows its sentence while its audio plays; a stage left with
     no picture keeps showing the card it was read from."""
@@ -186,6 +196,33 @@ def test_a_part_that_brought_its_own_picture_plays_over_it(tmp_path, monkeypatch
     nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
     assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["s0.png", "play.png"]
     assert (out / "images" / "s0.png").is_file()
+    assert validate_nodes(nodes) == []
+
+
+def test_a_part_keeps_the_wait_its_own_pack_had(tmp_path, monkeypatch) -> None:
+    """A game pack says which of its parts run on and which stay put until the player
+    answers. The rebuilt story keeps that answer on the stage that plays the part."""
+    from daisy2telmi import audio
+    from daisy2telmi.extractor import AudioSegment
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), autoplay=True),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), autoplay=False),
+            )
+        ),
+        out,
+        Announce(mode="off"),
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert [nodes["stages"][f"s{k}"]["control"]["autoplay"] for k in range(2)] == [True, False]
+    assert nodes["stages"]["s1"]["control"]["ok"] is True, "the player needs a way to carry on"
     assert validate_nodes(nodes) == []
 
 

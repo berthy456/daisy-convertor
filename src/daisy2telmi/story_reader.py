@@ -48,6 +48,7 @@ class _Part:
     next: tuple[int, ...] | None = None
     image: Path | None = None
     card_audio: Path | None = None
+    autoplay: bool = True
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,16 @@ def _drawn_cards(nodes: dict) -> bool:
     """
     actions = nodes.get("actions")
     return isinstance(actions, dict) and _MENU_ACTION in actions
+
+
+def _stage_autoplay(stage: dict) -> bool:
+    """Whether the story runs on when this stage's audio ends.
+
+    A stage that says nothing about its own controls runs on: that is what every
+    published player does when the graph leaves the choice to it.
+    """
+    control = stage.get("control")
+    return True if not isinstance(control, dict) else bool(control.get("autoplay", True))
 
 
 def _stage_picture(root: Path, folder: str, key: str, stage: dict, drawn: bool) -> Path | None:
@@ -507,6 +518,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 next=targets.get(key),
                 image=_stage_picture(root, "images", key, stage, drawn) or cards.get(key),
                 card_audio=sounds.get(key),
+                autoplay=_stage_autoplay(stage),
             )
         )
     return _Story(
@@ -555,6 +567,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
                 next=targets.get(key),
                 image=_stage_picture(root, "assets", key, stage, True) or cards.get(key),
                 card_audio=sounds.get(key),
+                autoplay=_stage_autoplay(stage),
             )
         )
     return _Story(
@@ -603,6 +616,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
                 next=targets.get(key),
                 image=_stage_picture(root, "img", key, stage, _drawn_cards(graph)) or cards.get(key),
                 card_audio=sounds.get(key),
+                autoplay=_stage_autoplay(stage),
             )
         )
     # The pack carries no credits of its own: only the id its launcher lists it under.
@@ -661,6 +675,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 next=part.next,
                 image=part.image,
                 card_audio=part.card_audio,
+                autoplay=part.autoplay,
             )
         )
     return Book(

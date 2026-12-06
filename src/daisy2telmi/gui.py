@@ -5049,6 +5049,7 @@ class CoverAdvanced(Settings):
         line = ttk.Frame(self.grid)
         line.grid(row=row + 2, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         ttk.Button(line, text=app.t("cover_apply"), command=self._apply).pack(side="left")
+        ttk.Button(line, text=app.t("cover_reset"), command=self._reset).pack(side="left", padx=(6, 0))
         ttk.Button(line, text=app.t("opt_close"), command=self._close).pack(side="right")
 
     def _snapped(self, name: str) -> float:
@@ -5075,6 +5076,16 @@ class CoverAdvanced(Settings):
         """Redraw the cover the window is previewing, with the values as they stand."""
         self._keep()
         self.app._ai_cover(self.chosen())
+
+    def _reset(self) -> None:
+        """Put every value back on the one the pipeline was tested with, and redraw."""
+        defaults = ombres.params()
+        for name, scale in self.scales.items():
+            scale.set(defaults[name])
+            self._show_number(name)
+        self.paint_var.set(defaults[ombres.PAINT])
+        self.scenes_var.set(False)
+        self._apply()
 
     def _close(self) -> None:
         self._keep()

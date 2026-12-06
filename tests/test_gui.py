@@ -3754,6 +3754,25 @@ def test_apply_changes_redraws_the_cover_with_the_values_as_they_stand(
     assert advanced.app.options["cover_scenes"] is False
 
 
+def test_the_advanced_page_puts_every_value_back_where_it_started(
+    advanced: gui.CoverAdvanced, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A knob dragged too far is not worth closing the page for: one button puts every
+    value back on the one the pipeline was tested with, and redraws with it."""
+    asked: list = []
+    monkeypatch.setattr(advanced.app, "_ai_cover", lambda values=None: asked.append(values))
+    advanced.scales["blur"].set(4.5)
+    advanced.scales["outline"].set(9)
+    advanced.paint_var.set(False)
+    _button(advanced, advanced.app.t("cover_reset")).invoke()
+
+    assert advanced.chosen() == ombres.params()
+    assert advanced.numbers["blur"].cget("text") == "1"
+    assert advanced.numbers["outline"].cget("text") == "3"
+    assert advanced.app.options["cover_params"] == ombres.params()
+    assert asked == [ombres.params()]
+
+
 def test_the_second_tick_stands_only_for_a_pack_that_carries_its_own_pictures(app: gui.App) -> None:
     """A story built from a book draws every card over the cover this page already redrew,
     so it is not asked whether that cover should be redrawn a second time."""

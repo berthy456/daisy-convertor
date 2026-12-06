@@ -354,16 +354,16 @@ def test_a_command_line_carries_everything_the_run_changed(tmp_path: Path) -> No
     ]
 
 
-@pytest.mark.parametrize("card", ["flam", "lunii"])
+@pytest.mark.parametrize("card", ["flam", "lunii", "merlin"])
 def test_a_run_sent_to_a_card_says_which_card(tmp_path: Path, card: str) -> None:
     words = cli.command_line(
         tmp_path / "book.zip",
         tmp_path / "out",
-        fmt=f"{card}-pk",
+        fmt=cli.CARD_PACKS[card],
         install=tmp_path / card.upper(),
         install_on=card,
     )
-    assert words[3:] == ["--format", f"{card}-pk", f"--install-{card}", str(tmp_path / card.upper())]
+    assert words[3:] == ["--format", cli.CARD_PACKS[card], f"--install-{card}", str(tmp_path / card.upper())]
 
 
 def test_a_path_with_a_space_survives_the_command_line(tmp_path: Path) -> None:
@@ -976,6 +976,42 @@ def test_merlin_merge_keeps_the_cards_own_records_and_joins_our_story_to_them(tm
     assert all(item.id > 3 for item in items[3:]), "our ids start after the card's highest"
     assert [item.order for item in items if item.parent == 1] == [0, 1], "our story joins the card's menus"
     assert not (card / ("b" * 36 + ".mp3")).exists(), "the card already holds its own files"
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_install_merlin_writes_the_story_onto_the_card(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    out = tmp_path / "out"
+    card = tmp_path / "MERLIN"
+    card.mkdir()
+    held = "b" * 36
+    factory = merlin.Playlist()
+    book = factory.folder(factory.add(0, merlin.KIND_ROOT, "Root").id, "Contes")
+    factory.audio(book.id, "Le loup", held)
+    factory.write(card / merlin.PLAYLIST)
+    (card / f"{held}.mp3").write_bytes(b"the card already holds this")
+    (card / "sleep.cfg").write_bytes(b"the device made this")
+
+    assert main([str(PACK), str(out), "--format", "merlin", "--install-merlin", str(card)]) == 0
+
+    items = merlin.read_playlist(card / merlin.PLAYLIST)
+    assert [(item.id, item.kind, item.title) for item in items[:3]] == [
+        (1, merlin.KIND_ROOT, "Root"),
+        (2, merlin.KIND_FOLDER, "Contes"),
+        (3, merlin.KIND_AUDIO, "Le loup"),
+    ], "the card's own tree is written back as it was read"
+    assert items[0].children == 2, "and our story joins the card's own menu"
+    ours = [item for item in items if item.kind == merlin.KIND_AUDIO and item.name != held]
+    assert len(ours) == EXPECTED_CHAPTERS
+    for item in ours:
+        assert (card / f"{item.name}.mp3").is_file(), item.name
+        assert (card / f"{item.name}.jpg").is_file(), item.name
+    assert (card / f"{held}.mp3").read_bytes() == b"the card already holds this"
+    assert (card / "sleep.cfg").read_bytes() == b"the device made this"
+    assert not (card / merlin.IMPORT_FILE).exists(), "the note for a copy by hand stays off the card"
+    assert not list(card.glob(f"{merlin.PLAYLIST}.*")), "and the menu is replaced in place"
+    assert list(out.glob("*.zip"))
 
 
 @requires_pack

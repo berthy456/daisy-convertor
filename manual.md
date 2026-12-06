@@ -43,6 +43,8 @@ No arguments opens the GUI, and `-v` alone opens it with its log frame carrying 
 | `--flam-mounts` | | lists each folder this machine has a disk mounted under and says whether a Flam's `.mdf` sits at its root, then stops. Exits 0 when a Flam was found, 1 when it was not |
 | `--install-lunii MOUNT` | the folder a mounted Lunii is seen as | with `--format lunii-pk` only: writes the story into the card's `.content/<8 hex>`, ciphered as the device ciphers it, and adds its uuid to `.pi`. With any other format it exits 2. `--install-flam` and `--install-lunii` together exit 2 |
 | `--lunii-mounts` | | lists each folder this machine has a disk mounted under and says whether a Lunii's `.md` and story list sit at its root, then stops. Exits 0 when a Lunii was found, 1 when it was not |
+| `--install-merlin MOUNT` | the folder a mounted Merlin card is seen as | with `--format merlin` only: the story's `.mp3` and `.jpg` go at the card's root and its records join the card's own `playlist.bin`, under the card's own root. With any other format it exits 2. Two `--install-…` flags together exit 2 |
+| `--merlin-mounts` | | lists each folder this machine has a disk mounted under and says whether a Merlin card's `playlist.bin` sits at its root, then stops. Exits 0 when a Merlin card was found, 1 when it was not |
 | `--version` | | |
 
 Before converting:
@@ -214,6 +216,8 @@ The same story in the layout the Flam's launcher reads off its own card. Stored,
 No screen, no story graph: the micro-SD card holds one flat folder of `.mp3` and `.jpg` files named with a uuid, and a `playlist.bin` listing them as 152-byte records — the tree, the titles and the order are all in that file. `--format merlin` writes one record for the story and one per part, each MP3 at 44.1 kHz stereo 128 kb/s with no ID3 tag, each picture a 128×128 JPEG. The device never reads a record's title aloud, so each part's audio starts with its chapter card spoken.
 
 `--merlin-merge PLAYLIST.bin` writes a file holding the card's own records plus this story under its root; without it the file lists only this story, and the card's own content stops showing until its original file is put back. `IMPORT.txt` in the archive says which files to copy and which ones (`sleep.cfg`, `wifi.cfg`, the `default` folder) never to delete.
+
+`--install-merlin` does that copy itself: the media is written at the card's root, then `playlist.bin` is replaced by the card's own records with this story's renumbered above them and hung under the card's own root. Nothing the card already holds is rewritten — a media file it already carries, or a `sleep.cfg` a pack tries to name, makes the run exit 1 before anything is written — and `playlist.bin` is replaced under a `.new`/`.bak` pair, so a run that stops halfway leaves the card's own menu readable. `IMPORT.txt` is not copied onto the card.
 
 The format is undocumented and nothing here has been read back off a real Merlin. Telmi, Lunii and Flam are the stable outputs.
 

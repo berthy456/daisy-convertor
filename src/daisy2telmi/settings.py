@@ -95,6 +95,7 @@ DEFAULTS: dict = {
     # app cannot walk. Only a folder carrying that card's own files is ever used.
     "flam_mount": None,
     "lunii_mount": None,
+    "merlin_mount": None,
 }
 
 

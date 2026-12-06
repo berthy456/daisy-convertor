@@ -20,7 +20,7 @@ tk = pytest.importorskip("tkinter")
 
 from tkinter import font as tkfont, ttk
 
-from daisy2telmi import cli, covers, gui, i18n, images, jobs, ombres, settings
+from daisy2telmi import cli, covers, gui, i18n, images, jobs, merlin, ombres, settings
 from daisy2telmi.detector import DaisyPack, DaisyPackError, StoryPack
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -3434,21 +3434,22 @@ def test_the_window_offers_every_machine(app: gui.App) -> None:
     assert app.format_box["values"] == ("Telmi", "Lunii", "Flam", "Merlin (beta)", "MP3 playlist", "DAISY")
 
 
-def test_only_the_machines_with_two_archives_ask_for_one(app: gui.App) -> None:
+def test_only_the_machines_with_a_choice_ask_for_an_archive(app: gui.App) -> None:
     """The two Lunii exports and the two Flam exports hold the same story, so the second
-    box appears only where the machine really has a choice to make."""
+    box appears only where the machine really has a choice to make: two archives to pick
+    between, or one archive and the card the story is written onto."""
     app.root.update_idletasks()
     for machine in cli.MACHINES:
         app.format_var.set(cli.MACHINE_FORMATS[machine][0])
         app._show_archives()
         app.root.update_idletasks()
         archives = app.archive_box.grid_info() and app.archive_box["values"]
-        if len(cli.MACHINE_FORMATS[machine]) < 2:
-            assert not archives, f"{machine} writes one archive, so there is nothing to choose"
+        expected = [app.t(f"fmt_{fmt.replace('-', '_')}") for fmt in cli.MACHINE_FORMATS[machine]]
+        if machine in gui.CARD_DEVICES:
+            expected.append(app.t(f"fmt_send_{machine}"))
+        if len(expected) < 2:
+            assert not archives, f"{machine} writes one archive and has no card, so there is nothing to choose"
         else:
-            expected = [app.t(f"fmt_{fmt.replace('-', '_')}") for fmt in cli.MACHINE_FORMATS[machine]]
-            if machine in gui.CARD_DEVICES:
-                expected.append(app.t(f"fmt_send_{machine}"))
             assert archives == tuple(expected), "a card machine is offered the run that writes onto it"
 
 
@@ -3494,6 +3495,90 @@ def test_the_button_names_the_card_it_writes(app: gui.App, monkeypatch, tmp_path
     assert app.save_button.cget("text") == app.t(f"fmt_send_{machine}")
     assert app._card_mount == tmp_path / machine.upper()
     assert app._report_line.cget("text") == "", "and the reason it could not run is gone"
+
+
+def _merlin_card(root: Path) -> Path:
+    """A mounted Merlin card: the one menu file the device reads, and its files beside it."""
+    card = root / "MERLIN"
+    card.mkdir()
+    menu = merlin.Playlist()
+    book = menu.folder(menu.add(0, merlin.KIND_ROOT, "Root").id, "Contes")
+    menu.audio(book.id, "Partie 1", "11111111-1111-4111-8111-111111111111")
+    menu.write(card / merlin.PLAYLIST)
+    return card
+
+
+def test_the_merlin_machine_offers_the_card_and_the_archive(app: gui.App, monkeypatch, tmp_path) -> None:
+    """Merlin has one archive, so the second box exists only because the card is offered beside it."""
+    monkeypatch.setattr(gui.merlin_device, "mount_roots", lambda: [])
+    app.format_var.set("merlin")
+    app._show_archives()
+    assert list(app.archive_box["values"]) == [app.t("fmt_merlin"), app.t("fmt_send_merlin")]
+
+    app.archive_box.set(app.t("fmt_merlin"))
+    app._choose_archive()
+    assert app.format_var.get() == "merlin"
+    assert app._send_to is None
+    assert app.save_button.cget("text") == app.t("save"), "an archive is a file, and a file is saved"
+
+
+def test_the_button_names_the_merlin_card_it_writes(app: gui.App, monkeypatch, tmp_path) -> None:
+    card = _merlin_card(tmp_path)
+    stick = tmp_path / "USB"
+    stick.mkdir()
+    monkeypatch.setattr(gui.merlin_device, "mount_roots", lambda: [stick, card])
+    app.root.update_idletasks()
+
+    app.format_var.set("merlin")
+    app._show_archives()
+    app.archive_box.set(app.t("fmt_send_merlin"))
+    app._choose_archive()
+    assert app.save_button.cget("text") == app.t("fmt_send_merlin")
+    assert app._card_mount == card, "the disk carrying a readable playlist.bin is the one found"
+    assert app._report_line.cget("text") == ""
+
+
+def test_the_button_that_says_send_writes_the_story_on_the_merlin_card(
+    app: gui.App, monkeypatch, tmp_path
+) -> None:
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
+    monkeypatch.setattr(gui.settings, "save", lambda options: None)
+    card = _merlin_card(tmp_path)
+    monkeypatch.setattr(gui.merlin_device, "mount_roots", lambda: [card])
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("merlin")
+    app._show_archives()
+    app.archive_box.set(app.t("fmt_send_merlin"))
+    app._choose_archive()
+    assert app.save_button.cget("text") == app.t("fmt_send_merlin")
+
+    app._start()
+    app._drain()
+
+    assert seen[0][0][7] == "merlin"
+    assert seen[0][1]["install"] == tmp_path / "MERLIN"
+    assert seen[0][1]["install_on"] == "merlin"
+    journal = app.log_view.get("1.0", "end")
+    assert "--install-merlin" in journal, "the journal says the same run on the command line"
+
+
+def test_the_options_page_holds_the_merlin_s_folder(app: gui.App, tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    card = _merlin_card(tmp_path)
+    page = gui.Options(app)
+    page.merlin_box.insert(0, str(card))
+    page._close()
+
+    assert app.options["merlin_mount"] == str(card)
+    app.format_var.set("merlin")
+    app._show_archives()
+    app.archive_box.set(app.t("fmt_send_merlin"))
+    app._choose_archive()
+    assert app._card_mount == card, "and the named folder is taken only because its menu is readable"
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])

@@ -228,17 +228,6 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 
 ## 5. Remaining features
 
-### Send a story onto a mounted Merlin card (#394)
-
-The Merlin writer exists; the card install does not.
-
-- What is already there: `merlin.py` writes `playlist.bin` as 152-byte records (`RECORD_SIZE`, `NAME_FIELD` 64, `TITLE_FIELD` 66, `MAX_NAME` 57, kinds root/folder/audio), `read_playlist`/`write_playlist`/`pack`/`unpack`, the card's own file naming (`Playlist`, `file_name()` at `:150`), the picture and audio specs (`PICTURE = 128`, `SAMPLE_RATE = 44100`), the card files to leave alone (`KEEP = ("sleep.cfg", "wifi.cfg", "default")` at `:49`), and the import note. `--merlin-merge` already reads a card's own `playlist.bin` and adds the story under it (`cli.py:416`, `:964-972`).
-- What to write: a `merlin_device.py` holding the same shape as `lunii_device.py` and `flam_device.py` — `MerlinDeviceError`, `Device`, `is_merlin(root)`, `find_mounts()`, `named_mount()`, `mount_report()`, `install(pack_path, device, root)`, `read_index()`/`add_story()` for `playlist.bin`, reusing `mounts.mount_roots()`. The card's root is flat: `playlist.bin` beside `.mp3` and `.jpg` files, no sub-folders.
-- CLI: `--install-merlin MOUNT` and `--merlin-mounts`, added to the `standalone` set in `_parse_args`, to the "pass one" guard at `cli.py:461`, to `report_mounts("merlin")`, and to `convert(..., install_on=…)` at `cli.py:1149-1167`.
-- GUI: `"merlin": merlin_device` in `CARD_DEVICES` (`gui.py:75`), which brings the **Send** name (`fmt_send_merlin`), the not-mounted report line (`merlin_not_mounted`), the archive box's third choice (the pattern is #376, `gui.py:2919-2990`), and the Options mount folder (the pattern is #379). Words in all ten languages, gated by `tests/test_i18n.py`.
-- Web: no counterpart — a browser cannot write onto a mounted card, the same documented exception as the Flam and the Lunii sends.
-- Tests: follow `tests/test_lunii_device.py` and `tests/test_flam_device.py` — a fake card tree on disk, the mount report, the record added to an existing `playlist.bin`, the card's `KEEP` files left alone, a refused mount, and the CLI's `--merlin-mounts` exit code.
-
 ### Read and write the Yoto and Tonies formats (#393)
 
 Not started, and it starts with research, not code: the container each player reads (Yoto's card format and its audio/chapter packaging, Tonies' container and its UID/key handling), the official sources to read them off, and which of the two the user actually owns. Expect one study task (like #347 for the Flam, which preceded #348–#366) before any writer.
@@ -300,8 +289,11 @@ Open in other repositories, none open in `daisy-convertor`:
 | `74a5eba` | the machine's own language is asked again unless one was ever picked; `LANGUAGE_CHOSEN_SINCE = (1, 8, 5)` in `settings.py:254` re-asks a file written by an older version |
 | `db049cd` | the extract length is asked inside the sentence **Play the first** [box] **seconds of the part**, and the whole line is put away for every card that plays no opening; the web page puts it away the same way |
 | `04d9f2c` | 1.8.5 |
+| #394 | **Send to the Merlin**: `merlin_device.py` writes the export onto a mounted card — the media at its root, our records renumbered above the card's own and hung under its root, `playlist.bin` replaced under a `.new`/`.bak` pair, `sleep.cfg`, `wifi.cfg` and `default` never touched. `--install-merlin`, `--merlin-mounts`, the window's mount folder, and the words in all ten languages |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
+
+Not proven on a real card: the Merlin export and its install are written from the record layout read off `merlinator` and `pinpin`, and from nothing else.
 
 ## Rules this project runs on
 

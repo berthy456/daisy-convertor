@@ -39,6 +39,7 @@ from . import (
     images,
     jobs,
     lunii_device,
+    merlin_device,
     ombres,
     settings,
     story_reader,
@@ -71,8 +72,8 @@ except ImportError:  # drag and drop is a bonus, browsing works without it
 log = logging.getLogger("daisy2telmi")
 
 ANNOUNCE_KEYS = {mode: f"announce_{mode}" for mode in ANNOUNCE_MODES}
-# The two machines a story is written onto its own card, and the module that reads that card.
-CARD_DEVICES = {"flam": flam_device, "lunii": lunii_device}
+# The three machines a story is written onto its own card, and the module that reads that card.
+CARD_DEVICES = {"flam": flam_device, "lunii": lunii_device, "merlin": merlin_device}
 
 # How short and how long a card playing its own part may play it for.
 CARD_SECONDS_LIMITS = (0.5, 30.0)
@@ -4875,9 +4876,13 @@ class Options(Settings):
         ttk.Label(folders, text=app.t("opt_lunii_hint"), style="Brand.TLabel", wraplength=380).grid(
             row=6, column=0, columnspan=2, sticky="w", pady=(6, 0)
         )
+        self.merlin_box = self._folder(folders, "opt_merlin_mount", 7, app.options["merlin_mount"])
+        ttk.Label(folders, text=app.t("opt_merlin_hint"), style="Brand.TLabel", wraplength=380).grid(
+            row=8, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
         asked = "opt_input_hint" if app.options.get("input_dir") else "opt_input_unset"
         self.folders_hint = ttk.Label(folders, text=app.t(asked), style="Brand.TLabel")
-        self.folders_hint.grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.folders_hint.grid(row=9, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
             row=4, column=0, columnspan=2, sticky="e", pady=(12, 0)
@@ -5061,6 +5066,7 @@ class Options(Settings):
                 "output_dir": output_dir,
                 "flam_mount": self.flam_box.get().strip() or None,
                 "lunii_mount": self.lunii_box.get().strip() or None,
+                "merlin_mount": self.merlin_box.get().strip() or None,
             }
         )
         if moved_input:

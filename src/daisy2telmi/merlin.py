@@ -32,6 +32,7 @@ from .audio import ffmpeg_failure, require_ffmpeg
 from .proc import NO_WINDOW, UTF8
 
 PLAYLIST = "playlist.bin"
+IMPORT_FILE = "IMPORT.txt"
 RECORD_SIZE = 152
 NAME_FIELD = 64
 TITLE_FIELD = 66
@@ -132,11 +133,18 @@ def _read_field(record: bytes, at: int, size: int, what: str) -> str:
     return record[at + 1 : at + 1 + length].decode("utf-8", errors="replace")
 
 
-def read_playlist(path: Path) -> list[Item]:
-    data = Path(path).read_bytes()
+def records(data: bytes, where: str = "the file") -> list[Item]:
     if len(data) % RECORD_SIZE:
-        raise MerlinError(f"{path} holds {len(data)} bytes, which is not a whole number of records")
+        raise MerlinError(f"{where} holds {len(data)} bytes, which is not a whole number of records")
     return [unpack(data[at : at + RECORD_SIZE]) for at in range(0, len(data), RECORD_SIZE)]
+
+
+def read_playlist(path: Path) -> list[Item]:
+    try:
+        data = Path(path).read_bytes()
+    except OSError as exc:
+        raise MerlinError(f"{path} cannot be read: {exc}") from exc
+    return records(data, str(path))
 
 
 def write_playlist(path: Path, items: Sequence[Item]) -> None:
@@ -326,5 +334,5 @@ def export(story_dir: Path, card_dir: Path, titles: Sequence[str], merge_into: P
         written.append(name)
 
     card.write(card_dir / PLAYLIST)
-    (card_dir / "IMPORT.txt").write_text(IMPORT_NOTE, encoding="utf-8")
+    (card_dir / IMPORT_FILE).write_text(IMPORT_NOTE, encoding="utf-8")
     return written

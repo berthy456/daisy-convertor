@@ -2245,6 +2245,18 @@ class App:
             return
         source, cover = picked
 
+        # A test played since the last change needs no converter: the pack the player
+        # just showed is still the story this window would write, and re-building it to
+        # play it again is the whole wait.
+        if (
+            self._test_key is not None
+            and self._test_key == self._settings_key()
+            and self._test_folder is not None
+            and self._test_folder.is_dir()
+        ):
+            self._tested(0, self._test_folder)
+            return
+
         if self._test_folder is not None:
             shutil.rmtree(self._test_folder, ignore_errors=True)
         self._test_folder = Path(tempfile.mkdtemp(prefix="daisy2telmi-test-"))

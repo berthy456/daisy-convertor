@@ -5160,6 +5160,40 @@ def test_save_writes_the_tested_pack_without_computing_it_again(app: gui.App, tm
     assert "saved the story the player just showed" in app.log_view.get("1.0", "end")
 
 
+def test_testing_the_same_story_again_reopens_the_player_at_once(
+    app: gui.App, tmp_path, monkeypatch
+) -> None:
+    """Nothing changed since the player showed the pack, so the second Test plays that
+    pack again instead of waiting for the converter to write it a second time."""
+    written = _played_app(app, tmp_path, monkeypatch)
+    app.emulator._close()
+    app._test_story()
+    app._drain()
+    try:
+        assert len(written) == 1, "the converter ran once, for the first test"
+        assert app.emulator.story.title == "The book"
+    finally:
+        app.emulator._close()
+
+
+def test_a_changed_setting_makes_the_test_button_compute_the_story_again(
+    app: gui.App, tmp_path, monkeypatch
+) -> None:
+    """The pack the player showed was drawn for another player, so testing the story
+    the window now asks for cannot reuse it."""
+    written = _played_app(app, tmp_path, monkeypatch)
+    app.emulator._close()
+    app.format_var.set("lunii")
+    app._test_story()
+    for _ in range(100):
+        app._drain()
+        if len(written) > 1:
+            break
+        time.sleep(0.05)
+    assert len(written) == 2
+    app.emulator._close()
+
+
 def test_a_changed_setting_makes_save_compute_the_story_again(app: gui.App, tmp_path, monkeypatch) -> None:
     """The pack the player showed was drawn for another player, so it is not what
     the window now asks for."""

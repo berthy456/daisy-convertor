@@ -1177,6 +1177,20 @@ def test_the_card_word_flag_overrides_the_saved_choice(monkeypatch, tmp_path) ->
     assert bare.show_word is False
 
 
+def test_keeping_the_cover_takes_the_lettering_off_too(monkeypatch, tmp_path) -> None:
+    """A number stamped over a cover the run was told to keep as the pack carries it
+    would undo the keeping. Saying so on the command line still outranks it."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    settings.save({**settings.DEFAULTS, "card_osd": True})
+
+    cropped = cli.announce_options(cli._parse_args(["pack.zip", "out"]))
+    kept = cli.announce_options(cli._parse_args(["pack.zip", "out", "--cover-original"]))
+    asked = cli.announce_options(cli._parse_args(["pack.zip", "out", "--cover-original", "--card-osd"]))
+    assert cropped.show_osd is True
+    assert kept.show_osd is False, "keeping the cover keeps its picture plain"
+    assert asked.show_osd is True, "and the flag still says otherwise"
+
+
 def test_the_pause_flag_overrides_the_saved_choice(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     settings.save({**settings.DEFAULTS, "pause_after": "paragraph"})

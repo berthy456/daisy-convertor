@@ -524,6 +524,11 @@ def announce_options(args: argparse.Namespace) -> Announce:
     """Saved settings, overridden by whatever was passed on the command line."""
     saved = settings.load()
     chosen = args.language or saved["speech_language"]
+    osd = args.card_osd
+    if osd is None:
+        # A number stamped over a cover the run was asked to keep as the pack carries it
+        # would undo the keeping, so keeping the cover switches the lettering off too.
+        osd = False if cover_original(args) else saved["card_osd"]
     return Announce(
         mode=args.announce or saved["announce"],
         seconds=saved["card_seconds"] if args.card_seconds is None else args.card_seconds,
@@ -534,7 +539,7 @@ def announce_options(args: argparse.Namespace) -> Announce:
         show_total=saved["card_total"] if args.card_total is None else args.card_total,
         show_word=saved["card_word"] if args.card_word is None else args.card_word,
         show_title=saved["card_title"] if args.card_title is None else args.card_title,
-        show_osd=saved["card_osd"] if args.card_osd is None else args.card_osd,
+        show_osd=osd,
         number_at=args.card_number_at or saved["card_number_at"],
         title_at=args.card_title_at or saved["card_title_at"],
         engine=args.tts or saved["tts"],

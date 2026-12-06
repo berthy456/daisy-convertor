@@ -4844,6 +4844,61 @@ def test_the_osd_box_takes_the_lettering_off_the_preview_and_back(app: gui.App) 
     assert app._crop_osd[0] == lettered, "the number is back without reopening anything"
 
 
+def test_keeping_the_cover_takes_the_lettering_off_too(app: gui.App) -> None:
+    """A number stamped over a picture we were asked to leave as it is would undo the
+    keeping, so the lettering follows the cover instead of standing beside it."""
+    assert app.osd_var.get() and app.announce().show_osd, "a cropped cover carries its number"
+
+    app.cover_original_var.set(True)
+    app._pick_cover_original()
+    assert app.osd_var.get() is False, "the tick follows the cover"
+    assert app.osd_box.instate(["disabled"]), "and it is not there to be re-ticked over a kept cover"
+    assert app.announce().show_osd is False, "the exported cards carry no lettering"
+    assert app._crop_osd[:2] == ("", ""), "and neither does the frame that shows them"
+
+    app.cover_original_var.set(False)
+    app._pick_cover_original()
+    assert app.osd_var.get() is True, "cropping the cover again brings the number back"
+    assert app.announce().show_osd is True
+
+
+def _built_story_folder(root: Path) -> StoryPack:
+    """A folder that is already a story: a cover, a card for each of its parts."""
+    story = root / "story"
+    (story / "images").mkdir(parents=True)
+    cover = story / "cover.png"
+    for picture in (cover, *(story / "images" / f"m{k}.png" for k in range(3))):
+        picture.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 300)
+    return StoryPack(root=story, layout="telmi", cover=cover)
+
+
+def test_a_pack_that_is_already_a_story_keeps_what_it_carries(
+    app: gui.App, three_chapters, tmp_path, monkeypatch
+) -> None:
+    """A pack that carries a card and a sound for every part is opened to be changed of
+    format: a convertor converts, and does not redraw or re-record what it was given."""
+    pack = _built_story_folder(tmp_path)
+    monkeypatch.setattr(gui, "open_pack", lambda path: contextlib.nullcontext(pack))
+    _read_pack(app, tmp_path / "pack.zip")
+
+    assert app.cover_original_var.get() is True, "the cover the pack carries is kept"
+    assert app.cover_audio_original_var.get() is True, "and so is its sound"
+    assert app.osd_var.get() is False, "and nothing is lettered over either"
+    assert app.announce().show_osd is False
+
+
+def test_a_pack_that_carries_nothing_of_its_own_is_asked_to_make_it(
+    app: gui.App, three_chapters, tmp_path
+) -> None:
+    """The two ticks are there to make what a pack is missing. A pack that carries
+    neither cards nor its own cover starts with them off, not left over from the last."""
+    _read_pack(app, tmp_path / "pack.zip")
+
+    assert app.cover_original_var.get() is False
+    assert app.cover_audio_original_var.get() is False
+    assert app.osd_var.get() is True, "and its cards are lettered, as always"
+
+
 def test_the_zoom_and_a_moved_frame_reach_the_conversion(app: gui.App, monkeypatch, tmp_path) -> None:
     seen: list = []
     monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)

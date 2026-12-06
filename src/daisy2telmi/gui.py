@@ -1074,6 +1074,14 @@ class App:
         # cover. Only a story pack read back in does, and only for one of those is the
         # cover models' work on every picture worth offering.
         self._own_scenes = False
+        # Whether the pack is already a story: a card picture and a sound for every one
+        # of its parts. Such a pack is opened to be changed of format, so it keeps what
+        # it carries unless it is asked not to.
+        self._own_built = False
+        # Whether the cover is kept as the pack carries it. The conversion is told from
+        # here rather than from the tick, because the reading thread has no business
+        # asking a window for anything.
+        self._keeping_cover = bool(self.options["cover_original"])
         # Whether the pack carries a cover of its own at all, whatever the Image box
         # ended up showing: only such a pack has an original to keep.
         self._own_pack_cover: Path | None = None
@@ -2339,7 +2347,7 @@ class App:
             show_total=self.options["card_total"],
             show_word=self.options["card_word"],
             show_title=self.options["card_title"],
-            show_osd=bool(self.options["card_osd"]),
+            show_osd=bool(self.options["card_osd"]) and not self._keeping_cover,
             number_at=number_at,
             title_at=title_at,
             contrast=float(self.options["card_contrast"]),
@@ -2480,6 +2488,7 @@ class App:
         self._picked_cover = None
         self._picture_dir = None
         self._own_scenes = False
+        self._own_built = False
         self._own_pack_cover = None
         for box, name in ((self.cover_var, "_auto_cover"), (self.author_var, "_auto_author"), (self.title_var, "_auto_title")):
             if box.get() == getattr(self, name):
@@ -2547,6 +2556,12 @@ class App:
                         log.info("already a story: its pictures were drawn for %s", PLAYER[player])
                         own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
                         self._own_scenes = self._picture_count > 1
+                        self._own_built = bool(
+                            self._own_scenes
+                            and book is not None
+                            and book.chapters
+                            and all(chapter.segments for chapter in book.chapters)
+                        )
                     else:
                         shipped = self._pack_pictures(opened.root, dest.parent)
                 except Exception as exc:  # noqa: BLE001 - any picture failure leaves the book standing
@@ -2607,21 +2622,28 @@ class App:
         """
         folder = at / "pack"
         shutil.rmtree(folder, ignore_errors=True)
-        copied = 0
+        copies: dict[Path, Path] = {}
         for entry in covers.pictures(root):
             target = folder / entry.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(entry, target)
-            copied += 1
+            copies[entry.resolve()] = target
+        cover: Path | None = None
         if named is not None and named.is_file():
-            shutil.copyfile(named, folder / named.name)
-            copied += 1
+            # The cover a story names is one of its own pictures, which the scan above has
+            # usually already copied. Copying it again would count it twice, and a story
+            # carrying a single cover would then look like one carrying a card per part.
+            cover = copies.get(named.resolve())
+            if cover is None:
+                cover = folder / named.name
+                shutil.copyfile(named, cover)
+                copies[named.resolve()] = cover
         if not folder.is_dir():
             return None
         self._picture_dir = folder
-        self._picture_count = copied
-        if named is not None and named.is_file():
-            return folder / named.name
+        self._picture_count = len(copies)
+        if cover is not None:
+            return cover
         found = covers.in_pack(folder)
         if found is not None:
             log.info("cover: the pack's own %s", found.name)
@@ -3126,6 +3148,7 @@ class App:
             self._own_cover = self._own_pack_cover
             self.cover_var.set(str(self._own_pack_cover))
         self._show_crop_knobs()
+        self._show_card_text()
         # The frame is the card's own picture: keeping the cover redraws it uncropped,
         # and the frame the user moved is put back where the whole picture fits.
         self._clear_crop()
@@ -3452,8 +3475,14 @@ class App:
         self._show_crop_knobs()
 
     def _show_crop_knobs(self) -> None:
-        """Keeping the cover as the pack carries it leaves the knobs nothing to change."""
-        state = ["disabled"] if self.cover_original_var.get() else ["!disabled"]
+        """Keeping the cover as the pack carries it leaves the knobs nothing to change.
+
+        The lettering goes with them: a number stamped over a picture we were asked to
+        leave as it is would undo the keeping, so the tick follows the cover — off while
+        it is kept, back to what the box was told when it is cropped again.
+        """
+        keeping = self.cover_original_var.get()
+        state = ["disabled"] if keeping else ["!disabled"]
         for widget in (
             self.crop_zoom_out,
             self.crop_zoom_box,
@@ -3464,8 +3493,11 @@ class App:
             self.cover_back_button,
             self.cover_next_button,
             self.ai_advanced_button,
+            self.osd_box,
         ):
             widget.state(state)
+        self.osd_var.set(False if keeping else bool(self.options["card_osd"]))
+        self._keeping_cover = keeping
         self._show_cover_steps()
 
     def _cropped_cover(self) -> tuple[Path, Path] | None:
@@ -4173,10 +4205,20 @@ class App:
         self.root.after(100, self._drain)
 
     def _took_pack(self, job: int, parts: int, named: str, code: str) -> None:
-        """Letter the preview's card with what the pack itself said."""
+        """Letter the preview's card with what the pack itself said.
+
+        A pack that is already a story — a card picture and a sound for every part — is
+        opened to be changed of format, so both keep-original ticks start on for it. A
+        pack that carries neither has nothing to keep, and starts with them off: the
+        converter is then asked to make the pictures and the sound it was missing.
+        """
         if job != self._cover_job:
             return
         self._part_count, self._part_title, self._part_code = parts, named, code
+        self.cover_original_var.set(self._own_built)
+        self.cover_audio_original_var.set(self._own_built)
+        self._show_original_tools()
+        self._show_card_text()
         self._show_story_language()
         self._show_book_language()
         self._show_crop()

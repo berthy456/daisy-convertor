@@ -424,19 +424,32 @@ def _inv_card(image: Image.Image) -> Image.Image:
     return image
 
 
-def _chapters(stages: dict, actions: dict) -> list[bool]:
-    """Which stages the launcher counts as a chapter: reached, spoken, not the title."""
-    playable = {name: False for name in stages}
-    for entries in actions.values():
-        direct = len(entries) <= 1 or any("cond" in entry for entry in entries)
-        for entry in entries:
-            stage = stages.get(entry["stage"])
-            if stage is not None and (direct or stage["ctrl"]["autoplay"]):
-                playable[entry["stage"]] = True
-    return [
-        playable[name] and bool(stage.get("audio")) and stage.get("role") != "title"
-        for name, stage in stages.items()
-    ]
+def _chapters(stages: dict) -> list[bool]:
+    """Which stages the launcher counts as a chapter: every one it reads aloud.
+
+    The runtime adds one chapter for each stage it enters with audio, whatever
+    led the player there, so the gauge's total has to name the same stages.
+    """
+    return [bool(stage.get("audio")) and stage.get("role") != "title" for stage in stages.values()]
+
+
+def _opening(actions: dict, start: dict) -> dict:
+    """The action the launcher begins on, holding only the stage Telmi starts on.
+
+    The launcher shows an action holding several stages as a wheel it waits on,
+    where Telmi's own player enters the option the start names. A story that
+    begins on its chapter menu would otherwise open on a wheel of every chapter
+    and read its first announcement twice.
+    """
+    index = _int(start.get("index", 0), "startAction.index")
+    entries = actions.get(start["action"]) or []
+    if len(entries) < 2 or not 0 <= index < len(entries):
+        return {"action": start["action"], "index": index}
+    name = start["action"]
+    while name in actions:
+        name = f"{name}_"
+    actions[name] = [entries[index]]
+    return {"action": name, "index": 0}
 
 
 def _total_chapters(stages: dict, actions: dict, start: str) -> int:
@@ -449,7 +462,7 @@ def _total_chapters(stages: dict, actions: dict, start: str) -> int:
     order = list(stages)
     stage_at = {name: at for at, name in enumerate(order)}
     action_at = {name: len(order) + at for at, name in enumerate(actions)}
-    weight = _chapters(stages, actions)
+    weight = _chapters(stages)
 
     successors: list[list[int]] = []
     for stage in stages.values():
@@ -784,10 +797,11 @@ def write_pack(story_dir: Path, pk_path: Path | None = None, thumb_fit: str = TH
         files["sounds/title.mp3map"] = mapping
         files["sounds/title.mp3"] = data
 
+    opening = _opening(actions, start)
     graph = {
         "meta": {"title": title, "subtitle": subtitle},
-        "totalChapters": max(_total_chapters(stages, actions, start["action"]), 1),
-        "start": {"action": start["action"], "index": _int(start.get("index", 0), "startAction.index")},
+        "totalChapters": max(_total_chapters(stages, actions, opening["action"]), 1),
+        "start": opening,
         "title": title_card or None,
         "inventory": inventory or None,
         "stages": stages,

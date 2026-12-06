@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import detector, flam_pk, images, lif, mp3map, story_reader
+from daisy2telmi import detector, flam_pk, images, lif, lua_table, mp3map, story_reader
 from daisy2telmi.detector import DaisyPackError
 from daisy2telmi.extractor import AudioSegment, Book, Chapter, ItemOp
 from daisy2telmi.flam_device import story_folder
@@ -206,7 +206,41 @@ def test_a_choice_shows_its_options_one_at_a_time_like_a_telmi(tmp_path, story) 
 
 
 def test_the_chapters_are_counted_along_the_longest_run(tmp_path, story) -> None:
-    assert "totalChapters = 3" in _graph(flam_pk.write_pack(story))
+    """The gauge counts every part the pack reads aloud, the card announcing it included.
+
+    The launcher adds one chapter for each stage it enters with audio, whatever led
+    the player there, so a story of three parts read over three cards is six.
+    """
+    assert "totalChapters = 6" in _graph(flam_pk.write_pack(story))
+
+
+def test_the_pack_begins_on_one_chapter_and_keeps_its_menu(tmp_path, story) -> None:
+    """The launcher waits on an action holding several stages, where Telmi enters the one
+    the start names.
+
+    A story whose start names its chapter menu would open on a wheel of every chapter,
+    and the announcement of the first would be read twice: once by the wheel, once by
+    the card. The pack begins on that chapter alone and leaves the menu for home.
+    """
+    graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
+    assert graph["actions"][graph["start"]["action"]] == [{"stage": "m0"}]
+    assert [entry["stage"] for entry in graph["actions"]["m"]] == ["m0", "m1", "m2"]
+
+
+def test_the_pack_begins_on_whichever_option_the_start_names(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["startAction"] = {"action": "m", "index": 2}
+    _rewrite(story, "nodes.json", nodes)
+    graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
+    assert graph["actions"][graph["start"]["action"]] == [{"stage": "m2"}]
+
+
+def test_a_start_that_names_no_option_is_written_as_it_is(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["startAction"] = {"action": "m", "index": 9}
+    _rewrite(story, "nodes.json", nodes)
+    graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
+    assert graph["start"] == {"action": "m", "index": 9}
 
 
 def test_a_stage_name_lua_cannot_read_is_written_as_a_key(tmp_path, story) -> None:

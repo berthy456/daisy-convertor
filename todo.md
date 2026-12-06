@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-06. Version 1.8.5. `main` is at `3c7e97f`, `origin/main` at `3ee1fe4`: eighteen commits are local and unpushed, waiting on a card test.
+State as of 2026-12-06. Version 1.8.5. `main` is at `a19dc80` with these notes on top of it, `origin/main` at `3ee1fe4`: twenty-two commits are local and unpushed, waiting on a card test.
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ State as of 2026-12-06. Version 1.8.5. `main` is at `3c7e97f`, `origin/main` at 
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1421 pass + 11 skip in the `gate` container with the GUI file (360 s), 1096 pass + 3 skip without it on this Mac (232 s) |
+| Python tests | 1422 pass + 11 skip in the `gate` container with the GUI file (352 s), 1096 pass + 3 skip without it on this Mac (224 s) |
 | Browser tests | 327: 326 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
@@ -306,11 +306,13 @@ Asked on 2026-12-05: why a venv of a venv rather than one venv, and whether inst
 
 ### The TTS engine and the voice, inside Audio > Chapter (#25)
 
-Asked 2026-12-06: the engine box and the voice box should stand in the **Chapters cards** column of the Audio card's **Advanced** frame, where they are not today.
+Asked 2026-12-06, written locally, not pushed.
 
-- Today: `speech_box` (the engine) and `voice_box` (its voice) are the first row of the Audio card's body (`gui.py:1346-1357`), above the Advanced frame. The Advanced frame is two columns (`gui.py:5301-5314`), headed `speech_tab_cards` "Chapters cards" and `speech_tab_reading` "Ebook reading"; the cards' column starts at the speed because the engine and the voice were left above it (`gui.py:5316-5318`, `5337-5340`).
-- The move: `speech_box` and `voice_box` become rows 1 and 2 of the cards column, the cards column starts at the engine as the reading column already does at its own (`gui.py:5387`), and the voice warning goes with them.
-- What has to follow: `_show_engines` / `_show_engine` and the engine-chosen handler that refills the voice box, the `_keep` that writes both back (`gui.py:5698`), the tests that name where the boxes stand, and a screenshot of the card open and folded.
+- The Audio card's body no longer holds an engine row of its own. `Speech` builds `engine_box` and `voice_box` as rows 1 and 2 of its **Chapters cards** column (`gui.py:5277-5283`, laid at `5303-5305`), with the voice warning beside the voice box; the reading column already started at its own engine, so both columns now start at an engine. `App` keeps only what a card says out loud in sight with the card shut: **Say the title**, **Test the card** and the first-seconds line.
+- `App._show_engines` and `App._choose_engine` moved into `Speech` (`_choose_engine` at `gui.py:5381`), beside `_choose_read_engine`; `App.engine_names` went with them, and `_relabel` no longer refills the engine box — `_rebuild_speech` builds the whole page in the new language. The widgets are now destroyed and rebuilt with the page, which is what `_rebuild_speech` already did to everything else in it.
+- A dead duplicate `_show_voice_warning` went with it: two definitions in a row, the first shadowed by the second and containing a call to itself.
+- Proven in `gate`, with screenshots of the card open, of **Advanced** folded, and of the red **No Français voice installed** line beside the voice box. No `web/` counterpart: the TTS Engine and Voice comboboxes are a documented parity exception (`§4`).
+- Open: the engine is now out of sight until **Advanced** is opened. If it has to stay readable with the Audio card shut, it goes back to the card's title band.
 
 ### One copy of the Chinese font (#8)
 
@@ -365,6 +367,7 @@ Open in other repositories, none open in `daisy-convertor`:
 | `67dcf5a` | each card is drawn by Pillow over a cover decoded once, instead of one ffmpeg `overlay` per card: 46.7 s → 34.0 s for the Calico pack's 276 cards, and the cards keep the colours they were given |
 | `9fee4c4` | a job kept in the jobs list carries the card the window was sending to, and the batch now passes the cover, cover-sound and scene choices it already wrote to the file; a job whose card is not in the machine is said so and the batch goes on |
 | `3c7e97f` | **Test the story** plays the pack it already built when nothing changed since the last test, the way **Save** already did |
+| `a19dc80` | **TTS Engine** and **Voice** moved into the Audio card's **Chapters cards** column, with the missing-voice line beside them; the engine choice and its handlers moved from the window to the audio page, and a shadowed duplicate `_show_voice_warning` went with them |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 

@@ -367,18 +367,29 @@ def _write_inventory_images(inventory: Sequence[Item], target: Path) -> None:
             (target / "images" / f"i{index}.png").write_bytes(_icon_png(item.image))
 
 
+def _direct(stage: str, actions: dict[str, list[dict]]) -> dict:
+    """An action holding one stage, which the player is taken to rather than shown.
+
+    A one-option action is entered directly by every published player; the chapter
+    menu is not, because it holds the whole story and is scrolled.
+    """
+    actions[stage] = [{"stage": stage}]
+    return {"action": stage, "index": 0}
+
+
 def _next_move(k: int, targets: Sequence[int] | None, count: int, actions: dict[str, list[dict]]) -> dict | None:
     """Where chapter k's OK press leads, as the move the player takes.
 
-    Several targets become an action of their own: the player lands on the first and
-    scrolls the wheel to reach the others.
+    A move to one chapter names that chapter alone, so the player is carried to it.
+    Only a move with several targets becomes an action of its own: the player lands
+    on the first and scrolls the wheel to reach the others.
     """
     if targets is None:
-        return {"action": "m", "index": k + 1} if k + 1 < count else None
+        return _direct(f"m{k + 1}", actions) if k + 1 < count else None
     if not targets:
         return None
     if len(targets) == 1:
-        return {"action": "m", "index": targets[0]}
+        return _direct(f"m{targets[0]}", actions)
     actions[f"c{k}"] = [{"stage": f"m{target}"} for target in targets]
     return {"action": f"c{k}", "index": 0}
 

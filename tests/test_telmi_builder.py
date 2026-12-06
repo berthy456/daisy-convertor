@@ -115,7 +115,7 @@ def test_a_chapter_returns_to_the_next_card() -> None:
     stage = build_nodes(SAMPLE)["stages"]["s1"]
     assert stage["audio"] == "s1.mp3"
     assert stage["image"] is None
-    assert stage["ok"] == {"action": "m", "index": 2}
+    assert stage["ok"] == {"action": "m2", "index": 0}
     assert stage["home"] == {"action": "m", "index": 1}
     assert stage["control"] == {"ok": False, "home": True, "autoplay": True}
 
@@ -445,15 +445,22 @@ def test_a_choice_becomes_an_action_of_its_own() -> None:
     assert validate_nodes(nodes) == []
     assert nodes["actions"]["c0"] == [{"stage": "m1"}, {"stage": "m2"}]
     assert nodes["stages"]["s0"]["ok"] == {"action": "c0", "index": 0}
-    assert nodes["stages"]["s1"]["ok"] == {"action": "m", "index": 2}
+    assert nodes["stages"]["s1"]["ok"] == {"action": "m2", "index": 0}
     assert nodes["stages"]["s2"]["ok"] is None
 
 
-def test_a_part_leading_to_one_other_part_needs_no_action_of_its_own() -> None:
+def test_a_part_leading_to_one_other_part_is_taken_there() -> None:
+    """A move to one part names that part alone, in an action holding nothing else.
+
+    The chapter menu holds every part of the story, and a player handed it is left
+    scrolling it rather than carried on: a Flam played a 276-card wheel after every
+    part of a converted story of 276 parts.
+    """
     nodes = build_nodes(SAMPLE, chapter_next=[(2,), None, ()])
     assert validate_nodes(nodes) == []
-    assert nodes["stages"]["s0"]["ok"] == {"action": "m", "index": 2}
-    assert nodes["stages"]["s1"]["ok"] == {"action": "m", "index": 2}
+    assert nodes["stages"]["s0"]["ok"] == {"action": "m2", "index": 0}
+    assert nodes["stages"]["s1"]["ok"] == {"action": "m2", "index": 0}
+    assert nodes["actions"]["m2"] == [{"stage": "m2"}]
     assert "c1" not in nodes["actions"]
 
 

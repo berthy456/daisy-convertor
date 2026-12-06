@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-05 (evening). Version 1.8.5. `main` and `origin/main` are both at `04d9f2c`, nothing local to push.
+State as of 2026-12-06. Version 1.8.5. `main` is at `c5110fc`, `origin/main` at `3ee1fe4`: fifteen commits are local and unpushed, waiting on a card test.
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ State as of 2026-12-05 (evening). Version 1.8.5. `main` and `origin/main` are bo
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1356 pass + 11 skip in the `gate` container with the GUI file (348 s), 1045 pass + 8 skip without it (292 s) |
+| Python tests | 1412 pass + 11 skip in the `gate` container with the GUI file (366 s), 1092 pass + 3 skip without it on this Mac (211 s) |
 | Browser tests | 327: 326 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
@@ -216,7 +216,7 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 ### Scratch files and untrusted packs
 
 - Anything downloaded or unpacked goes in its own new empty directory; the scripts I write stay in a different directory and take paths as arguments. Python that reads such data runs with `python3 -I`. Scratch lives in `/tmp` (`/tmp/watchcover/`, `/tmp/jobs.json`, `/tmp/winlog.txt`), never in the repo.
-- `gon-ruby-mp3.zip` at the root is a test fixture, not scratch — see §6.
+- `gon-ruby-mp3.zip` at the root is a test fixture, not scratch — see §7.
 
 ### Test idioms used here
 
@@ -226,7 +226,42 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 - `monkeypatch.setattr(settings, "data_dir", lambda: tmp_path)` in an autouse fixture, so nothing touches the machine's real data folder.
 - Test names are English sentences about the behaviour ("a second run over a drawn cover replaces it"), never the function under test.
 
-## 5. Remaining features
+## 5. The Flam plays a converted story wrong (task #17)
+
+Reported off the user's own card on the 8-room guided test story and on the converted Calico pack.
+
+### Written and unit-tested, not yet re-run on the card
+
+| Commit | |
+| :--- | :--- |
+| `7b463c1` | each part keeps the picture its own card carries, instead of the cover for all of them |
+| `dbf90d7` | an autoplayed part carries its autoplay into the pack |
+| `e88753f` | a move naming one part goes straight to that part, instead of becoming the chapter menu with that part preselected |
+| `c09e52e` | the pack begins on the part its start names, and the gauge counts every part the pack reads aloud |
+
+`totalChapters` named 3 chapters for a story that visits 6 spoken stages and reached 100 % halfway. It now names every stage the pack reads aloud, which is what the runtime adds to the visited chapters.
+
+### What the card still says, from the user's review
+
+- No beep at the end of any chapter.
+- The first play of a part replays itself; the second play jumps to the next one.
+- A part that should lead to the next one stops on a wheel holding every chapter.
+- The orange part's own words say "you took the first path" when the wheel's second choice was taken.
+- One card reads `partie 1` where the story is on part 7 — a picture, not a graph.
+
+### What the pack's own numbers say
+
+- 118 of the 394 stages walked through the Calico pack carry no audio and are dropped by `story_reader.read_story`'s `if segments or part.lines:`.
+- 63 choices in the source reach the Book as 38.
+- 22 walked stages are unreachable from `startAction`.
+
+### The test story
+
+`/tmp/flamtest/tools/make_story.py` and `build.py` (scratch, not in the repo) write eight rooms in French, one per node kind — autoplay, wheel, real question, direct jump, inventory — with a spoken instruction at each step, so a failure names the node kind that failed. `/Users/admin/daisy-samples/flam-checks/` holds the `.plain.pk` and its zips.
+
+The card is not mounted on the Debian box (`/media/<user>/` holds no card), so the corrected pack has not been sent.
+
+## 6. Remaining features
 
 ### Read and write the Yoto and Tonies formats (#393)
 
@@ -246,31 +281,36 @@ Asked on 2026-12-05: why a venv of a venv rather than one venv, and whether inst
 - `ombres.MAX_PYTHON = (3, 14)` (`ombres.py:53`): rembg will not install on 3.14 or newer, which is why the search for a base interpreter is bounded (`tts._bounded`).
 - Decision wanted: keep one environment per engine and stop reusing `options["python"]` as the cover install's base, or share one environment between the two `onnxruntime` users only.
 
+### The window's cover ticks have no web counterpart
+
+`grep -rn "osd\|coverOriginal" web/` is empty. The page letters its cards for every output but the Lunii (`web/app.js:378 cardsLetter = () => format !== "lunii"`) and offers only the two places the lettering stands (`cards.numberAt`, `cards.titleAt`): no **Show the OSD text** tick, and neither **keep the cover** nor **keep the cover's sound**. The parity rule says a feature goes to the page too; the standing instruction for this work is to inspect the Python side only. Needs the user's call before any `web/` change.
+
 ### One copy of the Chinese font (#8)
 
 Every file in `web/fonts/` is a byte-identical copy of one in `src/daisy2telmi/assets/` — `Arimo.ttf`, `NotoSansArabic.ttf`, `NotoSansSC-Regular.otf` (8 331 336 B) and their three `*-OFL.txt`: 9,5 MB tracked twice. The web page reads its copy through `web/fonts.js`, the app reads its own through `images.py:440` and bundles it. Deferred past the 1.8.5 test release on purpose, so a broken `@font-face` or a missing bundled asset could not land in the build being tested.
 
 The two copies serve two distributions, so deduping means moving the file to one folder and pointing the other side at it: the `web` job uploads `path: web` as it is (`.github/workflows/build.yml:417-419`), so either the job copies the font from `src/daisy2telmi/assets/` before `actions/upload-pages-artifact`, or the app's spec bundles it from `web/fonts/`.
 
-## 6. Decide what happens to `gon-ruby-mp3.zip` (#407)
+## 7. Decide what happens to `gon-ruby-mp3.zip` (#407)
 
 `gon-ruby-mp3.zip` is the only story-shaped archive left at the root, and it is load-bearing: `tests/test_integration.py`, `test_jobs.py`, `test_playlist.py`, `test_daisy_writer.py`, `test_web_converter.py`, the six `tests/web/*.test.mjs` suites, four CI smoke steps and `manual.md` all name it. The `.mjs` tests read it with no fallback, so deleting it fails the browser suite unless each gains a skip. Keeping it leaves a 2009 audiobook in a public repository.
 
 Options: keep it as it is; replace it with a generated pack built by a fixture in the tests; or delete it and give each test that reads it a skip. Needs the user's choice.
 
-## 7. Upstream PRs (last priority)
+## 8. Upstream PRs (last priority)
 
 Open in other repositories, none open in `daisy-convertor`:
 
 - Telmi-Sync: read a DAISY pack and build the story (#83, in progress); import a Flam `.plain.pk` pack (#357).
 - open-story-teller: open a Telmi story (#212); read a DAISY pack (#213).
 
-## 8. Loose ends
+## 9. Loose ends
 
 - `beta/` holds `beta10`, `beta11` and `beta/README.md`, all tracked, 8 files each: the macOS arm64 and x86_64 dmgs, the AppImage and the Windows setup split into `.part1`/`.part2` under the 100 MB per-file limit, plus `join.sh` and `join.bat`. `beta1`…`beta12` are gone from the repo and from disk; the blobs stay in git history.
 - `beta/beta13/` holds `daisy-convertor-0.0.0-dev-09590ca-macos-arm64.dmg` (63 MB), untracked. `09590ca` is on `legacy/main`, not on this repo's `main`, so it is a build of an older commit than `beta11`. It is not committed and not deleted; `rm -rf beta/beta13` drops it.
 - Local tags `v1.0.0-beta1`, `v2.0.0`, `v2.5.0`, `v3.0.0` and `v3.0.1` exist on this Mac only, on `legacy/main` commits, from the versioning that was dropped for 1.x. The published repo has none of them.
 - `daisy-convertor.spec` and `daisy2telmi.spec` are written by the build and gitignored; they are not tracked. `build/` and `dist/` are build output.
+- A queued job loses the card: `jobs.Job` has no install field (`jobs.py:28-45`) and `gui._add_job` (`gui.py:3895`) never reads `self._send_to`, so a run kept in the jobs list writes an archive even when the window was set to **Send to the Flam** or **Send to the Lunii**. `_convert` already takes `card` and `send_on` (`gui.py:3769`), so the seam exists; what is missing is the field, its place in `Job.words`, and a decision about a card that is not mounted when the batch runs.
 - Tracked files hold no host, user, password, token or private key: a `git grep` over the Debian box's address and credentials, the token's account name and an OpenSSH private-key header returns nothing.
 - `stories/`, `_00_La reine des pirates_fffffd-19d14f92f57/` and `Rachel-Corenblit-Wesh-la-fee.zip` were deleted from disk; they were gitignored and never tracked. `manual.md` names the packs it was verified against that are not in the repo.
 
@@ -290,6 +330,12 @@ Open in other repositories, none open in `daisy-convertor`:
 | `db049cd` | the extract length is asked inside the sentence **Play the first** [box] **seconds of the part**, and the whole line is put away for every card that plays no opening; the web page puts it away the same way |
 | `04d9f2c` | 1.8.5 |
 | #394 | **Send to the Merlin**: `merlin_device.py` writes the export onto a mounted card — the media at its root, our records renumbered above the card's own and hung under its root, `playlist.bin` replaced under a `.new`/`.bak` pair, `sleep.cfg`, `wifi.cfg` and `default` never touched. `--install-merlin`, `--merlin-mounts`, the window's mount folder, and the words in all ten languages |
+| `7b463c1` | each part of a converted story keeps the picture its own card carries |
+| `dbf90d7` | an autoplayed part carries its autoplay into the Flam pack |
+| `e88753f` | a move naming one part goes straight to that part, instead of becoming the chapter menu with that part preselected |
+| `c09e52e` | the Flam pack begins on the part its start names, and its gauge counts every part the pack reads aloud |
+| `ec6a29e` | **Send to the Flam** / **Send to the Lunii** mount the card the moment sending is asked for, as the command line already did |
+| `c5110fc` | keeping the cover switches the OSD lettering off, in the window and on the command line; a pack that already carries a card and a sound for every part opens with both keep-original ticks on, and `_pack_pictures` stops counting the story's own cover twice |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 

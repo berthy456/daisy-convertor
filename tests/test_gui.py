@@ -36,6 +36,9 @@ def app(tmp_path, monkeypatch):
         pytest.skip(f"no display: {exc}")
     instance = gui.App(root)
     instance.options["tts"] = "off"  # a window test must not stop on an engine install
+    for device in gui.CARD_DEVICES.values():
+        # Mounting asks the machine for its disks: a window test answers for it.
+        monkeypatch.setattr(device, "auto_mount", lambda: [])
     try:
         yield instance
     finally:
@@ -3495,6 +3498,33 @@ def test_the_button_names_the_card_it_writes(app: gui.App, monkeypatch, tmp_path
     assert app.save_button.cget("text") == app.t(f"fmt_send_{machine}")
     assert app._card_mount == tmp_path / machine.upper()
     assert app._report_line.cget("text") == "", "and the reason it could not run is gone"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_window_mounts_the_card_when_sending_is_asked_for(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """The card sitting in the machine is mounted before the run, not during it.
+
+    The command line mounts what it finds unmounted; the window only looked, so the
+    button said Send over a card the machine had but had not mounted.
+    """
+    card = tmp_path / machine.upper()
+    asked: list[str] = []
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "find_mounts", lambda: [])
+    monkeypatch.setattr(gui.CARD_DEVICES[machine], "auto_mount", lambda: asked.append(machine) or [card])
+
+    app.format_var.set(f"{machine}-pk")
+    app._show_save()
+    assert app._card_mount is None
+    assert not asked, "an archive is a file, and a file needs no card"
+
+    app.archive_box.set(app.t(f"fmt_send_{machine}"))
+    app._choose_archive()
+    assert asked == [machine], "and asking to send is what asks for the mount"
+    assert app._card_mount == card
+    assert app.save_button.cget("text") == app.t(f"fmt_send_{machine}")
+    assert app._report_line.cget("text") == "", "and the card is there before anything is run"
 
 
 def _merlin_card(root: Path) -> Path:

@@ -3043,6 +3043,11 @@ class App:
         device = CARD_DEVICES[machine] if machine else None
         mounts = device.find_mounts() if device else []
         if device and not mounts:
+            # Sending was asked for, so the card the machine left unmounted is mounted
+            # now, as the command line does. The window used to only look, so a card
+            # already sitting in the machine stayed invisible until the run started.
+            mounts = device.auto_mount()
+        if device and not mounts:
             # A machine that mounts its disks somewhere the app cannot walk is given
             # the folder once, in Options; the folder is only taken when it carries
             # the files that hold that card's keys.

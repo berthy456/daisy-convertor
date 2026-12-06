@@ -403,6 +403,22 @@ def card_png(
     return _photo_png(canvas)
 
 
+def card_layer(
+    label: str,
+    text: str = "",
+    width: int = IMAGE_SIZE[0],
+    height: int = IMAGE_SIZE[1],
+    style: str = "colour",
+    negative: bool = False,
+    title: str = "",
+    number_at: str = CARD_NUMBER_PLACE,
+    title_at: str = CARD_TITLE_PLACE,
+) -> Image.Image:
+    """The same lettering on a transparent canvas, to lay over a cropped cover."""
+    lettering = _lettering(label, text, width, height, style, negative, title, number_at, title_at)
+    return _hard_lettering(lettering) if style == "bw" else lettering
+
+
 def card_layer_png(
     label: str,
     text: str = "",
@@ -414,9 +430,10 @@ def card_layer_png(
     number_at: str = CARD_NUMBER_PLACE,
     title_at: str = CARD_TITLE_PLACE,
 ) -> bytes:
-    """The same lettering on a transparent canvas, to lay over a cropped cover."""
-    lettering = _lettering(label, text, width, height, style, negative, title, number_at, title_at)
-    return _photo_png(_hard_lettering(lettering) if style == "bw" else lettering)
+    """`card_layer`, written as the PNG a preview or another process can read."""
+    return _photo_png(
+        card_layer(label, text, width, height, style, negative, title, number_at, title_at)
+    )
 
 
 # A sentence's own picture: the whole of it, at the largest lettering the screen
@@ -907,25 +924,6 @@ def _png_size(png: bytes) -> tuple[int, int]:
     return struct.unpack(">II", png[16:24])
 
 
-def _overlay(ffmpeg: str, base: Path, overlay: Path, dest: Path, x: int, y: int) -> None:
-    _run(
-        [
-            ffmpeg,
-            "-y",
-            "-i",
-            str(base),
-            "-i",
-            str(overlay),
-            "-filter_complex",
-            f"overlay={x}:{y}",
-            "-frames:v",
-            "1",
-            str(dest),
-        ],
-        f"could not draw on {dest.name}",
-    )
-
-
 def _lif_png(source: Path, scratch: Path, name: str) -> Path:
     """A `.lif` as a PNG, which is the only one of these ffmpeg can open."""
     if source.suffix.lower() != ".lif":
@@ -1001,6 +999,17 @@ def write_cover(
         # lettering, once: flattening twice would push every grey up a level.
         shutil.copyfile(base, card_base)
         cut: dict[Path, Path] = {}
+        held: dict[Path, Image.Image] = {}
+
+        def ground_of(path: Path) -> Image.Image:
+            # A chapter-level book lays the same cover under hundreds of cards. Decoding
+            # it again for each one is most of what a run spends on its pictures.
+            picture = held.get(path)
+            if picture is None:
+                picture = Image.open(path).convert("RGBA")
+                picture.load()
+                held[path] = picture
+            return picture
 
         named = list(titles) + [""] * len(labels)
         for index, (label, text) in enumerate(zip(labels, texts)):
@@ -1021,9 +1030,9 @@ def write_cover(
                         luminosity,
                     )
                     cut[own[index]] = ground
-            layer = scratch / f"layer{index}.png"
-            layer.write_bytes(
-                card_layer_png(
+            Image.alpha_composite(
+                ground_of(ground),
+                card_layer(
                     label,
                     text,
                     *scene,
@@ -1031,9 +1040,8 @@ def write_cover(
                     title=named[index],
                     number_at=number_at,
                     title_at=title_at,
-                )
-            )
-            _overlay(ffmpeg, ground, layer, images / f"m{index}.png", 0, 0)
+                ),
+            ).convert("RGB").save(images / f"m{index}.png", "PNG", optimize=True)
             if own[index] is not None:
                 shutil.copyfile(ground, images / f"s{index}.png")
             if style == "bw":

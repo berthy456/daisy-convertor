@@ -23,7 +23,7 @@ from .textfiles import book_text, synced_text
 
 log = logging.getLogger(__name__)
 
-CARD_SNIPPET_SECONDS = 3.0
+CARD_SNIPPET_SECONDS = 3.6
 # A book cut to the sentence level has hundreds of parts; Telmi-Sync shows this
 # list, so it stops short rather than filling the story's description.
 LISTED_PARTS = 30

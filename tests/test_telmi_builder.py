@@ -395,6 +395,14 @@ def test_a_card_the_player_reaches_by_choosing_never_runs_on() -> None:
     assert [nodes["stages"][f"m{k}"]["control"]["autoplay"] for k in range(3)] == [True, False, False]
 
 
+def test_the_card_clip_is_as_long_as_the_window_asks_for_by_default() -> None:
+    """The box on the audio card and the clip a story is built with start at one length."""
+    from daisy2telmi import settings
+    from daisy2telmi.telmi_builder import CARD_SNIPPET_SECONDS
+
+    assert CARD_SNIPPET_SECONDS == settings.DEFAULTS["card_seconds"]
+
+
 def test_a_card_snippet_is_the_opening_seconds_of_its_part(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio
     from daisy2telmi.extractor import AudioSegment, Chapter

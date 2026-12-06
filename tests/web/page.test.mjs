@@ -116,6 +116,18 @@ test("the page asks for the extract length in the window's own words", async () 
   }
 });
 
+test("the page opens the extract length where the window opens it", async () => {
+  const { CARD_SNIPPET_SECONDS } = await import("../../web/convert.js");
+  const box = html.match(/id="card-seconds"[^>]*\bvalue="([^"]+)"/);
+  assert.ok(box, "the box has no length written in it");
+  assert.equal(Number(box[1]), CARD_SNIPPET_SECONDS, "the box does not start at the default length");
+  assert.equal(box[1], CARD_SNIPPET_SECONDS.toFixed(2), "the box writes the length with two decimals");
+  const desktop = await readFile(`${ROOT}src/daisy2telmi/settings.py`, "utf8");
+  const saved = desktop.match(/"card_seconds": ([0-9.]+)/);
+  assert.ok(saved, "the window has no default length");
+  assert.equal(Number(saved[1]), CARD_SNIPPET_SECONDS, "the window and the page start at different lengths");
+});
+
 test("the page reads a pack's language by the window's own rule", async () => {
   const page = await readFile(`${ROOT}web/i18n.js`, "utf8");
   const desktop = await readFile(`${ROOT}src/daisy2telmi/i18n.py`, "utf8");

@@ -1314,7 +1314,7 @@ class App:
         self.seconds_line.grid(row=1, column=2, sticky="w", padx=(10, 0))
         self._label(self.seconds_line, "card_extract_first").pack(side="left")
         self.seconds_box = ttk.Entry(self.seconds_line, width=5)
-        self.seconds_box.insert(0, f"{self.options['card_seconds']:g}")
+        self.seconds_box.insert(0, f"{self.options['card_seconds']:.2f}")
         self.seconds_box.pack(side="left", padx=(6, 6))
         self._label(self.seconds_line, "card_extract_of").pack(side="left")
         for event in ("<Return>", "<FocusOut>"):
@@ -2880,7 +2880,7 @@ class App:
     def _type_seconds(self) -> None:
         self.options["card_seconds"] = self._card_seconds()
         self.seconds_box.delete(0, "end")
-        self.seconds_box.insert(0, f"{self.options['card_seconds']:g}")
+        self.seconds_box.insert(0, f"{self.options['card_seconds']:.2f}")
         settings.save(self.options)
 
     def _try_announce(self) -> None:

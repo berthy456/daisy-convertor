@@ -41,7 +41,7 @@ DEFAULTS: dict = {
     # story waits at its chapters whatever was asked for here.
     "pause_after": "chapter",
     # How long a card that plays the part's own opening plays it for.
-    "card_seconds": 3.0,
+    "card_seconds": 3.6,
     "card_total": True,
     "card_word": True,
     "card_title": True,

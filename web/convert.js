@@ -23,7 +23,7 @@ const utf8 = (value) => new TextEncoder().encode(value);
 
 // A part cut below chapter level has no title that says which part it is, so its
 // card plays the sound it opens with instead of a spoken number.
-export const CARD_SNIPPET_SECONDS = 3;
+export const CARD_SNIPPET_SECONDS = 3.6;
 
 // The formats whose screen is big enough to read a sentence on. A Lunii's is not,
 // and a Merlin card has no screen at all.

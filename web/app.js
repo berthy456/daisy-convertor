@@ -352,10 +352,10 @@ function startCards() {
   });
   showCardSeconds();
   cards.seconds = cardSeconds(stored?.seconds);
-  cardSecondsInput.value = cards.seconds;
+  cardSecondsInput.value = cards.seconds.toFixed(2);
   cardSecondsInput.addEventListener("change", () => {
     cards.seconds = cardSeconds(cardSecondsInput.value);
-    cardSecondsInput.value = cards.seconds;
+    cardSecondsInput.value = cards.seconds.toFixed(2);
     remember(STORED_CARDS, JSON.stringify(cards));
   });
   cardTestButton.addEventListener("click", testCard);

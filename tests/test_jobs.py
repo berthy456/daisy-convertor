@@ -37,6 +37,7 @@ def test_a_job_survives_the_file_it_was_written_to(tmp_path) -> None:
             cover_scenes=True,
             cover_original=True,
             cover_audio_original=True,
+            install_on="lunii",
             force=True,
             drop=(2, 5),
             announce=Announce(mode="title", language="fr", auto_language=False, autoplay=True, contrast=0.8),
@@ -53,6 +54,25 @@ def test_a_cover_found_by_the_window_is_asked_for_again(tmp_path) -> None:
     jobs.save([job], tmp_path / jobs.FILE)
     assert jobs.load(tmp_path / jobs.FILE) == [job]
     assert "--find-cover" in job.words()
+
+
+def test_a_job_kept_for_a_card_is_kept_for_that_card(tmp_path) -> None:
+    """A job added while the window was sending to a card is a job for that card."""
+    job = _job(tmp_path / "out", fmt="flam-pk", install_on="flam")
+    jobs.save([job], tmp_path / jobs.FILE)
+    assert jobs.load(tmp_path / jobs.FILE) == [job]
+    assert job.words(job.announce, tmp_path / "FLAM") == cli.command_line(
+        job.pack, job.out, announce=job.announce, fmt="flam-pk",
+        install=tmp_path / "FLAM", install_on="flam",
+    )
+
+
+def test_a_job_naming_a_card_this_converter_cannot_send_to_writes_to_its_folder(tmp_path) -> None:
+    path = tmp_path / jobs.FILE
+    path.write_text(
+        '{"jobs": [{"pack": "book.zip", "out": "out", "install_on": "yoto"}]}', encoding="utf-8"
+    )
+    assert jobs.load(path)[0].install_on is None
 
 
 def test_a_file_written_by_a_newer_converter_still_opens(tmp_path) -> None:
@@ -113,6 +133,31 @@ def test_a_job_that_cannot_run_is_said_so_and_the_others_still_run(tmp_path) -> 
     jobs.save(kept, tmp_path / jobs.FILE)
     assert main(["--jobs", str(tmp_path / jobs.FILE)]) == 1
     assert list((tmp_path / "read").iterdir()), "the job that could run was kept waiting"
+
+
+def test_a_job_run_from_the_file_is_sent_to_the_card_it_was_kept_for(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import flam_device
+
+    card = tmp_path / "FLAM"
+    monkeypatch.setattr(flam_device, "find_mounts", lambda: [card])
+    seen: list[tuple] = []
+    monkeypatch.setattr(cli, "convert", lambda *_a, **kw: seen.append((kw["install"], kw["install_on"])) or 0)
+    jobs.save([_job(tmp_path / "out", fmt="flam-pk", install_on="flam")], tmp_path / jobs.FILE)
+    assert main(["--jobs", str(tmp_path / jobs.FILE)]) == 0
+    assert seen == [(card, "flam")]
+
+
+def test_a_job_naming_a_card_that_is_not_mounted_is_said_so(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import flam_device
+
+    monkeypatch.setattr(flam_device, "find_mounts", lambda: [])
+    monkeypatch.setattr(flam_device, "auto_mount", lambda: [])
+    ran: list[Path] = []
+    monkeypatch.setattr(cli, "convert", lambda *a, **_kw: ran.append(Path(a[1])) or 0)
+    kept = [_job(tmp_path / "gone", fmt="flam-pk", install_on="flam"), _job(tmp_path / "read")]
+    jobs.save(kept, tmp_path / jobs.FILE)
+    assert main(["--jobs", str(tmp_path / jobs.FILE)]) == 1
+    assert ran == [tmp_path / "read"], "the job that could run still ran"
 
 
 def test_a_file_that_is_not_a_job_list_stops_the_run(tmp_path) -> None:

@@ -19,6 +19,10 @@ FILE = "jobs.json"
 
 ANNOUNCE_FIELDS = frozenset(field.name for field in fields(Announce))
 
+# The cards a job can be sent to. A job file naming one this converter does not know is
+# read as a job that only writes to its folder.
+CARDS = frozenset({"flam", "lunii", "merlin"})
+
 
 class JobError(Exception):
     """A file that is not a job list, or a line of one that is not a job."""
@@ -40,13 +44,14 @@ class Job:
     cover_scenes: bool = False
     cover_original: bool = False
     cover_audio_original: bool = False
+    install_on: str | None = None
     force: bool = False
     drop: tuple[int, ...] = ()
     announce: Announce = Announce()
 
-    def words(self, announce: Announce | None = None) -> list[str]:
+    def words(self, announce: Announce | None = None, card: Path | None = None) -> list[str]:
         """The command line that runs this job, with the engine it ended up with when
-        `announce` is given."""
+        `announce` is given, and the card it was found on when `card` is given."""
         return command_line(
             self.pack,
             self.out,
@@ -65,6 +70,8 @@ class Job:
             cover_scenes=self.cover_scenes,
             cover_original=self.cover_original,
             cover_audio_original=self.cover_audio_original,
+            install=card,
+            install_on=self.install_on or "flam",
         )
 
     def as_dict(self) -> dict[str, object]:
@@ -83,6 +90,7 @@ class Job:
             "cover_scenes": self.cover_scenes,
             "cover_original": self.cover_original,
             "cover_audio_original": self.cover_audio_original,
+            "install_on": self.install_on,
             "force": self.force,
             "drop": list(self.drop),
             "announce": asdict(self.announce),
@@ -111,6 +119,7 @@ def from_dict(record: dict) -> Job:
         cover_scenes=bool(record.get("cover_scenes", False)),
         cover_original=bool(record.get("cover_original", False)),
         cover_audio_original=bool(record.get("cover_audio_original", False)),
+        install_on=str(record["install_on"]) if record.get("install_on") in CARDS else None,
         force=bool(record.get("force", False)),
         drop=tuple(int(number) for number in record.get("drop") or ()),
         announce=Announce(

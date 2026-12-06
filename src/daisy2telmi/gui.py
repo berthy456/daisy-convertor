@@ -3917,6 +3917,7 @@ class App:
                 cover_scenes=bool(self.options["cover_scenes"]),
                 cover_original=self.cover_original_var.get(),
                 cover_audio_original=self.cover_audio_original_var.get(),
+                install_on=self._send_to,
                 force=self.force_var.get(),
                 drop=tuple(sorted(self.dropped)),
                 announce=self.announce(),
@@ -3990,8 +3991,8 @@ class App:
         """Run one kept job as it was kept. Only the first clears the log, so the Journal
         holds the whole batch while each job's report counts only its own errors.
 
-        Returns whether the run started: a job whose folder cannot be made is said so and
-        the batch goes on with the next one.
+        Returns whether the run started: a job whose folder cannot be made, or whose card
+        is not in the machine, is said so and the batch goes on with the next one.
         """
         if first:
             self._clear_log()
@@ -4002,13 +4003,23 @@ class App:
         except OSError as exc:
             self._append(f"ERROR: {exc}")
             return False
+        card: Path | None = None
+        if job.install_on is not None:
+            # A job kept the card it was added for, not the folder it was mounted on: the
+            # mount is looked up now, and a card that is not in the machine stops this job
+            # rather than quietly writing the story somewhere else.
+            found = CARD_DEVICES[job.install_on].auto_mount()
+            if not found:
+                self._append(f"ERROR: {self.t(f'{job.install_on}_not_mounted')}")
+                return False
+            card = found[0]
         self.save_button.state(["disabled"])
         self.progress.start(12)
         self._running = True
         engine, install = self._batch_speech or (self.options["tts"], False)
         announce = replace(job.announce, engine=engine)
         drop = ",".join(str(number) for number in job.drop) or None
-        self._append("$ " + " ".join(job.words(announce)), counted=False)
+        self._append("$ " + " ".join(job.words(announce, card)), counted=False)
         self._on_done = lambda _code: self._next_job()
         threading.Thread(
             target=self._run,
@@ -4027,6 +4038,11 @@ class App:
                 job.focus,
                 job.negative,
                 job.captions,
+                card,
+                job.install_on or "flam",
+                job.cover_scenes,
+                job.cover_original,
+                job.cover_audio_original,
             ),
             daemon=True,
         ).start()

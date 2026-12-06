@@ -1219,7 +1219,18 @@ def run_jobs(path: Path) -> int:
         return 2
     failed = []
     for job in kept:
-        log.info("$ %s", " ".join(job.words()))
+        card: Path | None = None
+        if job.install_on is not None:
+            module = CARD_MODULES[job.install_on]
+            found = module.find_mounts() or module.auto_mount()
+            if not found:
+                log.error(
+                    "%s: no %s is mounted, and none could be mounted", job.pack.name, CARDS[job.install_on]
+                )
+                failed.append(job.pack.name)
+                continue
+            card = found[0]
+        log.info("$ %s", " ".join(job.words(job.announce, card)))
         if convert(
             job.pack,
             job.out,
@@ -1238,6 +1249,8 @@ def run_jobs(path: Path) -> int:
             cover_scenes=job.cover_scenes,
             cover_original=job.cover_original,
             cover_audio_original=job.cover_audio_original,
+            install=card,
+            install_on=job.install_on or "flam",
         ):
             failed.append(job.pack.name)
     if failed:

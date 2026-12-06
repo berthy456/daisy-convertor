@@ -5362,6 +5362,81 @@ def test_a_job_whose_folder_cannot_be_made_does_not_stop_the_batch(app: gui.App,
     assert "ERROR:" in app.log_view.get("1.0", "end")
 
 
+def _ran_batch(app: gui.App, monkeypatch) -> list[dict]:
+    """Run the jobs the window kept and return what each one was converted with."""
+    seen: list[dict] = []
+
+    def fake_convert(*args, **kwargs):
+        seen.append(dict(kwargs, out=Path(args[1])))
+        return 0
+
+    handler = gui.attach_log_handler(app)
+    monkeypatch.setattr(gui, "convert", fake_convert)
+    try:
+        app._start_batch(app.jobs)
+        for _ in range(200):
+            app._drain()
+            if app._batch is None and seen:
+                break
+            time.sleep(0.05)
+    finally:
+        logging.getLogger("daisy2telmi").removeHandler(handler)
+    return seen
+
+
+def test_a_job_added_while_sending_to_a_card_runs_onto_that_card(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A job kept while the window was set to Send to a card is a job for that card: the
+    batch looks the card up again when it runs, and writes the story onto it."""
+    card = tmp_path / "FLAM"
+    monkeypatch.setattr(gui.flam_device, "auto_mount", lambda: [card])
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.format_var.set("flam-pk")
+    app.archive_box.set(app.t("fmt_send_flam"))
+    app._choose_archive()
+    app._add_job()
+    assert app.jobs[0].install_on == "flam", "the job kept the card the window was sending to"
+
+    seen = _ran_batch(app, monkeypatch)
+    shown = app.log_view.get("1.0", "end")
+    assert len(seen) == 1
+    assert seen[0]["install"] == card, "the batch wrote onto the card it found"
+    assert seen[0]["install_on"] == "flam"
+    assert "--install-flam" in shown, "and the journal names the card it was written for"
+
+
+def test_a_job_kept_for_a_card_that_is_not_in_the_machine_does_not_stop_the_batch(
+    app: gui.App, tmp_path, monkeypatch
+) -> None:
+    """The card a job was kept for can be gone by the time the batch runs. The story is
+    not written somewhere else instead."""
+    monkeypatch.setattr(gui.flam_device, "find_mounts", lambda: [])
+    monkeypatch.setattr(gui.flam_device, "auto_mount", lambda: [])
+    app.jobs.append(jobs.Job(pack=tmp_path / "pack.zip", out=tmp_path / "first", install_on="flam"))
+    app.jobs.append(jobs.Job(pack=tmp_path / "pack.zip", out=tmp_path / "second"))
+
+    seen = _ran_batch(app, monkeypatch)
+    assert [one["out"] for one in seen] == [tmp_path / "second"], "the job that could run still ran"
+    assert app.t("flam_not_mounted") in app.log_view.get("1.0", "end")
+    assert app.save_button.instate(["!disabled"]), "the bar stopped turning"
+
+
+def test_a_kept_job_runs_with_the_cover_choices_it_was_kept_with(app: gui.App, tmp_path, monkeypatch) -> None:
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app.options["cover_scenes"] = True
+    app.cover_original_var.set(True)
+    app.cover_audio_original_var.set(True)
+    app._add_job()
+
+    seen = _ran_batch(app, monkeypatch)
+    assert seen[0]["cover_scenes"] is True
+    assert seen[0]["cover_original"] is True, "the cover the job was kept to keep is kept"
+    assert seen[0]["cover_audio_original"] is True
+
+
 def test_the_jobs_list_is_written_to_a_file_and_read_back(app: gui.App, tmp_path, monkeypatch) -> None:
     _keep_two_jobs(app, tmp_path)
     monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path))

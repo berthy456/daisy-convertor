@@ -7,6 +7,7 @@ import builtins
 import json
 import os
 import re
+import subprocess
 import symtable
 import tempfile
 from pathlib import Path
@@ -165,6 +166,29 @@ def test_each_cover_tried_from_one_crop_is_kept_under_its_own_name(tmp_path) -> 
     assert first.name == f"cover{ombres.SUFFIX}.png"
     assert second.name == f"cover{ombres.SUFFIX}2.png"
     assert again == second, "a run over a cover already drawn does not stack another behind it"
+
+
+def test_the_cover_environment_is_not_built_from_a_speech_one(monkeypatch, tmp_path) -> None:
+    """The cover models get an environment of their own. The interpreter the app built
+    for a speech engine, which the window keeps in the options, is not the Python this
+    one is built from."""
+    started: list[list[str]] = []
+    speech = tmp_path / "piper"
+
+    def fake_run(argv, **kwargs):
+        started.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(tts.settings, "speech_env", lambda engine: speech)
+    monkeypatch.setattr(tts.subprocess, "run", fake_run)
+    monkeypatch.setattr(tts, "_stream", lambda exe, args, label: started.append([exe, *args]))
+    monkeypatch.setattr(tts, "_bounded", lambda python, maximum: "/usr/bin/python3")
+    monkeypatch.setattr(ombres, "models", lambda: tmp_path / "models")
+
+    exe = ombres.install(str(speech / "bin/python"))
+
+    assert started[0] == ["/usr/bin/python3", "-m", "venv", str(ombres.env())]
+    assert exe == str(ombres.env() / "bin/python")
 
 
 def test_the_cover_tools_refuse_to_draw_before_they_are_installed(monkeypatch) -> None:

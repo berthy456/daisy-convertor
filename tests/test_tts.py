@@ -217,6 +217,57 @@ def test_an_install_with_no_python_named_makes_an_environment_of_its_own(
     assert exe == str(env / "bin/python")
 
 
+def test_an_engine_does_not_install_into_the_environment_another_one_was_built_in(
+    tmp_path, monkeypatch
+) -> None:
+    """The interpreter the app built for one engine is not a Python to install the next
+    one into: Chatterbox and Coqui want different torch versions, and one environment
+    holding both spends the install arguing about it."""
+    started: list[list[str]] = []
+    piper, chatterbox = tmp_path / "piper", tmp_path / "chatterbox"
+
+    def fake_run(argv, **kwargs):
+        started.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def fake_popen(argv, **kwargs):
+        started.append(argv)
+        return _SilentProcess()
+
+    monkeypatch.setattr(tts.subprocess, "run", fake_run)
+    monkeypatch.setattr(tts.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(
+        tts.settings, "speech_env", lambda engine: piper if engine == tts.PIPER else chatterbox
+    )
+    monkeypatch.setattr(tts, "_python", lambda python=None: python or "/usr/bin/python3")
+    monkeypatch.setattr(tts, "install_voices", lambda exe, lang=None: [])
+
+    built = tts.install_engine(tts.PIPER)
+    started.clear()
+    exe = tts.install_engine(tts.CHATTERBOX, built)
+
+    assert exe == str(chatterbox / "bin/python"), "the second engine gets an environment of its own"
+    assert started[0] == ["/usr/bin/python3", "-m", "venv", str(chatterbox)]
+
+
+def test_a_python_the_user_named_is_still_the_one_engines_install_into(tmp_path, monkeypatch) -> None:
+    """The rule is about the environments the app made for itself, not about every path
+    the options name: a Python the user points at is used exactly where they put it."""
+    started: list[list[str]] = []
+
+    def fake_popen(argv, **kwargs):
+        started.append(argv)
+        return _SilentProcess()
+
+    monkeypatch.setattr(tts.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(tts, "_python", lambda python=None: python or "/usr/bin/python3")
+    monkeypatch.setattr(tts, "install_voices", lambda exe, lang=None: [])
+
+    assert tts.install_engine(tts.CHATTERBOX, "/opt/python") == "/opt/python"
+    assert all(argv[0] == "/opt/python" for argv in started), "every install runs the Python they named"
+    assert not any("venv" in argv for argv in started), "and no environment of the app's own is built"
+
+
 def test_a_torch_engine_gets_its_torch_from_the_cpu_index_first(monkeypatch) -> None:
     """On Linux the PyPI torch drags the CUDA libraries and triton with it: over a
     gigabyte, on a machine that is going to speak on the CPU."""
@@ -1279,3 +1330,24 @@ def test_an_environment_is_not_made_with_a_python_that_cannot_start(tmp_path, mo
     monkeypatch.setattr(tts, "_python", lambda python=None: "/usr/bin/python3")
     with pytest.raises(tts.TtsError, match="does not start"):
         tts.make_env(env, "Lunii cover")
+
+
+def test_an_environment_is_not_made_from_one_the_app_already_made(tmp_path, monkeypatch) -> None:
+    """The cover environment and the speech environments are each their own: an
+    interpreter from one of them is not the Python the next one is built from."""
+    started: list[list[str]] = []
+    speech, cover = tmp_path / "piper", tmp_path / "ombres"
+
+    def fake_run(argv, **kwargs):
+        started.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(tts.subprocess, "run", fake_run)
+    monkeypatch.setattr(tts.settings, "speech_env", lambda engine: speech)
+    monkeypatch.setattr(tts, "_python", lambda python=None: python or "/usr/bin/python3")
+    monkeypatch.setattr(tts, "_bounded", lambda python, maximum: python or "/usr/bin/python3")
+
+    exe = tts.make_env(cover, "Lunii cover", str(speech / "bin/python"), (3, 14))
+
+    assert started[0] == ["/usr/bin/python3", "-m", "venv", str(cover)], "the machine's Python builds it"
+    assert exe == str(cover / "bin/python")

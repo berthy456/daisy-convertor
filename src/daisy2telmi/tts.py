@@ -461,6 +461,20 @@ def _pythons(python: str | None = None) -> list[str]:
     return found
 
 
+def _own(exe: str | None) -> bool:
+    """Whether `exe` is the interpreter of an environment the app made for itself.
+
+    Each of those is one use's own: one per speech engine, and one for the cover
+    models. Handing one to the step that builds or fills another puts two uses in one
+    environment, which is what splitting them was for.
+    """
+    if not exe:
+        return False
+    made = {os.path.realpath(speech_python(settings.cover_env()))}
+    made |= {os.path.realpath(speech_python(settings.speech_env(name))) for name in PACKAGES}
+    return os.path.realpath(exe) in made
+
+
 def _speak_script(engine: str) -> Path:
     """The helper a Python outside the app runs to speak a whole batch.
 
@@ -574,7 +588,13 @@ def make_env(env: Path, label: str, python: str | None = None, maximum: tuple[in
 
     `maximum` is the newest Python the thing being installed runs on, so the
     environment is not built with an interpreter its packages refuse.
+
+    A Python the app built for another use is not a base: it is one environment's
+    interpreter, and building a second one from it puts two uses in one place.
     """
+    if _own(python):
+        log.info("%s: %s is an environment the app made for another use", label, python)
+        python = None
     exe = speech_python(env)
     if os.path.exists(exe):
         if _has_pip(exe):
@@ -754,6 +774,9 @@ def install_engine(engine: str, python: str | None = None, lang: str | None = No
     package = PACKAGES.get(engine)
     if package is None:
         raise TtsError(f"{LABELS.get(engine, engine)} is not something the app can install")
+    if _own(python):
+        log.info("%s: %s is an environment the app made for another use", LABELS[engine], python)
+        python = None
     exe = _python(python) if python else make_speech_env(engine)
     if not exe:
         raise TtsError(

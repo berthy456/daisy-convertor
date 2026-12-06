@@ -20,7 +20,9 @@ const INVENTORY = [128, 128];
 const EMPTY_SIDE = 8;
 
 const UNTITLED = "Histoire";
-const SELECTOR = "carousel";
+// A Telmi plays every option of an action full-screen, one at a time; the Flam's
+// carousel shrinks them to vignettes, so a choice keeps the Telmi's own picture.
+const SELECTOR = "image";
 const INFO_ID = "000000";
 const VERSION = new TextEncoder().encode("1");
 const TITLE_SOUND = "title.mp3";

@@ -193,9 +193,16 @@ def test_the_graph_is_one_lua_table_the_launcher_returns(tmp_path, story) -> Non
     body = _graph(flam_pk.write_pack(story))
     assert body.startswith(flam_pk.NODES_LUA_HEADER + "{\n")
     assert body.endswith("\n")
-    for key in ("meta = {", "totalChapters = ", "start = {", "stages = {", "actions = {", 'selector = "carousel"'):
+    for key in ("meta = {", "totalChapters = ", "start = {", "stages = {", "actions = {", "selector = "):
         assert key in body
     assert '": ' not in body
+
+
+def test_a_choice_shows_its_options_one_at_a_time_like_a_telmi(tmp_path, story) -> None:
+    """A Telmi plays every option of an action full-screen, one at a time, each with its
+    own picture. The Flam's carousel shrinks them to vignettes, so the pack asks the
+    launcher for the full-screen choice."""
+    assert 'selector = "image"' in _graph(flam_pk.write_pack(story))
 
 
 def test_the_chapters_are_counted_along_the_longest_run(tmp_path, story) -> None:

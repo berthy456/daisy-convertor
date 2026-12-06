@@ -74,7 +74,9 @@ FONT_MAP = {
 LABEL_MAX = 40
 
 UNTITLED = "Histoire"
-SELECTOR = "carousel"
+# A Telmi plays every option of an action full-screen, one at a time; the Flam's
+# carousel shrinks them to vignettes, so a choice keeps the Telmi's own picture.
+SELECTOR = "image"
 INFO_ID = "000000"
 VERSION = b"1"
 TITLE_SOUND = "title.mp3"

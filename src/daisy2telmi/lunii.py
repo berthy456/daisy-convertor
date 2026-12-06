@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import zipfile
 from pathlib import Path
 from typing import Mapping
 from uuid import UUID, uuid5
+
+log = logging.getLogger(__name__)
 
 IMAGE_EXTS = (".png", ".bmp", ".jpg", ".jpeg", ".gif", ".webp")
 AUDIO_EXTS = (".mp3", ".ogg", ".wav", ".flac", ".m4a", ".aac")
@@ -81,6 +84,15 @@ def build_story_json(
     actions = nodes.get("actions") or {}
     if not stages or not actions:
         raise LuniiError("nodes.json has no stages or actions")
+
+    listed = nodes.get("inventory") or ()
+    changed = sum(1 for stage in stages.values() if stage.get("items"))
+    if listed or changed:
+        log.warning(
+            "a Lunii card has no inventory: %d item(s) and %d stage(s) that change them are not written",
+            len(listed),
+            changed,
+        )
 
     # Deterministic, so converting the same story twice writes the same archive.
     stage_uuids = {key: str(uuid5(story_uuid, f"stage:{key}")) for key in stages}

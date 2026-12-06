@@ -76,6 +76,25 @@ def test_the_two_archives_describe_the_same_story(story) -> None:
     assert len(story_json["actionNodes"][0]["options"]) == 3
 
 
+def test_the_items_a_story_lists_stop_at_the_lunii_export(story, caplog) -> None:
+    """A Lunii card has no inventory, so the items a Telmi story carries cannot travel to
+    one — nor the pictures that draw them. The export says so, rather than letting them
+    vanish between the two formats without a word."""
+    _, nodes = read(story)
+    nodes["inventory"] = [{"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "i0.png"}]
+    nodes["stages"]["s0"]["items"] = [{"type": 1, "item": 0, "number": 2}]
+    (story / "images" / "i0.png").write_bytes(PNG)
+    (story / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        story_json, assets = build_story_json(*read(story), story)
+
+    assert "inventory" not in story_json
+    assert all("inventory" not in node and "items" not in node for node in story_json["stageNodes"])
+    assert not any(source.name == "i0.png" for source in assets.values())
+    assert "a Lunii card has no inventory: 1 item(s) and 1 stage(s)" in caplog.text
+
+
 def test_converting_twice_writes_the_same_archive(story) -> None:
     metadata, nodes = read(story)
     first, _ = build_story_json(metadata, nodes, story)

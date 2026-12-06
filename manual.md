@@ -121,6 +121,8 @@ Each archive carries the format it holds in its name. The two `.pk` archives kee
 
 For the story formats the Telmi story folder is always written as well; the archive is made from it. The `mp3`, `daisy2` and `daisy3` packs have no story folder: what the tool writes is the archive.
 
+A story that lists its own items keeps them where a player can show them: the Telmi folder and the Flam pack. A Lunii card has no inventory, so `lunii` and `lunii-pk` write no items, no operations on them and none of their pictures, and say how many were left out.
+
 ### Telmi story folder
 
 ```

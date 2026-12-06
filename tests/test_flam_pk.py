@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import detector, flam_pk, images, lif, lua_table, mp3map, story_reader
+from daisy2telmi import detector, flam_device, flam_pk, images, lif, lua_table, mp3map, story_reader
 from daisy2telmi.detector import DaisyPackError
 from daisy2telmi.extractor import AudioSegment, Book, Chapter, ItemOp
 from daisy2telmi.flam_device import story_folder
@@ -53,6 +53,32 @@ def _graph(pk_path: Path) -> str:
 
 def _body(files: dict[str, bytes]) -> str:
     return files["script/nodes.lua"].decode("utf-8")
+
+
+SERIAL = "0123456789abcd"
+KEY = bytes(range(16))
+IV = bytes(range(16, 32))
+
+
+def _device() -> flam_device.Device:
+    return flam_device.Device("2.4.2", bytes.fromhex(SERIAL), KEY, IV)
+
+
+def _card(tmp_path: Path) -> Path:
+    """A mounted Flam, holding the same keys `_device` writes with."""
+    root = tmp_path / "FLAM"
+    (root / flam_device.STORIES_DIR).mkdir(parents=True)
+    (root / "etc" / "library").mkdir(parents=True)
+    serial = SERIAL.encode("ascii")
+    field = bytearray(flam_device.MDF_MIN_LEN)
+    field[0:2] = flam_device.MDF_HEADER
+    field[flam_device.MDF_VERSION_START : flam_device.MDF_SERIAL_OFFSET] = b"main: 2.4.2-1199".ljust(48, b"\x00")
+    start = flam_device.MDF_SERIAL_OFFSET
+    field[start : start + flam_device.MDF_SERIAL_FIELD_LEN] = serial.ljust(24, b"\x00")
+    field[flam_device.MDF_KEY_OFFSET : flam_device.MDF_KEY_OFFSET + 16] = KEY
+    field[flam_device.MDF_IV_OFFSET : flam_device.MDF_IV_OFFSET + 16] = IV
+    (root / flam_device.MDF_FILE).write_bytes(bytes(field))
+    return root
 
 
 @pytest.fixture()
@@ -597,3 +623,31 @@ def test_a_pk_holding_nothing_the_launcher_reads_is_refused(tmp_path) -> None:
     with pytest.raises(DaisyPackError, match="no table of contents"):
         with detector.open_pack(archive):
             pass
+
+
+# Writing the pack onto the card.
+
+
+def test_the_items_a_story_lists_reach_the_card_with_their_pictures(tmp_path, story) -> None:
+    """The story the launcher lists is the story the pack was read back as.
+
+    The graph is written whole, ciphered as the device reads it, and the picture an item
+    names is written unciphered beside it: an install that dropped either would leave a
+    story on the card that lists an item the launcher cannot draw.
+    """
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["inventory"] = [{"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "m0.png"}]
+    nodes["stages"]["m0"]["items"] = [{"type": 1, "item": 0, "number": 2}]
+    _rewrite(story, "nodes.json", nodes)
+    archive = flam_pk.write_pack(story)
+    files = _pack_of(archive)
+    with detector.open_pack(archive) as pack:
+        book = story_reader.read_story(pack)
+    icon = book.inventory[0].image
+    card = _card(tmp_path)
+
+    folder = flam_device.install(archive, _device(), card)
+
+    assert (folder / "script" / "nodes.lsf").read_bytes() == _device().encrypt(files["script/nodes.lua"])
+    assert (folder / "img" / icon.name).read_bytes() == files[f"img/{icon.name}"]
+    assert flam_device.read_index(card) == [story_folder(files["uuid.bin"])]

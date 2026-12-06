@@ -974,7 +974,8 @@ def write_cover(
     `grounds` is one picture per card, for a story that carries a picture of its own
     for each part: that card is drawn over its own picture, cropped to the same size
     the same way. `source` still gives the title image and the cover, and a card with
-    no picture of its own falls back to it.
+    no picture of its own falls back to it. Such a part gets its picture a second time,
+    unlettered, as `images/s<k>.png` — the one its own stage shows while it plays.
     """
     ffmpeg = require_ffmpeg()
     images = out_dir / "images"
@@ -1033,10 +1034,14 @@ def write_cover(
                 )
             )
             _overlay(ffmpeg, ground, layer, images / f"m{index}.png", 0, 0)
+            if own[index] is not None:
+                shutil.copyfile(ground, images / f"s{index}.png")
             if style == "bw":
                 # Flattened last, once the compositing is done, so a card cannot
                 # pick up a grey the screen lacks where two layers meet.
                 _flatten(ffmpeg, images / f"m{index}.png", negative)
+                if own[index] is not None:
+                    _flatten(ffmpeg, images / f"s{index}.png", negative)
         if style == "bw":
             _flatten(ffmpeg, base, negative)
             _flatten(ffmpeg, square, negative)

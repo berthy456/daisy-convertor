@@ -280,6 +280,32 @@ def test_a_story_without_a_cover_keeps_its_chapter_pictures(tmp_path, story) -> 
     assert {f"img/m{k}.lif" for k in range(CHAPTERS)} <= set(files)
 
 
+def test_a_chapter_plays_over_the_picture_it_brought(tmp_path, story) -> None:
+    """A part that came with its own illustration keeps it: the pack draws that picture
+    beside the card, and the stage that plays the audio names it instead of the card, so
+    the launcher shows it across the whole time the part is heard."""
+    picture = images.placeholder_png(320, 212)
+    for k in range(CHAPTERS):
+        (story / "images" / f"s{k}.png").write_bytes(picture)
+    _rewrite(
+        story,
+        "nodes.json",
+        build_nodes(
+            [f"s{k}" for k in range(CHAPTERS)],
+            [f"c{k}.mp3" for k in range(CHAPTERS)],
+            False,
+            [f"s{k}.png" for k in range(CHAPTERS)],
+        ),
+    )
+
+    files = _pack_of(flam_pk.write_pack(story))
+    assert {f"img/s{k}.lif" for k in range(CHAPTERS)} <= set(files)
+    body = _body(files)
+    for k in range(CHAPTERS):
+        assert f'image = "s{k}.lif"' in body, f"stage s{k} shows its own picture"
+        assert f'image = "m{k}.lif"' in body, "the card keeps its lettered one"
+
+
 def test_a_16_bit_grey_picture_keeps_its_high_byte(tmp_path) -> None:
     """Pillow saturates a 16-bit grey image at 255; the launcher keeps its high byte."""
     path = tmp_path / "grey.png"

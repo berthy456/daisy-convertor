@@ -149,6 +149,46 @@ def test_a_chapter_plays_over_the_plain_cover(tmp_path, monkeypatch) -> None:
     assert (out / "images" / "play.png").is_file()
 
 
+def test_a_part_that_brought_its_own_picture_plays_over_it(tmp_path, monkeypatch) -> None:
+    """A story pack carries an illustration for each of its parts. The card letters the
+    chapter number over it and the story waits there; the stage that plays the audio
+    names the same picture unlettered, so the illustration is on screen while the part
+    is heard, exactly as the pack it came from shows it."""
+    from daisy2telmi import audio, images
+    from daisy2telmi.extractor import AudioSegment
+
+    def draw(source, out_dir, labels, texts, *args):
+        (out_dir / "images").mkdir(parents=True, exist_ok=True)
+        for index, ground in enumerate(args[-1]):
+            if ground is not None:
+                (out_dir / "images" / f"s{index}.png").write_bytes(b"own")
+        (out_dir / "images" / images.PLAY_IMAGE).write_bytes(b"cover")
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(images, "write_cover", draw)
+
+    own = tmp_path / "own.png"
+    own.write_bytes(b"x")
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), image=own),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),)),
+            )
+        ),
+        out,
+        Announce(mode="off"),
+        pictures=[own, None],
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["s0.png", "play.png"]
+    assert (out / "images" / "s0.png").is_file()
+    assert validate_nodes(nodes) == []
+
+
 def test_a_card_with_its_osd_switched_off_is_the_plain_cover(tmp_path, monkeypatch) -> None:
     """Nothing lettered tells two cards apart when the OSD is off: the number was
     the only difference between cards drawn from one picture."""

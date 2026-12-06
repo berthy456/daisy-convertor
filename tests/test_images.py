@@ -409,6 +409,29 @@ def test_write_cover_draws_each_card_over_the_picture_it_carries(tmp_path: Path)
 
 
 @NO_FFMPEG
+def test_a_part_that_carries_its_own_picture_gets_it_unlettered(tmp_path: Path) -> None:
+    """The card is the picture with its number laid over it, and the story waits on it.
+    The part itself plays over the same picture with nothing laid on it, so the
+    illustration is on screen for the whole time it is heard."""
+    cover = _flat(tmp_path / "cover.png", (200, 200, 200))
+    out = tmp_path / "story"
+
+    images.write_cover(
+        cover,
+        out,
+        [images.card_label("en", k + 1, 2) for k in range(2)],
+        ["", ""],
+        grounds=[_flat(tmp_path / "red.png", (255, 0, 0)), None],
+    )
+
+    own = _average(out / "images/s0.png")
+    assert own[0] > 150 and own[1] < 60 and own[2] < 60, "the part plays over its own picture"
+    assert (out / "images/s0.png").read_bytes() != (out / "images/m0.png").read_bytes(), "nothing lettered on it"
+    assert not (out / "images/s1.png").exists(), "a part with no picture of its own plays over the cover"
+    assert _average(out / "images" / images.PLAY_IMAGE) == (200, 200, 200), "the cover is still there for those parts"
+
+
+@NO_FFMPEG
 def test_write_cover_draws_the_title_from_the_first_card_picture(tmp_path: Path) -> None:
     out = tmp_path / "story"
 

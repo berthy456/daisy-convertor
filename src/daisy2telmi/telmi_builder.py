@@ -786,8 +786,12 @@ def build_story(
         # is the whole cover, centred, at the size the player that carries it uses.
         crop, view, contrast, luminosity = "center", None, 1.0, 1.0
 
-    def draw(target: Path, style: str) -> None:
-        """The title image, the cover and every card, at one player's sizes."""
+    def draw(target: Path, style: str) -> bool:
+        """The title image, the cover and every card, at one player's sizes.
+
+        True when the pictures came out of the story's own artwork, which is when a
+        part that brought a picture of its own also gets it unlettered.
+        """
         scene, cover_size = images.screen(player)
         # A four-grey card is the Lunii's, and carries its number alone.
         cards = [str(k + 1) for k in range(count)] if style == "bw" else labels
@@ -820,7 +824,7 @@ def build_story(
                     title_at,
                     grounds,
                 )
-                return
+                return True
             except images.ImageError as exc:
                 # The audio is already rendered by now, and a picture the machine
                 # cannot read is no reason to throw it away: the cards fall back to
@@ -849,6 +853,7 @@ def build_story(
         (target / "images" / images.PLAY_IMAGE).write_bytes(
             images.placeholder_png(*scene, style=style, negative=grey)
         )
+        return False
 
     def draw_captions(target: Path, style: str) -> None:
         """One picture per part: its whole sentence, on the card's own ground."""
@@ -865,7 +870,7 @@ def build_story(
         "" if cover is None else f" from the cover {cover.name}",
         f", {own} of them over the story's own picture" if own else "",
     )
-    draw(out_dir, "colour")
+    drew_cover = draw(out_dir, "colour")
     if captions:
         log.info("drawing %d sentence picture(s) for the %s screen", sum(captioned), player)
         draw_captions(out_dir, "colour")
@@ -874,6 +879,14 @@ def build_story(
         draw(lunii_dir, "bw")
 
     metadata = build_metadata(book)
+    # The picture a part plays over: its own words when they are drawn on screen, its
+    # own picture when it brought one, and the cover for the parts that brought none.
+    chapter_images = [
+        f"s{k}.png"
+        if shown or (drew_cover and k < len(grounds) and grounds[k] is not None)
+        else images.PLAY_IMAGE
+        for k, shown in enumerate(captioned)
+    ]
     (out_dir / "metadata.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -883,7 +896,7 @@ def build_story(
                 chapter_names,
                 cards,
                 [not stop for stop in pauses],
-                [f"s{k}.png" if shown else images.PLAY_IMAGE for k, shown in enumerate(captioned)],
+                chapter_images,
                 book.inventory,
                 [chapter.items for chapter in book.chapters],
                 [chapter.inventory_reset for chapter in book.chapters],

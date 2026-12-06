@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DRAWS, FILLS, FLATTENS, StubCanvas, installCanvasStub } from "./canvas-stub.mjs";
+import { DRAWS, FILLS, FLATTENS, TEXTS, StubCanvas, installCanvasStub } from "./canvas-stub.mjs";
 
 const {
   CARD_NUMBER_PLACE,
@@ -56,6 +56,22 @@ test("a Lunii card is flattened, a colour card is left alone", async () => {
   FLATTENS.length = 0;
   await cardPng("Chapter 1/6", "once upon a time");
   assert.deepEqual(FLATTENS, [], "a Telmi card keeps its colour");
+});
+
+test("a Lunii card with no number paints no ground behind it", async () => {
+  installCanvasStub();
+
+  FILLS.length = 0;
+  TEXTS.length = 0;
+  await cardPng("", "il etait une fois", null, "center", 320, 240, "bw");
+  assert.deepEqual(FILLS, [[0, 0, 320, 240, 320, 240]], "the ground behind a number is painted only for a number");
+  assert.deepEqual(TEXTS, [], "and a card lettered with nothing writes nothing on it");
+
+  FILLS.length = 0;
+  await cardPng("7", "il etait une fois", null, "center", 320, 240, "bw");
+  assert.equal(FILLS.length, 2, "a card that carries its number paints the ground behind it");
+  assert.equal(FILLS[1][0], 0, "as wide as the screen");
+  assert.equal(FILLS[1][2], 320);
 });
 
 test("the crop preview is drawn in the card's own colours", async () => {

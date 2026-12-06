@@ -507,6 +507,9 @@ export function cardLettering(
   ctx.lineJoin = "round";
   ctx.miterLimit = 2;
   if (style === "bw") {
+    // The ground is painted as wide as the number it carries: a card lettered with
+    // nothing carries no ground either, and its cover keeps the screen.
+    if (!label) return;
     // The Lunii screen sits behind a plastic window, so nothing drawn small is
     // readable there: the card carries the number alone. It is sized as a
     // three-digit number, so every card of a story carries a number of the same

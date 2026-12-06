@@ -317,7 +317,10 @@ def _lettering(
     drawn = ImageDraw.Draw(canvas)
     margin = _layout(width)[0]
     if style == "bw":
-        _number_card(drawn, label, width, height, palette)
+        # The ground is painted as wide as the number it carries: a card lettered
+        # with nothing carries no ground either, and its cover keeps the screen.
+        if label:
+            _number_card(drawn, label, width, height, palette)
         return canvas
 
     def line(content: str, place: str, size: int, span: tuple[int, int] | None = None) -> None:

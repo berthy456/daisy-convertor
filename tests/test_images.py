@@ -822,6 +822,13 @@ def test_a_four_grey_card_carries_its_number_alone() -> None:
     assert _ink(bare, (0, 0, 0)) == number, "the card draws no opening words"
 
 
+def test_a_four_grey_card_with_no_number_carries_no_strip() -> None:
+    """The strip behind a Lunii number is only as wide as the number: a card lettered
+    with nothing has no strip, and its cover keeps the whole screen."""
+    layer = _layer(images.card_layer_png("", "", 320, 240, style="bw"))
+    assert layer.getextrema()[3] == (0, 0), "a card with no number still paints its strip"
+
+
 def test_a_three_digit_number_fills_a_lunii_screen() -> None:
     """The Lunii screen sits behind a plastic window, so its number is as big as it gets."""
     one = _ink(_layer(images.card_layer_png("7", "", 320, 240, style="bw")), (0, 0, 0))

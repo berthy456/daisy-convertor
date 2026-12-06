@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-06. Version 1.8.5. `main` is at `a19dc80` with these notes on top of it, `origin/main` at `3ee1fe4`: twenty-two commits are local and unpushed, waiting on a card test.
+State as of 2026-12-06. Version 1.8.5. `main` is at `c53cb39` with these notes on top of it, `origin/main` at `3ee1fe4`: twenty-four commits are local and unpushed, waiting on a card test.
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ State as of 2026-12-06. Version 1.8.5. `main` is at `a19dc80` with these notes o
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1422 pass + 11 skip in the `gate` container with the GUI file (352 s), 1096 pass + 3 skip without it on this Mac (224 s) |
+| Python tests | 1424 pass + 11 skip in the `gate` container with the GUI file (350 s), 1098 pass + 3 skip without it on this Mac (223 s) |
 | Browser tests | 327: 326 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
@@ -95,14 +95,16 @@ The inventory is the Telmi story's list of items the player collects, and the op
 | :--- | :--- |
 | `tests/test_story_reader.py:302` | a read-back story keeps its items, their numbers, its icon file and the stage's reset |
 | `tests/test_story_reader.py:322` | a story with no inventory carries none, and no part carries operations |
-| `tests/test_telmi_builder.py:137` | a story with no inventory says nothing about one — no `inventory` key, no `items`, no `inventoryReset` |
-| `tests/test_telmi_builder.py:143` | the list, its icons and its operations are written out |
-| `tests/test_telmi_builder.py:160` | a whole conversion keeps the list and renames the icons `i0.png`, `i1.png` |
-| `tests/test_flam_pk.py:311` | the inventory crosses into the `.plain.pk` with its `.lif` icon |
-| `tests/test_flam_pk.py:330` | an `inventory` that is not a list is refused |
-| `tests/test_flam_pk.py:338` | an inventory operation that is not one is refused |
-| `tests/test_flam_pk.py:476` | the inventory reads back out of the Flam pack, icon and reset included |
-| `tests/test_lua_table.py:114` | an inventory survives the Lua table the Flam launcher returns |
+| `tests/test_telmi_builder.py:246` | a story with no inventory says nothing about one — no `inventory` key, no `items`, no `inventoryReset` |
+| `tests/test_telmi_builder.py:252` | the list, its icons and its operations are written out |
+| `tests/test_telmi_builder.py:269` | a whole conversion keeps the list and renames the icons `i0.png`, `i1.png` |
+| `tests/test_flam_pk.py:404` | the inventory crosses into the `.plain.pk` with its `.lif` icon |
+| `tests/test_flam_pk.py:423` | an `inventory` that is not a list is refused |
+| `tests/test_flam_pk.py:431` | an inventory operation that is not one is refused |
+| `tests/test_flam_pk.py:569` | the inventory reads back out of the Flam pack, icon and reset included |
+| `tests/test_flam_pk.py:631` | the install onto a card writes the graph whole and the item's picture unciphered, and the story joins the card's list |
+| `tests/test_lunii.py:79` | the Lunii export carries no inventory, and says how many items and stages it dropped |
+| `tests/test_lua_table.py:108` | an inventory survives the Lua table the Flam launcher returns |
 | `tests/web/converter.test.mjs:521` | web: no inventory, nothing said about one |
 | `tests/web/converter.test.mjs:533` | web: the inventory reads back with its parts |
 | `tests/web/converter.test.mjs:562` | web: the inventory and its icons are written back |
@@ -114,8 +116,8 @@ The inventory is the Telmi story's list of items the player collects, and the op
 
 - **No GUI test names the inventory**: `grep inventory tests/test_gui.py` is empty. The window carries it through the read-back (task #371) without showing it, so nothing proves the window still converts a story with its items intact.
 - **No CLI test file exists at all** (`tests/test_cli.py` is absent). The CLI's inventory path is only reached through `tests/test_integration.py`.
-- **The card installs say nothing about it**: no test asserts that a story installed with `--install-flam` or `--install-lunii` still lists its items on the card. The installed folder is copied from the pack, so it travels — unproven.
-- **The other writers carry no inventory** — `lunii_pk.py`, `playlist.py`, `merlin.py` and `daisy_writer.py` hold zero hits. Those machines have no inventory concept, so this is a decision to keep, not a gap to fill.
+- **Only the Flam install is proven to carry it**: `tests/test_flam_pk.py:631` writes a real `.plain.pk` onto a fake card and checks the ciphered graph and the item's unciphered picture both arrive, with the story listed. The Lunii card has no inventory to carry, and the Merlin export is a playlist of sound with no story graph at all.
+- **The other writers carry no inventory** — `lunii_pk.py`, `playlist.py`, `merlin.py` and `daisy_writer.py` hold zero hits. Those machines have no inventory concept, so this is a decision to keep, not a gap to fill. `src/daisy2telmi/lunii.py:92` now says out loud how many items and stages the Lunii export dropped, instead of letting them vanish between the two formats.
 
 ## 3. Running the suites
 
@@ -314,6 +316,15 @@ Asked 2026-12-06, written locally, not pushed.
 - Proven in `gate`, with screenshots of the card open, of **Advanced** folded, and of the red **No Français voice installed** line beside the voice box. No `web/` counterpart: the TTS Engine and Voice comboboxes are a documented parity exception (`§4`).
 - Open: the engine is now out of sight until **Advanced** is opened. If it has to stay readable with the Audio card shut, it goes back to the card's title band.
 
+### The inventory onto the card (#26)
+
+Written 2026-12-06, locally, not pushed.
+
+- `tests/test_flam_pk.py:631` installs a real `.plain.pk` onto a fake card. The story is read back out of the pack first, so the item and the picture its icon names come from the reader rather than from the test. The card then holds `script/nodes.lsf` byte for byte equal to the pack's graph ciphered with the device's own keys, `img/m0_inv.lif` unciphered beside it, and the story's uuid in `etc/library/list`. Dropping either file from `flam_device._plan` fails the test.
+- The Lunii export said nothing about what it drops. `lunii.build_story_json` reads `stages` and `actions` only, so a story converted for a Lunii lost its inventory and its icons between the two formats without a word. `src/daisy2telmi/lunii.py:92` now warns with the count, and `tests/test_lunii.py:79` pins both halves: nothing lands in `story.json` or among the assets, and the words are said.
+- A Flam card cannot be read back by this converter at all: `aes.py` is an encryptor and never a decryptor, so `story_reader` reads a pack or an unpacked story folder, never a card's ciphered `str/<uuid>`. That is why the test compares the card against the pack instead of reading the card.
+- Open: the web page writes the same two Lunii archives (`web/lunii.js`) and still says nothing about the items it drops. A matching notice there is words in ten languages, so it waits for the user's call, like the cover ticks.
+
 ### One copy of the Chinese font (#8)
 
 Every file in `web/fonts/` is a byte-identical copy of one in `src/daisy2telmi/assets/` — `Arimo.ttf`, `NotoSansArabic.ttf`, `NotoSansSC-Regular.otf` (8 331 336 B) and their three `*-OFL.txt`: 9,5 MB tracked twice. The web page reads its copy through `web/fonts.js`, the app reads its own through `images.py:440` and bundles it. Deferred past the 1.8.5 test release on purpose, so a broken `@font-face` or a missing bundled asset could not land in the build being tested.
@@ -368,6 +379,7 @@ Open in other repositories, none open in `daisy-convertor`:
 | `9fee4c4` | a job kept in the jobs list carries the card the window was sending to, and the batch now passes the cover, cover-sound and scene choices it already wrote to the file; a job whose card is not in the machine is said so and the batch goes on |
 | `3c7e97f` | **Test the story** plays the pack it already built when nothing changed since the last test, the way **Save** already did |
 | `a19dc80` | **TTS Engine** and **Voice** moved into the Audio card's **Chapters cards** column, with the missing-voice line beside them; the engine choice and its handlers moved from the window to the audio page, and a shadowed duplicate `_show_voice_warning` went with them |
+| `c53cb39` | the Lunii export says how many items and stages it dropped instead of dropping them quietly, and a real `.plain.pk` installed onto a fake Flam card is proven to carry the story's graph and its item's picture, with the story listed |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 

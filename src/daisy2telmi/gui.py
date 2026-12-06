@@ -1335,36 +1335,16 @@ class App:
         for event in ("<Return>", "<FocusOut>"):
             self.seconds_box.bind(event, lambda _e: self._type_seconds())
 
-        # Every field on one grid: the label above its box, every box the same width,
-        # every button in the same column, so the whole card reads down one edge.
-        fields = ttk.Frame(audio.body)
-        fields.grid(row=0, column=0, sticky="nw")
-
-        # The engine and the voice it reads with are one answer, so they are asked on one
-        # line. The voice box itself is filled by the audio page below, which is what
-        # knows the voices this engine has.
-        self._label(fields, "speech_label").grid(row=0, column=0, sticky="w")
-        self.speech_box = ttk.Combobox(fields, values=self.engine_names(), state="readonly", width=FIELD_WIDTH)
-        self.speech_box.grid(row=1, column=0, sticky="w")
-        self.speech_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_engine())
-        self._label(fields, "opt_voice").grid(row=0, column=1, sticky="w", padx=(10, 0))
-        self.voice_box = ttk.Combobox(fields, values=[self.t("voice_default")], state="readonly", width=FIELD_WIDTH)
-        self.voice_box.set(self.t("voice_default"))
-        self.voice_box.grid(row=1, column=1, sticky="w", padx=(10, 0))
-        # A voice belongs to a language, so the box can hold nothing for the language this
-        # book is read in. The audio page writes that beside the box, before a run fails on it.
-        self.voice_warning = ttk.Label(fields, text="", style="Warn.TLabel")
-        self.voice_warning.grid(row=1, column=2, sticky="w", padx=(10, 0))
-        self._show_engines()
-
         self._show_announce()
 
-        # Everything else about the audio is two cards folded inside this one - what the
+        # Everything else about the audio is two columns folded inside this card - what the
         # chapter cards are read with, and what the book is read with - rather than a
-        # window that covers the screen it was opened from.
+        # window that covers the screen it was opened from. The engine the cards speak
+        # with, and the voice it reads with, are the first two rows of the column that
+        # uses them, so the card keeps in sight only what a card says out loud.
         audio.body.columnconfigure(0, weight=1)
         self.speech_frame = ttk.Frame(audio.body)
-        self.speech_frame.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self.speech_frame.grid(row=0, column=0, sticky="ew")
         # Without a weighted column of its own the frame is only as wide as what it holds,
         # and the two cards inside it would sit at their own widths instead of sharing the
         # card's width with each other.
@@ -1781,7 +1761,6 @@ class App:
             card.relabel()
         self._show_formats()
         self._show_save()
-        self._show_engines()
         self._show_announce()
         self._show_pause()
         self._show_cut()
@@ -3202,32 +3181,12 @@ class App:
         self._crop_cover = None
         self._show_crop()
 
-    def engine_names(self) -> list[str]:
-        """The engines this machine can speak with, plus automatic and silence."""
-        return [self.engine_name(name) for name in engine_keys()]
-
     def engine_name(self, key: str) -> str:
         if key == "auto":
             return self.t("engine_auto")
         if key == "off":
             return self.t("engine_off")
         return tts.LABELS.get(key, key)
-
-    def _show_engines(self) -> None:
-        """Refill the box in this language, and put it back on the chosen engine."""
-        names = self.engine_names()
-        self.speech_box.configure(values=names)
-        keys = engine_keys()
-        chosen = self.options["tts"]
-        self.speech_box.set(names[keys.index(chosen) if chosen in keys else 0])
-
-    def _choose_engine(self) -> None:
-        keys = engine_keys()
-        self.options["tts"] = keys[self.engine_names().index(self.speech_box.get())]
-        settings.save(self.options)
-        self.speech._show_engine()
-        if self.options["tts"] in tts.PACKAGES:
-            threading.Thread(target=self._engine_probe, args=(self.options["tts"],), daemon=True).start()
 
     def _engine_probe(self, engine: str) -> None:
         """Whether a Python on this machine already has the engine just picked.
@@ -5251,9 +5210,8 @@ class Speech(Settings):
     card and a chapter are read differently: one says a few words, the other is a page
     of prose, and each gets its own voice, reference clip, device, speed and
     expressiveness. Every reading box starts at "Same as the cards", so a book is read
-    with the cards' settings until one is changed. The cards' engine is named on the
-    Audio card itself, which is what the reading column follows until its own engine is
-    chosen here.
+    with the cards' settings until one is changed. Each column starts at the engine it
+    speaks with, so the reading column follows the cards' engine until its own is chosen.
 
     The voices are downloaded from here for the engine the cards speak with - a Piper
     voice, a Coqui model, Chatterbox's model; an engine is installed where it is chosen,
@@ -5287,9 +5245,6 @@ class Speech(Settings):
         self._probe = 0
         self._answered = 0
         self._spoken = ""
-        # Whether an engine has answered what voices it has: until it does, a voice box
-        # holding nothing is not a missing voice.
-        self._asked = False
 
         # One frame titled Advanced, with its own fold button. The two readings of the
         # same book still answer the same questions side by side, so they are read
@@ -5313,10 +5268,16 @@ class Speech(Settings):
         cards.columnconfigure(1, weight=1)
         reading.columnconfigure(1, weight=1)
 
-        # The cards' voice is filled from here but lives on the Audio card, beside the
-        # engine it belongs to, so it stays put when this page is built again.
-        self.voice_box = app.voice_box
+        # The engine the cards speak with, and the voice it reads with, head the column
+        # that uses them: the rest of the column configures this engine, and a voice
+        # belongs to an engine, so both are asked before anything they decide.
+        self.engine_keys = engine_keys()
+        self.engine_box = self._combo(cards, self.engine_keys, app.options["tts"])
         self.voice_keys: list[str | None] = [None]
+        self.voice_box = self._combo(cards, self.voice_keys, app.options["voice"])
+        # A voice belongs to a language, so the box can hold nothing for the language this
+        # book is read in. That is said beside the box, before a run fails on it.
+        self.voice_warning = ttk.Label(cards, text="", style="Warn.TLabel")
         self.speed_box = self._combo(cards, self.speed_keys, app.options["speed"], SPEED_KEYS)
         self.expression_keys = list(tts.EXPRESSIONS)
         self.expression_box = self._combo(cards, self.expression_keys, app.options["expression"], EXPRESSION_KEYS)
@@ -5335,13 +5296,15 @@ class Speech(Settings):
         self.try_button.pack(side="left", padx=(6, 0))
 
         # The language the book is read in is asked once, at the top of the window, so
-        # both cards start from it. The cards' voice is asked on the Audio card above,
-        # beside the engine it belongs to, so this column starts at the speed.
-        self._row(cards, "opt_speed", 1, self.speed_box)
-        self._row(cards, "opt_expression", 2, self.expression_box)
-        self._row(cards, "opt_device", 3, self.device_box)
-        self._row(cards, "opt_clip", 4, clip_row)
-        self._row(cards, "speech_try_label", 5, try_row)
+        # both columns start from it, and each one starts at the engine it speaks with.
+        self._row(cards, "speech_label", 1, self.engine_box)
+        self._row(cards, "opt_voice", 2, self.voice_box)
+        self.voice_warning.grid(row=2, column=2, sticky="w", padx=(10, 0))
+        self._row(cards, "opt_speed", 3, self.speed_box)
+        self._row(cards, "opt_expression", 4, self.expression_box)
+        self._row(cards, "opt_device", 5, self.device_box)
+        self._row(cards, "opt_clip", 6, clip_row)
+        self._row(cards, "speech_try_label", 7, try_row)
         # Fetched for the engine the cards speak with, so it sits in the cards' column:
         # a voice belongs to an engine, and this one is the engine named above.
         download_row = ttk.Frame(cards)
@@ -5351,7 +5314,7 @@ class Speech(Settings):
             download_row, text=app.t("speech_download"), command=self._download_voice
         )
         self.download_button.pack(side="left", padx=(6, 0))
-        self._row(cards, "speech_download_label", 6, download_row)
+        self._row(cards, "speech_download_label", 8, download_row)
 
         ttk.Label(reading, text=app.t("speech_read_hint"), style="Brand.TLabel", wraplength=420).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 8)
@@ -5398,6 +5361,7 @@ class Speech(Settings):
             self.read_device_box, self.read_clip_box,
         ):
             self._watch(box)
+        self.engine_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_engine())
         self.read_engine_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_read_engine())
         self._show_engine()
 
@@ -5408,8 +5372,20 @@ class Speech(Settings):
             box.bind(event, lambda _event: self._commit())
 
     def engine(self) -> str:
-        """The engine the Audio card chose: this page configures it, it does not pick it."""
+        """The engine the cards speak with, chosen at the head of this column."""
         return self.app.options["tts"]
+
+    def _choose_engine(self) -> None:
+        """The engine the cards speak with, and everything that follows from it.
+
+        The install is offered from here because this is where the engine is chosen, and
+        the voice lists are refilled here because a voice belongs to an engine.
+        """
+        self.app.options["tts"] = self._chosen(self.engine_box, self.engine_keys)
+        settings.save(self.app.options)
+        self._show_engine()
+        if self.app.options["tts"] in tts.PACKAGES:
+            threading.Thread(target=self.app._engine_probe, args=(self.app.options["tts"],), daemon=True).start()
 
     def read_engine(self) -> str:
         """The engine the book's own text is read with: the cards' until another is chosen."""
@@ -5543,7 +5519,6 @@ class Speech(Settings):
             self.voice_box.configure(values=[self._label_text(k) for k in self.voice_keys])
             saved = self.app.options["voice"]
             self.voice_box.set(self._label_text(saved if saved in own else (own[0] if own else None)))
-            self._asked = True
             self._show_voice_warning(own)
         if read_names is not None:
             own = self._own_voices(self.read_engine(), read_names)
@@ -5555,27 +5530,13 @@ class Speech(Settings):
     def _show_voice_warning(self, own: list[str]) -> None:
         """The red line beside the voice box: this engine has nothing to read this book with.
 
-        Only for an engine whose voice box is live - `auto` answers with whatever the
-        machine has - and only once it has answered what it has.
-        """
-        if not self._asked or own or "voice" not in self.LIVE.get(self.engine(), ()):
-            self.app.voice_warning.configure(text="")
-            return
-        self.app.voice_warning.configure(
-            text=self.app.t("voice_missing").format(language=self.language().name)
-        )
-        self._show_voice_warning(own)
-
-    def _show_voice_warning(self, own: list[str]) -> None:
-        """The red line beside the voice box: this engine has nothing to read this book with.
-
         Only for an engine whose voice box is live - `auto` answers with whatever is on the
         machine, and a greyed box has no missing voice to report.
         """
         if own or "voice" not in self.LIVE.get(self.engine(), ()):
-            self.app.voice_warning.configure(text="")
+            self.voice_warning.configure(text="")
             return
-        self.app.voice_warning.configure(
+        self.voice_warning.configure(
             text=self.app.t("voice_missing").format(language=self.language().name)
         )
 

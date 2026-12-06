@@ -1699,7 +1699,7 @@ def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
         (options, "language_box input_box output_box python_box".split()),
         (
             _speech_page(app),
-            "speed_box expression_box "
+            "engine_box voice_box speed_box expression_box "
             "device_box clip_box read_engine_box read_voice_box read_speed_box read_expression_box "
             "read_device_box read_clip_box".split(),
         ),
@@ -1717,19 +1717,31 @@ def test_every_option_sits_inside_the_page_frame(app: gui.App) -> None:
 
 
 def test_the_voice_is_asked_beside_the_engine_it_belongs_to(app: gui.App) -> None:
-    """The engine and the voice it reads with are one answer, so they are asked on one
-    line of the Audio card rather than one here and one under Advanced."""
+    """The engine the cards speak with and the voice it reads with head the column that
+    uses them, inside the Audio card's Advanced fold: the rest of the column configures
+    that engine, so it is asked where it is used rather than above the fold."""
+    page = app.speech
     app.audio_card.open_body()
+    page.advanced.open_body()
     app.root.update()
-    inside, pending = set(), [app.audio_card]
-    while pending:
-        widget = pending.pop()
-        inside.add(widget)
-        pending.extend(widget.winfo_children())
-    assert app.voice_box.master in inside, "the voice is asked on the Audio card"
-    assert app.voice_box.grid_info()["row"] == app.speech_box.grid_info()["row"]
-    assert app._labels["opt_voice"].grid_info()["row"] == app._labels["speech_label"].grid_info()["row"]
+    inside = set(_walk(app.audio_card))
+    assert page.engine_box.master in inside and page.voice_box.master in inside
+    assert page.voice_box.grid_info()["row"] == page.engine_box.grid_info()["row"] + 1
+    assert page.voice_warning.grid_info()["row"] == page.voice_box.grid_info()["row"]
+    assert page.cards_column is page.engine_box.master, "the engine heads the cards' column"
     assert app.t("speech_label") != app.t("opt_voice"), "the engine is not named after its voice"
+
+
+def test_the_engine_folds_away_with_the_chapter_card_column(app: gui.App) -> None:
+    """Only what a card says out loud stays in sight with the Audio card shut: the engine
+    and the voice it reads with fold with the column they configure."""
+    head = app.audio_card.head
+    assert app.announce_box.master is head and app.seconds_line.master is head
+    inside = _walk(app.speech.advanced.body)
+    assert app.speech.cards_column in inside, "the column folds under the Advanced card"
+    for box in (app.speech.engine_box, app.speech.voice_box, app.speech.voice_warning):
+        assert box in inside, f"{box.__class__.__name__} stays above the fold"
+        assert box.master not in _walk(head), "it is not asked on the line that never folds"
 
 
 def test_the_voice_is_a_voice_of_the_books_own_language(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -1742,26 +1754,28 @@ def test_the_voice_is_a_voice_of_the_books_own_language(app: gui.App, tmp_path, 
     app.options["language"] = "fr"
     app.options["voice"] = "en_US-lessac-medium"
     page = _speech_page(app)
-    assert app.voice_box.get() == app.t("voice_default"), "the other language's voice is not kept"
-    assert app.voice_warning.cget("text") == app.t("voice_missing").format(language="Français")
-    assert app.voice_warning.grid_info()["row"] == app.voice_box.grid_info()["row"]
+    assert page.voice_box.get() == app.t("voice_default"), "the other language's voice is not kept"
+    assert page.voice_warning.cget("text") == app.t("voice_missing").format(language="Français")
+    assert page.voice_warning.grid_info()["row"] == page.voice_box.grid_info()["row"]
 
     (tmp_path / "fr_FR-simon-medium.onnx").write_bytes(b"")
     page._show_engine()
-    assert app.voice_box.get() == "fr_FR-simon-medium"
-    assert app.voice_warning.cget("text") == ""
+    assert page.voice_box.get() == "fr_FR-simon-medium"
+    assert page.voice_warning.cget("text") == ""
     page._close()
     assert app.options["voice"] == "fr_FR-simon-medium"
 
 
-def test_the_main_window_asks_for_the_engine_it_configures(app: gui.App) -> None:
-    app.options["tts"] = "auto"
-    app._show_engines()
-    assert app.speech_box.get() == app.t("engine_auto")
+def test_the_audio_page_asks_for_the_engine_it_configures(app: gui.App) -> None:
+    """The engine box starts on the engine the options hold, and the choice is read back
+    from the box that heads the column it configures."""
+    page = _speech_page(app, "auto")
+    assert page.engine_box.get() == app.t("engine_auto")
 
-    app.speech_box.set(app.engine_name("espeak"))
-    app._choose_engine()
+    page.engine_box.set(app.engine_name("espeak"))
+    page._choose_engine()
     assert app.options["tts"] == "espeak"
+    page.grid.destroy()
 
 
 def test_the_speech_page_saves_the_device_and_the_speed(app: gui.App, tmp_path, monkeypatch) -> None:
@@ -1939,7 +1953,7 @@ def _probed(page: gui.Settings) -> None:
 
 def _speech_page(app: gui.App, engine: str | None = None) -> gui.Speech:
     """A speech panel of its own, so a test can name an engine without moving the
-    window's own box: the engine itself is chosen on the Audio card.
+    window's own box: the engine box is built with the page, from the options it starts on.
 
     Its Advanced frame is taken back out of the window's card list, or a later language
     change would relabel widgets this test has already destroyed.
@@ -2292,9 +2306,8 @@ def test_picking_an_engine_the_machine_lacks_asks_to_install_it(app: gui.App, mo
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, text: asked.append(text) or True)
     app.options["tts"] = "auto"
     app.options["python"] = "/opt/python"
-    app._show_engines()
-    app.speech_box.set(app.engine_name(gui.tts.PIPER))
-    app._choose_engine()
+    app.speech.engine_box.set(app.engine_name(gui.tts.PIPER))
+    app.speech._choose_engine()
 
     _settled_window(app, lambda: asked, "the window never asked about the engine")
     assert gui.tts.LABELS[gui.tts.PIPER] in asked[0]
@@ -2309,9 +2322,8 @@ def test_an_install_with_no_python_named_records_the_one_the_app_built(app: gui.
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, text: True)
     app.options["tts"] = "auto"
     app.options["python"] = None
-    app._show_engines()
-    app.speech_box.set(app.engine_name(gui.tts.PIPER))
-    app._choose_engine()
+    app.speech.engine_box.set(app.engine_name(gui.tts.PIPER))
+    app.speech._choose_engine()
 
     _settled_window(app, lambda: app.options.get("python"), "the install never reported its Python")
     assert app.options["python"] == "/opt/venv/bin/python"
@@ -2323,9 +2335,8 @@ def test_declining_the_install_leaves_the_engine_chosen(app: gui.App, monkeypatc
     monkeypatch.setattr(gui.tts, "install_engine", lambda *args, **kwargs: installed.append(args))
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, text: False)
     app.options["tts"] = "auto"
-    app._show_engines()
-    app.speech_box.set(app.engine_name(gui.tts.CHATTERBOX))
-    app._choose_engine()
+    app.speech.engine_box.set(app.engine_name(gui.tts.CHATTERBOX))
+    app.speech._choose_engine()
 
     _settled_window(app, lambda: "not installed" in app.log_view.get("1.0", "end"), "the window said nothing")
     assert app.options["tts"] == gui.tts.CHATTERBOX
@@ -2340,9 +2351,8 @@ def test_a_failing_install_is_reported(app: gui.App, monkeypatch, caplog) -> Non
     monkeypatch.setattr(gui.tts, "install_engine", refuse)
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, text: True)
     app.options["tts"] = "auto"
-    app._show_engines()
-    app.speech_box.set(app.engine_name(gui.tts.COQUI))
-    app._choose_engine()
+    app.speech.engine_box.set(app.engine_name(gui.tts.COQUI))
+    app.speech._choose_engine()
 
     for _ in range(300):
         app.root.update()
@@ -2353,25 +2363,24 @@ def test_a_failing_install_is_reported(app: gui.App, monkeypatch, caplog) -> Non
 
 
 def test_the_speech_page_names_the_engine_it_configures_and_offers_no_other(app: gui.App) -> None:
-    """The engine the cards speak with is chosen once, on the Audio card; the cards beside
-    it configure that one and hold no selector of their own. The reading column names the
-    engine the book's own text gets, which is the only engine asked here."""
-    app.options["tts"] = gui.tts.CHATTERBOX
-    page = _speech_page(app)
+    """The engine the cards speak with heads the column that configures it, and the panel
+    holds no selector besides the ones it answers for. The reading column names the engine
+    the book's own text gets, which is the only other one asked here."""
+    page = _speech_page(app, gui.tts.CHATTERBOX)
     _probed(page)
-    assert not hasattr(page, "engine_box")
     own = {
         box
         for box in (
-            page.voice_box, page.speed_box, page.expression_box, page.device_box, page.clip_box,
-            page.download_box, page.read_engine_box, page.read_voice_box, page.read_speed_box,
-            page.read_expression_box, page.read_device_box, page.read_clip_box,
+            page.engine_box, page.voice_box, page.speed_box, page.expression_box, page.device_box,
+            page.clip_box, page.download_box, page.read_engine_box, page.read_voice_box,
+            page.read_speed_box, page.read_expression_box, page.read_device_box, page.read_clip_box,
         )
     }
     for box in _walk(page.grid):
         if isinstance(box, ttk.Combobox):
             assert box in own, "the panel holds a selector of its own"
-    assert app.speech_box in _walk(app.audio_card), "the engine is chosen on the Audio card"
+    assert page.engine_box.master is page.cards_column, "the engine heads the cards' column"
+    assert page.engine_box.grid_info()["row"] < page.speed_box.grid_info()["row"]
     page.grid.destroy()
 
 
@@ -2498,16 +2507,17 @@ def test_a_box_in_the_two_cards_answers_as_it_changes(app: gui.App, tmp_path, mo
 
 
 def test_the_engine_box_greys_the_two_cards_as_it_changes(app: gui.App, monkeypatch) -> None:
-    """The cards sit under the engine box on the same card, so they follow it there and
-    then instead of waiting for a window to be reopened."""
+    """The engine box heads the column it configures, so the rows follow it there and then
+    instead of waiting for a window to be reopened."""
     monkeypatch.setattr(gui.tts, "available", lambda name, python=None: True)
     monkeypatch.setattr(gui.tts, "voices", lambda *args, **kwargs: [])
     app.options["tts"] = gui.tts.PIPER
-    app._show_engines()
+    app.speech.engine_box.set(app.engine_name(gui.tts.PIPER))
+    app.speech._choose_engine()
     assert str(app.speech.clip_box.cget("state")) == "disabled"
 
-    app.speech_box.set(app.engine_name(gui.tts.CHATTERBOX))
-    app._choose_engine()
+    app.speech.engine_box.set(app.engine_name(gui.tts.CHATTERBOX))
+    app.speech._choose_engine()
     assert app.options["tts"] == gui.tts.CHATTERBOX
     assert str(app.speech.clip_box.cget("state")) == "normal"
     assert str(app.speech.read_clip_box.cget("state")) == "normal"
@@ -4092,8 +4102,9 @@ def test_the_window_asks_about_the_audio_the_screen_and_the_parts_in_three_cards
             widget = widget.master
         return "outside"
 
-    for name in ("speech_box", "announce_box", "seconds_box"):
+    for name in ("announce_box", "seconds_box"):
         assert card_of(getattr(app, name)) == "audio", f"{name} is an audio choice"
+    assert card_of(app.speech.engine_box) == "audio", "the engine is an audio choice"
     for name in ("crop_frame", "contrast_box", "cover_entry_box", "card_text_box", "negative_box"):
         assert card_of(getattr(app, name)) == "display", f"{name} is a display choice"
     for name in ("cut_box", "chapters_table", "autoplay_box", "pause_box"):
@@ -4177,7 +4188,9 @@ def test_the_title_band_is_what_opens_a_card(app: gui.App) -> None:
 def test_a_field_inside_an_open_card_does_not_fold_it(app: gui.App) -> None:
     """A click on one of the card's own fields is a click on the field."""
     app.audio_card.open_body()
-    app._labels["speech_label"].event_generate("<Button-1>")
+    app.speech.advanced.open_body()
+    app.root.update()
+    app.speech.engine_box.event_generate("<Button-1>")
     assert app.audio_card.open
 
 

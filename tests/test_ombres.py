@@ -139,6 +139,34 @@ def test_every_picture_the_pack_carries_is_redrawn_once(monkeypatch, tmp_path) -
     assert source.read_bytes() == b"original"
 
 
+def test_a_second_cover_is_asked_of_the_pipeline_a_different_way() -> None:
+    """The models answer one picture the same way every time, so a second cover of the
+    same crop only comes from asking differently. Each try stands on the saved values.
+    """
+    saved = {"blur": 2.0}
+    asked = ombres.variants(saved)
+
+    assert asked[0] == saved, "the first cover is the values as they stand"
+    assert all(values["blur"] == 2.0 for values in asked), "a saved value carries into every try"
+    assert len({tuple(sorted(values.items())) for values in asked}) == len(asked), (
+        "no two tries ask the same thing"
+    )
+    for values in asked:
+        for name, value in values.items():
+            param = ombres.PARAMS[name]
+            assert param.low <= value <= param.high, f"{name}={value} is outside the slider"
+
+
+def test_each_cover_tried_from_one_crop_is_kept_under_its_own_name(tmp_path) -> None:
+    first = ombres.drawn(tmp_path / "cover.png")
+    second = ombres.drawn(tmp_path / "cover.png", 1)
+    again = ombres.drawn(second, 1)
+
+    assert first.name == f"cover{ombres.SUFFIX}.png"
+    assert second.name == f"cover{ombres.SUFFIX}2.png"
+    assert again == second, "a run over a cover already drawn does not stack another behind it"
+
+
 def test_the_cover_tools_refuse_to_draw_before_they_are_installed(monkeypatch) -> None:
     monkeypatch.setattr(ombres, "available", lambda: False)
     with pytest.raises(ombres.CoverError, match="Options page"):

@@ -2162,14 +2162,119 @@ def test_an_auto_cover_that_dies_gives_the_button_back_and_says_why(
         raise RuntimeError("the cover models cannot start")
 
     monkeypatch.setattr(gui.ombres, "make_cover", fail)
+    app._covers = {0: str(tmp_path / "first-ombres.png")}
+    app._variant = 1
+    app._ai_running = True
+    app._show_cover_steps()
     handler = gui.attach_log_handler(app)
     try:
         app._ai_answers(source, dest, app.t("cover_installing"), {})
         app._drain()
         assert app.ai_cover_button.instate(["!disabled"]), "the button comes back"
         assert "cannot start" in app.log_view.get("1.0", "end"), "and the journal says why"
+        assert app.cover_back_button.instate(["!disabled"]), "a cover drawn before the failure is kept"
     finally:
         gui.log.removeHandler(handler)
+
+
+def test_the_next_cover_asks_for_a_different_one_and_keeps_the_ones_already_drawn(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    """The models answer one picture the same way every time, so a second cover comes
+    from a different set of values. Each answer is kept, so the best-looking one is
+    chosen between covers already seen rather than by asking again and losing the first.
+    """
+    source = tmp_path / "cover.png"
+    source.write_bytes(b"not really a png")
+    asked: list[dict] = []
+
+    def draw(variant: int, values: dict | None = None) -> None:
+        asked.append(app.cover_params(values))
+        app._variant = variant
+        app._took_ai_cover(str(ombres.drawn(source, variant)))
+
+    monkeypatch.setattr(app, "_draw_cover", draw)
+    base = app.cover_params()
+    app.cover_var.set(str(source))
+    app._ai_cover()
+
+    assert asked == [base], "the first cover is drawn with the values as they stand"
+    assert app.cover_next_button.instate(["!disabled"]), "there is a second cover to try"
+    assert app.cover_back_button.instate(["disabled"]), "and nothing behind the first one"
+
+    app._cover_step(1)
+    assert len(asked) == 2, "the second try asks the pipeline something different"
+    assert asked[1] == {**base, "paint_blend": 0.45}
+    assert app.cover_var.get().endswith(f"cover{ombres.SUFFIX}2.png")
+    assert app.cover_back_button.instate(["!disabled"]), "the first cover is still there to go back to"
+
+    app._cover_step(-1)
+    assert len(asked) == 2, "stepping back onto a cover already drawn asks the models nothing"
+    assert app.cover_var.get().endswith(f"cover{ombres.SUFFIX}.png")
+
+    for _ in range(len(ombres.variants()) - 1):
+        app._cover_step(1)
+    assert app.cover_next_button.instate(["disabled"]), "there is nothing past the last try"
+
+
+def test_a_cover_chosen_in_the_users_place_starts_a_new_chain_of_tries(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    """A cover the models drew fills the Image box; a cover the user picks does not
+    belong to the chain, so the tries start over from it."""
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    drawn: list[Path] = []
+
+    def draw(variant: int, values: dict | None = None) -> None:
+        drawn.append(ombres.drawn(app._cover_from, variant))
+        app._variant = variant
+        app._took_ai_cover(str(drawn[-1]))
+
+    monkeypatch.setattr(app, "_draw_cover", draw)
+    app.cover_var.set(str(first))
+    app._ai_cover()
+    app._cover_step(1)
+    assert app._cover_from == first, "both tries were drawn from the same picture"
+
+    app.cover_var.set(str(second))
+    assert app._covers == {}, "the new cover has no tries of its own yet"
+    app._ai_cover()
+    assert app._cover_from == second, "and the next one is drawn from it"
+    assert app._variant == 0, "back at the first try"
+
+
+def test_keeping_the_packs_cover_shuts_the_covers_to_choose_from(app: gui.App) -> None:
+    """The two step buttons belong to the row that redraws the cover: a pack whose own
+    cover is kept as it is has nothing redrawn, so nothing to step over."""
+    app._covers = {0: "/x/cover-ombres.png", 1: "/x/cover-ombres2.png"}
+    app._variant = 1
+
+    app.cover_original_var.set(True)
+    app._show_crop_knobs()
+    assert app.cover_back_button.instate(["disabled"]), "the row is shut, these with it"
+    assert app.cover_next_button.instate(["disabled"])
+
+    app.cover_original_var.set(False)
+    app._show_crop_knobs()
+    assert app.cover_back_button.instate(["!disabled"]), "the covers drawn from the crop are there again"
+    assert app.cover_next_button.instate(["!disabled"])
+
+
+def test_a_step_taken_while_a_cover_is_being_drawn_leaves_the_try_where_it_is(app: gui.App) -> None:
+    """The cover on its way belongs to the try that asked for it. A step taken before it
+    lands would file it under the try the click named, and the answer would be lost."""
+    app._ai_running = True
+    app._covers = {0: "/x/cover-ombres.png"}
+    app._variant = 0
+    app._show_cover_steps()
+
+    app._cover_step(1)
+
+    assert app._variant == 0, "the try does not move until a cover is drawn from it"
+    assert app._covers == {0: "/x/cover-ombres.png"}, "and nothing is filed under the try it moved to"
+    assert app.cover_next_button.instate(["disabled"]), "the step is not offered while a cover is on its way"
+    assert app.cover_back_button.instate(["disabled"]), "nor the step back"
 
 
 def test_picking_an_engine_the_machine_lacks_asks_to_install_it(app: gui.App, monkeypatch) -> None:
@@ -3839,6 +3944,8 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
         app.cover_search_button,
         app.negative_box,
         app.ai_cover_button,
+        app.cover_back_button,
+        app.cover_next_button,
         app.ai_advanced_button,
         app.cover_original_box,
         app.cover_audio_original_box,

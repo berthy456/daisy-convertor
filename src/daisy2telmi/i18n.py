@@ -284,6 +284,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Auto Lunii cover",
         "cover_advanced": "Advanced",
+        "cover_back": "Previous cover",
+        "cover_next": "Next cover",
         "cover_auto_hint": "Redraws the cover you cropped with the shadow-and-light models, then draws the cards over it.",
         "cover_advanced_title": "Lunii cover settings",
         "cover_advanced_hint": "Each value changes what the models draw. Apply Changes redraws the cover shown in the window.",
@@ -520,6 +522,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Couverture Lunii automatique",
         "cover_advanced": "Avancé",
+        "cover_back": "Couverture précédente",
+        "cover_next": "Couverture suivante",
         "cover_auto_hint": "Redessine la couverture que vous avez recadrée avec les modèles d'ombres et de lumière, puis dessine les cartes par-dessus.",
         "cover_advanced_title": "Réglages de la couverture Lunii",
         "cover_advanced_hint": "Chaque valeur change ce que dessinent les modèles. Appliquer les changements redessine la couverture montrée dans la fenêtre.",
@@ -756,6 +760,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "自动 Lunii 封面",
         "cover_advanced": "高级",
+        "cover_back": "上一张封面",
+        "cover_next": "下一张封面",
         "cover_auto_hint": "用光影模型重绘您裁剪的封面，然后在其上绘制卡片。",
         "cover_advanced_title": "Lunii 封面设置",
         "cover_advanced_hint": "每个数值都会改变模型绘制的内容。「应用更改」会重绘窗口中显示的封面。",
@@ -992,6 +998,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "غلاف Lunii تلقائي",
         "cover_advanced": "متقدم",
+        "cover_back": "الغلاف السابق",
+        "cover_next": "الغلاف التالي",
         "cover_auto_hint": "يعيد رسم الغلاف الذي قصصته بنماذج الضوء والظل، ثم يرسم البطاقات فوقه.",
         "cover_advanced_title": "إعدادات غلاف Lunii",
         "cover_advanced_hint": "كل قيمة تغيّر ما ترسمه النماذج. «تطبيق التغييرات» يعيد رسم الغلاف المعروض في النافذة.",
@@ -1228,6 +1236,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Otomatik Lunii kapağı",
         "cover_advanced": "Gelişmiş",
+        "cover_back": "Önceki kapak",
+        "cover_next": "Sonraki kapak",
         "cover_auto_hint": "Kırptığınız kapağı gölge-ışık modelleriyle yeniden çizer, ardından kartları onun üzerine çizer.",
         "cover_advanced_title": "Lunii kapak ayarları",
         "cover_advanced_hint": "Her değer modellerin ne çizdiğini değiştirir. Değişiklikleri Uygula, pencerede görünen kapağı yeniden çizer.",
@@ -1464,6 +1474,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Lunii-Cover automatisch",
         "cover_advanced": "Erweitert",
+        "cover_back": "Vorheriges Cover",
+        "cover_next": "Nächstes Cover",
         "cover_auto_hint": "Zeichnet das von Ihnen zugeschnittene Cover mit den Schatten-und-Licht-Modellen neu und legt die Karten darüber.",
         "cover_advanced_title": "Lunii-Cover-Einstellungen",
         "cover_advanced_hint": "Jeder Wert ändert, was die Modelle zeichnen. Änderungen anwenden zeichnet das im Fenster gezeigte Cover neu.",
@@ -1700,6 +1712,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Copertina Lunii automatica",
         "cover_advanced": "Avanzate",
+        "cover_back": "Copertina precedente",
+        "cover_next": "Copertina successiva",
         "cover_auto_hint": "Redisegna la copertina che hai ritagliato con i modelli di ombre e luce, poi disegna le schede sopra.",
         "cover_advanced_title": "Impostazioni copertina Lunii",
         "cover_advanced_hint": "Ogni valore cambia ciò che i modelli disegnano. Applica modifiche redisegna la copertina mostrata nella finestra.",
@@ -1936,6 +1950,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Portada Lunii automática",
         "cover_advanced": "Avanzado",
+        "cover_back": "Portada anterior",
+        "cover_next": "Portada siguiente",
         "cover_auto_hint": "Redibuja la portada que recortaste con los modelos de sombra y luz, y dibuja las tarjetas encima.",
         "cover_advanced_title": "Ajustes de la portada Lunii",
         "cover_advanced_hint": "Cada valor cambia lo que dibujan los modelos. Aplicar cambios redibuja la portada mostrada en la ventana.",
@@ -2172,6 +2188,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Capa Lunii automática",
         "cover_advanced": "Avançado",
+        "cover_back": "Capa anterior",
+        "cover_next": "Capa seguinte",
         "cover_auto_hint": "Redesenha a capa que recortou com os modelos de sombra e luz e desenha os cartões por cima.",
         "cover_advanced_title": "Definições da capa Lunii",
         "cover_advanced_hint": "Cada valor muda o que os modelos desenham. Aplicar alterações redesenha a capa mostrada na janela.",
@@ -2408,6 +2426,8 @@ UI: dict[str, dict[str, str]] = {
         # The Lunii cover the shadow-and-light models draw.
         "cover_auto": "Automatische Lunii-omslag",
         "cover_advanced": "Geavanceerd",
+        "cover_back": "Vorige cover",
+        "cover_next": "Volgende cover",
         "cover_auto_hint": "Tekent de omslag die je bijsneedde opnieuw met de schaduw-en-lichtmodellen en tekent de kaarten eroverheen.",
         "cover_advanced_title": "Lunii-omslaginstellingen",
         "cover_advanced_hint": "Elke waarde verandert wat de modellen tekenen. Wijzigingen toepassen tekent de omslag in het venster opnieuw.",

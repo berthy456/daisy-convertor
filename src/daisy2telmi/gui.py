@@ -1055,6 +1055,12 @@ class App:
         self._auto_cover = ""
         self._auto_author = ""
         self._auto_title = ""
+        # The covers this crop has already been asked for, by the try that drew them:
+        # the models answer one picture the same way every time, so a second cover
+        # comes from a different set of values, and each answer is kept to choose from.
+        self._covers: dict[int, str] = {}
+        self._variant = 0
+        self._cover_from: Path | None = None
         # The picture the pack itself carries, when that is what the Image box was
         # filled with: a story's own cover, or the cover file a DAISY pack ships. It
         # is not a picture chosen in the user's place, so the run asks for none and
@@ -1492,7 +1498,7 @@ class App:
             command=lambda _value: self._pick_luminosity(),
         )
         self.luminosity_box.pack(anchor="w", pady=(2, 0))
-        self.cover_var.trace_add("write", lambda *_: self._show_crop())
+        self.cover_var.trace_add("write", lambda *_: self._cover_changed())
 
         # When none of the catalogues has the book, the two words the user types are the
         # search, so the boxes and the button that reads them stay in sight with the card
@@ -1526,6 +1532,10 @@ class App:
         self.ai_cover_frame = tools
         self.ai_cover_button = self._button(tools, "cover_auto", self._ai_cover)
         self.ai_cover_button.pack(side="left")
+        self.cover_back_button = self._button(tools, "cover_back", lambda: self._cover_step(-1))
+        self.cover_back_button.pack(side="left", padx=(6, 0))
+        self.cover_next_button = self._button(tools, "cover_next", lambda: self._cover_step(1))
+        self.cover_next_button.pack(side="left", padx=(6, 0))
         self.ai_advanced_button = self._button(tools, "cover_advanced", self._ai_advanced)
         self.ai_advanced_button.pack(side="left", padx=(6, 0))
         self.ai_cover_hint = self._label(side, "cover_auto_hint", wraplength=360)
@@ -3445,18 +3455,23 @@ class App:
             self.contrast_box,
             self.luminosity_box,
             self.ai_cover_button,
+            self.cover_back_button,
+            self.cover_next_button,
             self.ai_advanced_button,
         ):
             widget.state(state)
+        self._show_cover_steps()
 
     def _cropped_cover(self) -> tuple[Path, Path] | None:
         """Write the picture the crop frame keeps, and answer with the file the models
         are to leave behind.
 
         The preview already shows this picture: the models are handed the same one, so
-        the crop and the zoom the user made are what gets drawn, never redone.
+        the crop and the zoom the user made are what gets drawn, never redone. Every
+        try is drawn from the picture the first try was drawn from, never from a cover
+        these models already drew.
         """
-        source = self._typed_path(self.cover_var)
+        source = self._cover_from or self._typed_path(self.cover_var)
         if source is None or not source.is_file():
             self._append("ERROR: choose a cover picture first")
             return None
@@ -3476,21 +3491,60 @@ class App:
         except images.ImageError as exc:
             self._append(f"ERROR: {exc}")
             return None
-        # A redrawn cover is a picture like any other, so redrawing it a second time
-        # names it after the cover it came from rather than after the last redraw.
-        return folder / "cropped.png", ombres.drawn(source)
+        # A redrawn cover is a picture like any other, so every try is named after the
+        # cover it came from rather than after the last redraw.
+        return folder / "cropped.png", ombres.drawn(source, self._variant)
+
+    def _cover_changed(self) -> None:
+        """A cover picked in the user's place starts a new chain of tries.
+
+        The box filling itself with a cover the models just drew is not one of those.
+        """
+        if self.cover_var.get() not in self._covers.values():
+            self._covers = {}
+            self._variant = 0
+            self._cover_from = None
+        self._show_crop()
 
     def _ai_cover(self, values: dict | None = None) -> None:
-        """Redraw the cropped cover with the shadow-and-light models.
+        """Redraw the cropped cover with the shadow-and-light models, from the first try.
 
         The models are not in the app: they run in the Python the app builds for them,
         which takes a minute to build and a model apiece to load, so the whole job goes
         to a worker thread and the window keeps drawing.
         """
+        if self.cover_var.get() not in self._covers.values():
+            self._cover_from = self._typed_path(self.cover_var)
+        self._covers = {}
+        self._variant = 0
+        self._draw_cover(0, values)
+
+    def _cover_step(self, step: int) -> None:
+        """Ask the models for a different cover of the same crop, or step back over the
+        ones already drawn.
+
+        The models answer one picture the same way every time, so a second cover comes
+        from a different set of values rather than from asking twice. Each answer is
+        kept, so the best-looking one is chosen between covers already seen.
+        """
+        asked = ombres.variants(self.cover_params())
+        target = self._variant + step
+        if not 0 <= target < len(asked):
+            return
+        if (path := self._covers.get(target)) is not None:
+            self._variant = target
+            self._took_ai_cover(path)
+            return
+        # The try moves only once the run starts: a step taken while another cover is
+        # still being drawn would file that cover under the try the click named.
+        self._draw_cover(target, asked[target])
+
+    def _draw_cover(self, variant: int, values: dict | None = None) -> None:
         if self._ai_running:
             return
-        if self._cover_pending(self._ai_cover):
+        if self._cover_pending(lambda: self._draw_cover(variant, values)):
             return
+        self._variant = variant
         cropped = self._cropped_cover()
         if cropped is None:
             return
@@ -3499,6 +3553,7 @@ class App:
         # so everything the run has to say is read here.
         self._ai_running = True
         self.ai_cover_button.state(["disabled"])
+        self._show_cover_steps()
         self._report_line.configure(text=self.t("cover_drawing"), foreground=INK)
         threading.Thread(
             target=self._ai_answers,
@@ -3530,11 +3585,27 @@ class App:
         self.ai_cover_button.state(["!disabled"])
         if path is None:
             self._report_line.configure(text=self.t("cover_failed"), foreground=ALERT)
+            self._show_cover_steps()
             return
+        self._covers[self._variant] = path
         self._auto_cover = path
         self.cover_var.set(path)
         self._show_crop()
-        self._report_line.configure(text=self.t("cover_drawn"), foreground=INK)
+        self._show_cover_steps()
+        drawn = self.t("cover_drawn")
+        tries = len(ombres.VARIANTS)
+        self._report_line.configure(text=f"{drawn} ({self._variant + 1}/{tries})", foreground=INK)
+
+    def _show_cover_steps(self) -> None:
+        """The two step buttons only stand once a cover has been drawn: there is nothing
+        to step away from before the first one, and nothing behind the last try.
+        """
+        # Keeping the cover as the pack carries it shuts the whole row, these with it.
+        drawn = bool(self._covers) and not self._ai_running and not self.cover_original_var.get()
+        self.cover_back_button.state(["!disabled"] if drawn and self._variant > 0 else ["disabled"])
+        self.cover_next_button.state(
+            ["!disabled"] if drawn and self._variant + 1 < len(ombres.VARIANTS) else ["disabled"]
+        )
 
     def _ai_advanced(self) -> None:
         CoverAdvanced(self)

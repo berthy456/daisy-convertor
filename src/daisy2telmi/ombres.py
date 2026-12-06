@@ -16,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -108,9 +109,23 @@ PARAMS: dict[str, Param] = {
 # The style model is a yes or a no, not a slider.
 PAINT = "paint"
 
+# The models answer one picture the same way every time, so a second cover of the
+# same crop comes from asking the pipeline a different way. Each set stands on the
+# values as they stand and moves only what changes how the card looks.
+VARIANTS: tuple[dict[str, float], ...] = (
+    {},
+    {"paint_blend": 0.45},
+    {"paint_blend": 0.9, "keep_ratio": 0.05},
+    {"contrast_boost": 1.4, "shine_at": 92},
+    {"blur": 2.0, "gray_value": 140},
+)
+
 # What a picture this pipeline drew is named after, so it is never mistaken for the
 # one it was drawn from, and a second run can find its way back to that one.
 SUFFIX = "-ombres"
+
+# A name this pipeline gave a picture, with the variant number it may carry behind it.
+_DRAWN_TAIL = re.compile(rf"{SUFFIX}\d*$")
 
 # The bands the midtones are read against, the outline's own tone, the smallest
 # shine patch kept, and how far the local contrast is pushed.
@@ -261,6 +276,16 @@ def params(saved: dict | None = None) -> dict:
     return values
 
 
+def variants(saved: dict | None = None) -> list[dict]:
+    """One set of values per cover worth trying, each standing on the saved ones.
+
+    The first is the cover as the values stand now; the rest ask the same crop of the
+    pipeline a different way, so the choice is made between covers that differ.
+    """
+    base = dict(saved or {})
+    return [dict(base, **change) for change in VARIANTS]
+
+
 def _run_script() -> Path:
     """The script the cover environment runs.
 
@@ -283,16 +308,15 @@ def source_size() -> tuple[int, int]:
     return width * 2, height * 2
 
 
-def drawn(source: Path) -> Path:
+def drawn(source: Path, variant: int = 0) -> Path:
     """Where the cover drawn from `source` is kept, named after the one it was drawn from.
 
-    The suffix is stripped first, so a second run over a picture this pipeline already
-    drew lands on the same file instead of stacking another one behind it.
+    The suffix and any variant number behind it are stripped first, so a run over a
+    picture this pipeline already drew lands on the same file instead of stacking
+    another one behind it. `variant` numbers the covers tried from one crop.
     """
-    stem = source.stem
-    while stem.endswith(SUFFIX):
-        stem = stem[: -len(SUFFIX)]
-    return settings.cover_out() / f"{stem}{SUFFIX}.png"
+    stem = _DRAWN_TAIL.sub("", source.stem)
+    return settings.cover_out() / f"{stem}{SUFFIX}{'' if variant == 0 else variant + 1}.png"
 
 
 def make_cover(source: Path, dest: Path, values: dict | None = None) -> Path:

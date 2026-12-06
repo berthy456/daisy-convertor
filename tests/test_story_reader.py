@@ -347,6 +347,27 @@ def test_a_picture_the_converter_wrote_is_not_read_back_as_a_part_picture(tmp_pa
     assert [chapter.image for chapter in book.chapters] == [None, None]
 
 
+def test_a_story_drawn_in_the_editor_carries_the_picture_each_part_plays_with(tmp_path: Path) -> None:
+    """A story drawn in Telmi Sync Studio's editor has no `m` menu: each stage carries
+    the illustration it plays with, named after the stage. Those are the story's own
+    pictures, and the same name shape that marks a card this tool drew."""
+    nodes = {
+        "startAction": {"action": "a0", "index": 0},
+        "stages": {
+            "s1": stage("s1.png", "s1.mp3", {"action": "a1", "index": 0}, None),
+            "s2": stage("s2.png", "s2.mp3", None, None),
+        },
+        "actions": {"a0": [{"stage": "s1"}], "a1": [{"stage": "s2"}]},
+    }
+    notes = {"s1": {"title": "Un", "notes": ""}, "s2": {"title": "Deux", "notes": ""}}
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes=notes)))
+
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == [
+        "s1.png",
+        "s2.png",
+    ]
+
+
 def test_the_cover_a_part_plays_over_is_not_read_back_as_a_part_picture(tmp_path: Path) -> None:
     nodes = json.loads(json.dumps(NODES))
     nodes["stages"]["s0"]["image"] = "play.png"

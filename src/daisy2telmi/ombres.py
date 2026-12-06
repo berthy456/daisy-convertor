@@ -355,7 +355,9 @@ def restyle(book: Book, folder: Path, values: dict | None = None) -> Book:
     if not drawn:
         log.info("no picture of its own to redraw: every card reuses the cover")
         return book
-    make_covers(list(drawn.items()), values)
+    pairs = list(drawn.items())
+    log.info("%s: redrawing the %d picture(s) the story carries", LABEL, len(pairs))
+    make_covers(pairs, values)
     return replace(
         book,
         chapters=tuple(

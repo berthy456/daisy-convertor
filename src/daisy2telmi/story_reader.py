@@ -22,6 +22,7 @@ from .flam_device import story_folder
 
 _LISTED_PART = re.compile(r"^- (.+) \(\d+/\d+\)$", re.M)
 _STAGE_NAME = re.compile(r"^[ms]\d+$")
+_MENU_ACTION = "m"
 _SRT_MARK = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{3})")
 _LRC_MARK = re.compile(r"^\[(\d+):(\d{2})[,.](\d{1,3})\](.*)$")
 _CREDIT_LABELS = ("Author", "Narrator", "Publisher", "Language")
@@ -111,20 +112,34 @@ def _asset(root: Path, folder: str, name: object) -> Path | None:
     return None
 
 
-def _stage_picture(root: Path, folder: str, key: str, stage: dict) -> Path | None:
-    """The picture a stage carries of its own, or None when this tool drew it.
+def _drawn_cards(nodes: dict) -> bool:
+    """Whether this graph's pictures are cards a converter drew, not illustrations.
 
-    A stage this tool wrote has a picture this tool wrote: a card's crop, a
+    `build_nodes` and Telmi-Sync's own audio-list importer both write a menu action
+    named `m`, and name each card's picture after the card: `m0.png` for the stage
+    `m0`. A story drawn in Telmi Sync Studio's editor has actions of its own instead,
+    and its stages carry the illustrations they play with, named after the stage:
+    `s3.png` for the stage `s3`.
+    """
+    actions = nodes.get("actions")
+    return isinstance(actions, dict) and _MENU_ACTION in actions
+
+
+def _stage_picture(root: Path, folder: str, key: str, stage: dict, drawn: bool) -> Path | None:
+    """The picture a stage carries of its own, or None when a converter drew it.
+
+    A stage a converter wrote has a picture that converter wrote: a card's crop, a
     sentence's words on the card's ground, or the plain cover a chapter plays over,
-    not an illustration the pack brought with it. Its layouts keep the name —
+    not an illustration the pack brought with it. Those layouts keep the name —
     `s0.png` for the stage `s0` — except the STUdio archive, which renames every
-    asset and keeps the stage's own name beside it.
+    asset and keeps the stage's own name beside it. `drawn` says whether this graph
+    is one of them.
     """
     given = stage.get("image")
     if not isinstance(given, str):
         return None
     name = _text(stage.get("name"))
-    if Path(given).stem == key or given.lower() == images.PLAY_IMAGE or (
+    if (drawn and Path(given).stem == key) or given.lower() == images.PLAY_IMAGE or (
         name is not None and _STAGE_NAME.match(name)
     ):
         return None
@@ -406,6 +421,7 @@ def _card_pictures(
     folder: str,
     order: list[tuple[str, dict]],
     lands: Callable[[object], list[tuple[str, dict, int]]],
+    drawn: bool,
 ) -> dict[str, Path]:
     """Each part's picture, taken from the card the player reaches it from.
 
@@ -419,7 +435,7 @@ def _card_pictures(
     for key, stage in order:
         if key in parts:
             continue
-        picture = _stage_picture(root, folder, key, stage)
+        picture = _stage_picture(root, folder, key, stage, drawn)
         if picture is None:
             continue
         for part, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
@@ -473,7 +489,8 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     order = _follow(lands, start)
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "inventoryReset")
-    cards = _card_pictures(root, "images", order, lands)
+    drawn = _drawn_cards(nodes)
+    cards = _card_pictures(root, "images", order, lands, drawn)
     sounds = _card_audio(root, "audios", order, lands)
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
@@ -488,7 +505,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 items=ops,
                 reset=reset,
                 next=targets.get(key),
-                image=_stage_picture(root, "images", key, stage) or cards.get(key),
+                image=_stage_picture(root, "images", key, stage, drawn) or cards.get(key),
                 card_audio=sounds.get(key),
             )
         )
@@ -522,7 +539,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, opening), lands, opening))
     stages = _story_stages(order)
     listed = [title for title in _LISTED_PART.findall(story.get("description") or "")]
-    cards = _card_pictures(root, "assets", order, lands)
+    cards = _card_pictures(root, "assets", order, lands, True)
     sounds = _card_audio(root, "assets", order, lands, (cover or {}).get("uuid"))
     parts: list[_Part] = []
     for index, (key, stage) in enumerate(stages):
@@ -536,7 +553,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
                 audio=_asset(root, "assets", stage.get("audio")),
                 lines=(),
                 next=targets.get(key),
-                image=_stage_picture(root, "assets", key, stage) or cards.get(key),
+                image=_stage_picture(root, "assets", key, stage, True) or cards.get(key),
                 card_audio=sounds.get(key),
             )
         )
@@ -570,7 +587,8 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
     order = _follow(lands, start)
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "reset")
-    cards = _card_pictures(root, "img", order, lands)
+    drawn = _drawn_cards(graph)
+    cards = _card_pictures(root, "img", order, lands, drawn)
     sounds = _card_audio(root, "sounds", order, lands)
     parts: list[_Part] = []
     for key, stage in _story_stages(order):
@@ -583,7 +601,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
                 items=ops,
                 reset=reset,
                 next=targets.get(key),
-                image=_stage_picture(root, "img", key, stage) or cards.get(key),
+                image=_stage_picture(root, "img", key, stage, _drawn_cards(graph)) or cards.get(key),
                 card_audio=sounds.get(key),
             )
         )

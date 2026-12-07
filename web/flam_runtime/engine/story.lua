@@ -173,10 +173,30 @@ local function passKey(id)
     return k
 end
 
+-- Une transition home designe souvent une CARTE de chapitre : la carte est un noeud
+-- de passage qui enchaine immediatement sur la scene qu'elle annonce. Suivre cette
+-- chaine, c'est savoir si la home ramene vraiment ailleurs ou seulement d'ou on vient.
+local function landsOn(stage, target, depth)
+    while stage ~= nil and depth > 0 do
+        if stage == target then return true end
+        local st = N.stages[stage]
+        if not st or not isPassage(st) then return false end
+        local list = st.ok and N.actions[st.ok.action]
+        if not list or #list == 0 then return false end
+        local entry = list[(st.ok.index or 0) + 1]
+        stage = entry and entry.stage
+        depth = depth - 1
+    end
+    return false
+end
+
 -- Transition home d'une scene (ctrl.home ET home defini), sinon nil : le retour
 -- garde alors le comportement pose par setProgression (menu Start). Une home qui
 -- ramene sur le noeud courant (meme action, ou action contenant cette scene) est
 -- ignoree : sinon le bouton retour ne permettrait plus de sortir de l'histoire.
+-- L'entree preselectionnee est testee jusqu'au bout de sa chaine de passage : une
+-- carte de chapitre autoplay ramene a sa propre scene, et un retour qui rejoue la
+-- scene qu'on vient de quitter est le meme piege, atteint un noeud plus loin.
 local function homeOf(st, selfStage, selfAction)
     if not (st and st.home and ctrlOf(st).home) then return nil end
     local a = st.home.action
@@ -186,6 +206,8 @@ local function homeOf(st, selfStage, selfAction)
     for _, e in ipairs(list) do
         if e.stage == selfStage then return nil end
     end
+    local entry = list[(st.home.index or 0) + 1]
+    if entry and landsOn(entry.stage, selfStage, 16) then return nil end
     return st.home
 end
 

@@ -130,10 +130,14 @@ def _stage_autoplay(stage: dict) -> bool:
     """Whether the story runs on when this stage's audio ends.
 
     A stage that says nothing about its own controls runs on: that is what every
-    published player does when the graph leaves the choice to it.
+    published player does when the graph leaves the choice to it. Telmi's graph names
+    its controls `control`, the Flam launcher's names them `ctrl`.
     """
-    control = stage.get("control")
-    return True if not isinstance(control, dict) else bool(control.get("autoplay", True))
+    for name in ("control", "ctrl"):
+        control = stage.get(name)
+        if isinstance(control, dict):
+            return bool(control.get("autoplay", True))
+    return True
 
 
 def _stage_picture(root: Path, folder: str, key: str, stage: dict, drawn: bool) -> Path | None:

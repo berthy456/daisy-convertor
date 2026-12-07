@@ -1335,6 +1335,12 @@ class App:
         for event in ("<Return>", "<FocusOut>"):
             self.seconds_box.bind(event, lambda _e: self._type_seconds())
 
+        # A voice belongs to a language, and the box that picks one sits under Advanced;
+        # what the cards would be read with instead is the answer the card is there to
+        # take, so it is said on the open part of it, with the card shut.
+        self.voice_warning = ttk.Label(audio.head, text="", style="Warn.TLabel")
+        self.voice_warning.grid(row=2, column=0, sticky="w", pady=(6, 0))
+
         self._show_announce()
 
         # Everything else about the audio is two columns folded inside this card - what the
@@ -2869,6 +2875,8 @@ class App:
         self.options["announce"] = self.announce_keys[self.announce_names().index(self.announce_box.get())]
         settings.save(self.options)
         self._show_announce()
+        # A card that says nothing has no missing voice to report.
+        self._show_voice_warning()
 
     def pause_names(self) -> list[str]:
         """Where a story can stop for OK, by the name this window's language gives it."""
@@ -3860,6 +3868,8 @@ class App:
                 self._append(self.t("test_reuse"))
             return
 
+        if not self._voice_choice():
+            return
         self._test_key = None
         self._convert(source, out_dir, cover, self.force_var.get(), card, send_on)
 
@@ -3943,6 +3953,9 @@ class App:
         if not batch:
             self._append(self.t("jobs_none"))
             return
+        # Asked once, for the whole batch, like the engine is asked once.
+        if not self._voice_choice():
+            return
         # Which engine reads the cards, and whether it has to be installed first, is
         # answered once for the batch: a batch would otherwise ask at every job.
         self._batch = list(batch)
@@ -4018,6 +4031,48 @@ class App:
             daemon=True,
         ).start()
         return True
+
+    def story_language(self) -> Language:
+        """The language this book's cards are spoken in."""
+        return LANGUAGES.get(self.story_code(), LANGUAGES["en"])
+
+    def _plain_voice(self) -> bool:
+        """Whether this story's cards would be read by the machine's own voice.
+
+        `auto` reaches for Piper first, and only where a voice for this book's language
+        is on the machine; an engine chosen by name is used as it was chosen. A card that
+        says nothing needs no voice at all.
+        """
+        if self.options["announce"] == "off" or self.options["tts"] not in (tts.AUTO, tts.PIPER):
+            return False
+        return not tts.piper_voices(self.story_code())
+
+    def _show_voice_warning(self) -> None:
+        """The red line on the open part of the Audio card: this run has no voice of its own.
+
+        Said where it is read with the card shut, and only where the run would really fall
+        back to the machine's plain voice - which is what the card's voice box is there to
+        avoid. An engine chosen by name is used as it was chosen.
+        """
+        self.voice_warning.configure(
+            text=self.t("voice_missing").format(language=self.story_language().name)
+            if self._plain_voice()
+            else ""
+        )
+
+    def _voice_choice(self) -> bool:
+        """Whether to start a run whose cards have no voice of their own.
+
+        A voice is a download, so the window says where to get one instead of letting the
+        story come out spoken by the machine's plain voice. OK runs it anyway.
+        """
+        if not self._plain_voice():
+            return True
+        language = self.story_language().name
+        if messagebox.askokcancel(self.t("speech_title"), self.t("voice_needed").format(language=language)):
+            return True
+        self._append(f"ERROR: {self.t('voice_stopped').format(language=language)}")
+        return False
 
     def _speech(self) -> tuple[str, bool]:
         """The engine this story's cards get, and whether one has to be installed first.
@@ -5275,9 +5330,6 @@ class Speech(Settings):
         self.engine_box = self._combo(cards, self.engine_keys, app.options["tts"])
         self.voice_keys: list[str | None] = [None]
         self.voice_box = self._combo(cards, self.voice_keys, app.options["voice"])
-        # A voice belongs to a language, so the box can hold nothing for the language this
-        # book is read in. That is said beside the box, before a run fails on it.
-        self.voice_warning = ttk.Label(cards, text="", style="Warn.TLabel")
         self.speed_box = self._combo(cards, self.speed_keys, app.options["speed"], SPEED_KEYS)
         self.expression_keys = list(tts.EXPRESSIONS)
         self.expression_box = self._combo(cards, self.expression_keys, app.options["expression"], EXPRESSION_KEYS)
@@ -5299,7 +5351,6 @@ class Speech(Settings):
         # both columns start from it, and each one starts at the engine it speaks with.
         self._row(cards, "speech_label", 1, self.engine_box)
         self._row(cards, "opt_voice", 2, self.voice_box)
-        self.voice_warning.grid(row=2, column=2, sticky="w", padx=(10, 0))
         self._row(cards, "opt_speed", 3, self.speed_box)
         self._row(cards, "opt_expression", 4, self.expression_box)
         self._row(cards, "opt_device", 5, self.device_box)
@@ -5392,7 +5443,7 @@ class Speech(Settings):
         return self.app.options["read_tts"] or self.engine()
 
     def language(self) -> Language:
-        return LANGUAGES.get(self.app.story_code(), LANGUAGES["en"])
+        return self.app.story_language()
 
     def _sample_text(self) -> str:
         """What the try box holds before the user types anything: the card's own words."""
@@ -5495,7 +5546,7 @@ class Speech(Settings):
         self.read_clip_box.configure(state="normal" if "clip" in read_live else "disabled")
         self.download_box.configure(state="readonly" if "download" in live else "disabled")
         self.download_button.state(["!disabled"] if "download" in live and self.download_keys else ["disabled"])
-        self._show_voice_warning(self._own_voices(self.engine(), self.voice_keys[1:]))
+        self.app._show_voice_warning()
 
     def _own_voices(self, engine: str, names: list[str]) -> list[str]:
         """The voices of the language the book is read in.
@@ -5519,26 +5570,13 @@ class Speech(Settings):
             self.voice_box.configure(values=[self._label_text(k) for k in self.voice_keys])
             saved = self.app.options["voice"]
             self.voice_box.set(self._label_text(saved if saved in own else (own[0] if own else None)))
-            self._show_voice_warning(own)
+            self.app._show_voice_warning()
         if read_names is not None:
             own = self._own_voices(self.read_engine(), read_names)
             self.read_voice_keys = [None, *read_names]
             self.read_voice_box.configure(values=[self._label_text(k, READ_VOICE_KEYS) for k in self.read_voice_keys])
             read = self.app.options["read_voice"]
             self.read_voice_box.set(self._label_text(read if read in own else None, READ_VOICE_KEYS))
-
-    def _show_voice_warning(self, own: list[str]) -> None:
-        """The red line beside the voice box: this engine has nothing to read this book with.
-
-        Only for an engine whose voice box is live - `auto` answers with whatever is on the
-        machine, and a greyed box has no missing voice to report.
-        """
-        if own or "voice" not in self.LIVE.get(self.engine(), ()):
-            self.voice_warning.configure(text="")
-            return
-        self.voice_warning.configure(
-            text=self.app.t("voice_missing").format(language=self.language().name)
-        )
 
     def _fill_downloads(self) -> None:
         """What this engine can fetch for this language and is not set up yet."""

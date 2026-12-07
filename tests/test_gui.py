@@ -1727,19 +1727,20 @@ def test_the_voice_is_asked_beside_the_engine_it_belongs_to(app: gui.App) -> Non
     inside = set(_walk(app.audio_card))
     assert page.engine_box.master in inside and page.voice_box.master in inside
     assert page.voice_box.grid_info()["row"] == page.engine_box.grid_info()["row"] + 1
-    assert page.voice_warning.grid_info()["row"] == page.voice_box.grid_info()["row"]
     assert page.cards_column is page.engine_box.master, "the engine heads the cards' column"
     assert app.t("speech_label") != app.t("opt_voice"), "the engine is not named after its voice"
 
 
 def test_the_engine_folds_away_with_the_chapter_card_column(app: gui.App) -> None:
     """Only what a card says out loud stays in sight with the Audio card shut: the engine
-    and the voice it reads with fold with the column they configure."""
+    and the voice it reads with fold with the column they configure, and the line saying
+    this book's language has no voice is read without opening anything."""
     head = app.audio_card.head
     assert app.announce_box.master is head and app.seconds_line.master is head
+    assert app.voice_warning.master is head, "the missing voice is said where the card is shut"
     inside = _walk(app.speech.advanced.body)
     assert app.speech.cards_column in inside, "the column folds under the Advanced card"
-    for box in (app.speech.engine_box, app.speech.voice_box, app.speech.voice_warning):
+    for box in (app.speech.engine_box, app.speech.voice_box):
         assert box in inside, f"{box.__class__.__name__} stays above the fold"
         assert box.master not in _walk(head), "it is not asked on the line that never folds"
 
@@ -1755,15 +1756,43 @@ def test_the_voice_is_a_voice_of_the_books_own_language(app: gui.App, tmp_path, 
     app.options["voice"] = "en_US-lessac-medium"
     page = _speech_page(app)
     assert page.voice_box.get() == app.t("voice_default"), "the other language's voice is not kept"
-    assert page.voice_warning.cget("text") == app.t("voice_missing").format(language="Français")
-    assert page.voice_warning.grid_info()["row"] == page.voice_box.grid_info()["row"]
+    assert app.voice_warning.cget("text") == app.t("voice_missing").format(language="Français")
 
     (tmp_path / "fr_FR-simon-medium.onnx").write_bytes(b"")
     page._show_engine()
     assert page.voice_box.get() == "fr_FR-simon-medium"
-    assert page.voice_warning.cget("text") == ""
+    assert app.voice_warning.cget("text") == ""
     page._close()
     assert app.options["voice"] == "fr_FR-simon-medium"
+
+
+def test_a_run_that_would_lose_its_voice_is_asked_first(app: gui.App, tmp_path, monkeypatch) -> None:
+    """`auto` reads the cards with Piper when a Piper voice for the book's language is on
+    the machine, and with the machine's plain voice when it is not. That second answer is
+    asked for before the run, not reported after it: the story is the thing being written,
+    and a voice is a download the window can still get."""
+    monkeypatch.setattr(gui.tts.settings, "speech_voices", lambda: tmp_path)
+    asked: list[tuple[str, str]] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda *answer: asked.append(answer) or False)
+    app.options["tts"] = "auto"
+    app.options["speech_language"] = "fr"
+
+    assert app._voice_choice() is False
+    assert asked == [(app.t("speech_title"), app.t("voice_needed").format(language="Français"))]
+    assert app.t("voice_stopped").format(language="Français") in app.log_view.get("1.0", "end")
+
+    asked.clear()
+    (tmp_path / "fr_FR-upmc-medium.onnx").write_bytes(b"")
+    assert app._voice_choice() is True
+    assert asked == [], "a voice for this language is nothing to ask about"
+
+    asked.clear()
+    tmp_path.joinpath("fr_FR-upmc-medium.onnx").unlink()
+    app.options["tts"] = "espeak"
+    assert app._voice_choice() is True and asked == [], "an engine chosen by name is used as chosen"
+    app.options["tts"] = "auto"
+    app.options["announce"] = "off"
+    assert app._voice_choice() is True and asked == [], "a card that says nothing needs no voice"
 
 
 def test_the_audio_page_asks_for_the_engine_it_configures(app: gui.App) -> None:

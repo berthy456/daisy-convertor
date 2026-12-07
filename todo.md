@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-06. Version 1.8.5. `main` is at `c53cb39` with these notes on top of it, `origin/main` at `3ee1fe4`: twenty-four commits are local and unpushed, waiting on a card test.
+State as of 2026-12-07. Version 1.8.5. `main` and `origin/main` are both at `b03f47b`: the twenty-four commits that were local are pushed.
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ State as of 2026-12-06. Version 1.8.5. `main` is at `c53cb39` with these notes o
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1424 pass + 11 skip in the `gate` container with the GUI file (350 s), 1098 pass + 3 skip without it on this Mac (223 s) |
+| Python tests | 1425 pass + 11 skip in the `gate` container with the GUI file (340 s), 1098 pass + 3 skip without it on this Mac (224 s) |
 | Browser tests | 327: 326 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
@@ -314,7 +314,27 @@ Asked 2026-12-06, written locally, not pushed.
 - `App._show_engines` and `App._choose_engine` moved into `Speech` (`_choose_engine` at `gui.py:5381`), beside `_choose_read_engine`; `App.engine_names` went with them, and `_relabel` no longer refills the engine box — `_rebuild_speech` builds the whole page in the new language. The widgets are now destroyed and rebuilt with the page, which is what `_rebuild_speech` already did to everything else in it.
 - A dead duplicate `_show_voice_warning` went with it: two definitions in a row, the first shadowed by the second and containing a call to itself.
 - Proven in `gate`, with screenshots of the card open, of **Advanced** folded, and of the red **No Français voice installed** line beside the voice box. No `web/` counterpart: the TTS Engine and Voice comboboxes are a documented parity exception (`§4`).
-- Open: the engine is now out of sight until **Advanced** is opened. If it has to stay readable with the Audio card shut, it goes back to the card's title band.
+- Open: the engine is now out of sight until **Advanced** is opened. If it has to stay readable with the Audio card shut, it goes back to the card's title band. Answered 2026-12-07: the engine stays folded, the red voice line came back out (#27).
+
+### The red voice line, back on the open Audio card (#27)
+
+Asked 2026-12-07: "The red No Francais voice installed should stay on the non collapsible part of the Audio card."
+
+- The label is built on the card's head (`gui.py:1341`), under **Say the title**, and written by `App._show_voice_warning` (`gui.py:4050`). `Speech` no longer owns it: `_show_live` and `_fill_voices` call `app._show_voice_warning()`, so the line is read with the Audio card shut.
+- The rule changed with the place. `App._plain_voice` (`gui.py:4039`) is the single answer: the line appears only when the run would fall back off Piper — the engine is `auto` or `piper` **and** no Piper voice for the book's language is on the machine. An engine chosen by name is used as chosen and has no fallback to report; announce mode `off` says nothing and needs no voice. The old rule warned for any engine whose voice box was empty.
+- `App.story_language` (`gui.py:4035`) is now that one answer for the spoken language; `Speech.language` delegates to it. `_choose_announce` refreshes the line, since a mode change is what switches the need off.
+- `tests/test_gui.py`: `test_the_engine_folds_away_with_the_chapter_card_column` asserts `app.voice_warning.master is app.audio_card.head`; the two "same row as the voice box" assertions are gone, the voice box being inside the fold.
+- Proven in `gate`: the line on the shut card with no French voice, and the same card clean with `fr_FR-upmc-medium` on disk.
+
+### Asked before a run that would lose its voice (#28)
+
+Asked 2026-12-07: "add a confirm popup on the start of the conversion: if a voice or an engine is not installed, ask the user if we continue or stop and tell how to install an engine or a voice: go to Audio>Advanced".
+
+- `App._voice_choice` (`gui.py:4063`) is called at the start of a run — `App._start` (`gui.py:3871`) and once for a batch in `App._start_batch` (`gui.py:3957`). It asks only when `_plain_voice()` is true. OK runs the story; Cancel stops it and logs `voice_stopped`, which names **Audio > Advanced**.
+- Two keys in ten locales: `voice_needed` (the dialog) and `voice_stopped` (the log line), beside `voice_missing` in `i18n.py:284` and its nine twins.
+- The emulator path (`App._test_story`) does not ask: a preview is not a delivery.
+- The engine dialog `_speech` is unchanged — OK installs the package, Cancel continues with the machine's voice. On a machine with neither the engine nor a voice the two questions come one after the other.
+- `tests/test_gui.py:1769` `test_a_run_that_would_lose_its_voice_is_asked_first` pins the four answers: asked and stopped with no French voice, silent with `fr_FR-upmc-medium`, silent for an engine chosen by name, silent for a card that says nothing.
 
 ### The inventory onto the card (#26)
 

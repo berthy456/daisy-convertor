@@ -74,6 +74,10 @@
           </label>
           <select id="archive-picker" hidden></select>
         </div>
+        <!-- Only Chrome and Edge let a page open a folder on the machine, so only they
+             can write onto a card. The line appears when a card was asked for in a
+             browser that cannot be asked for one. -->
+        <p id="card-note" class="muted" data-i18n="card_note" hidden></p>
 
         <div id="cover-section" class="cover">
           <div class="cover-head">

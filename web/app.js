@@ -1,3 +1,4 @@
+import { canWriteCard, installFlam, installLunii, pickCard } from "./card.js";
 import { CUT_LEVELS, cutChoices, extractBook, languageSample, normalizePath } from "./daisy.js";
 import { buildDaisyZip } from "./daisy2.js";
 import { buildDaisy3Zip } from "./daisy3.js";
@@ -86,6 +87,7 @@ const pauseLabel = document.getElementById("pause-label");
 const pauseSelect = document.getElementById("pause-after");
 const machineInputs = [...document.querySelectorAll('input[name="machine"]')];
 const archiveSelect = document.getElementById("archive-picker");
+const cardNote = document.getElementById("card-note");
 const coverSection = document.getElementById("cover-section");
 const negativeRow = document.getElementById("card-negative-row");
 const negativeBox = document.getElementById("card-negative");
@@ -165,6 +167,12 @@ const MACHINE_OF = {};
 for (const [machine, archives] of Object.entries(MACHINE_FORMATS)) {
   for (const archive of archives) MACHINE_OF[archive] = machine;
 }
+// A card machine is offered a third name that is no archive at all: the run that writes
+// the story onto the card instead of into a file the user then has to copy. It builds the
+// card's own archive, and only Chrome and Edge can be asked for the card's folder.
+const SEND_NAME = { lunii: "send-lunii", flam: "send-flam" };
+const SEND_ARCHIVE = { "send-lunii": "lunii-pk", "send-flam": "flam-pk" };
+let sendTo = null;
 // Where the frame sits over the cover and how far it is enlarged. `focus` stays
 // null until the user drags the frame somewhere of their own; until then the frame
 // sits on the middle of the cover.
@@ -567,6 +575,7 @@ function showFormat() {
   cardsSoundCard.hidden = NO_CARDS.includes(format);
   testButton.hidden = NO_CARDS.includes(format);
   showArchives();
+  showSend();
   showCardText();
   showCardSeconds();
   showCaptions();
@@ -578,6 +587,7 @@ function startFormat() {
   for (const input of machineInputs) {
     input.checked = input.value === MACHINE_OF[format];
     input.addEventListener("change", () => {
+      sendTo = null;
       format = MACHINE_FORMATS[input.value][0];
       remember(STORED_FORMAT, format);
       showFormat();
@@ -585,7 +595,9 @@ function startFormat() {
     });
   }
   archiveSelect.addEventListener("change", () => {
-    format = MACHINE_FORMATS[MACHINE_OF[format]][Number(archiveSelect.value)];
+    const chosen = archiveNames(MACHINE_OF[format])[Number(archiveSelect.value)];
+    format = SEND_ARCHIVE[chosen] ?? chosen;
+    sendTo = SEND_ARCHIVE[chosen] ? MACHINE_OF[format] : null;
     remember(STORED_FORMAT, format);
     showFormat();
     drawCrop();
@@ -593,24 +605,45 @@ function startFormat() {
   showFormat();
 }
 
+// The names the archive box holds for one player: the archives it reads, and for a card
+// the one name that sends the story onto the card instead of writing a file.
+const archiveNames = (machine) => [
+  ...MACHINE_FORMATS[machine],
+  ...(SEND_NAME[machine] ? [SEND_NAME[machine]] : []),
+];
+
 // The archive a player is handed, named after the file it writes. Only the players
 // that write two are asked, so the box is put away for the others.
 function showArchives() {
-  const archives = MACHINE_FORMATS[MACHINE_OF[format]];
-  if (archives.length < 2) {
+  const names = archiveNames(MACHINE_OF[format]);
+  if (names.length < 2) {
     archiveSelect.hidden = true;
     return;
   }
   archiveSelect.replaceChildren();
-  archives.forEach((archive, index) => {
+  names.forEach((name, index) => {
     const option = document.createElement("option");
     option.value = String(index);
-    option.dataset.i18n = `fmt_${archive.replaceAll("-", "_")}`;
+    option.dataset.i18n = `fmt_${name.replaceAll("-", "_")}`;
     option.textContent = t(option.dataset.i18n);
     archiveSelect.append(option);
   });
-  archiveSelect.value = String(archives.indexOf(format));
+  archiveSelect.value = String(names.indexOf(sendTo ? SEND_NAME[sendTo] : format));
   archiveSelect.hidden = false;
+}
+
+/**
+ * What the button that starts the run is called, and the warning a browser that cannot
+ * open a folder owes the user before they press it.
+ *
+ * The button takes the sending's name only when sending was asked for, the way the
+ * window's does; the line beside the archive box stays out of the way until a card is
+ * asked for in a browser that has no way to reach one.
+ */
+function showSend() {
+  saveButton.dataset.i18n = sendTo ? `fmt_send_${sendTo}` : "save";
+  saveButton.textContent = t(saveButton.dataset.i18n);
+  cardNote.hidden = !sendTo || canWriteCard();
 }
 
 function startNegative() {
@@ -1201,11 +1234,24 @@ function offer(name, bytes) {
   downloadLink.click();
 }
 
-/** One action: build the story for the chosen player and hand the zip over. */
+/** Write the built pack onto the card, the way the window's own installer does. */
+function installOnCard(card, pack) {
+  return sendTo === "flam" ? installFlam(pack, card) : installLunii(pack, card);
+}
+
+/**
+ * One action: build the story for the chosen player and hand it over — as a file, or
+ * onto the card when a card was asked for.
+ *
+ * The card's folder is asked for on the click itself, before anything is built: a
+ * browser lets a page open one only while it is still handling that click, and a story
+ * takes seconds to build.
+ */
 async function saveStory() {
   if (!source) return;
   saveButton.disabled = true;
   clearResult();
+  const card = sendTo ? await pickCard() : null;
   try {
     // A link still held by the box is fetched before anything is built: a story
     // built without the cover the user just pasted would be out of date at once.
@@ -1213,7 +1259,19 @@ async function saveStory() {
     await coverLookup;
     const pack = tested && tested.key === settingsKey() ? tested : await buildPack();
     if (pack === tested) log(t("test_reuse"));
-    offer(pack.name, pack.bytes);
+    if (!sendTo) {
+      offer(pack.name, pack.bytes);
+    } else if (card) {
+      const folder = await installOnCard(card, pack);
+      bar.value = 1;
+      log(t("log_card_written", { name: pack.name, folder }));
+    } else if (card === undefined) {
+      log(t("log_card_no_browser"));
+      offer(pack.name, pack.bytes);
+    } else {
+      bar.hidden = true;
+      log(t("log_card_cancelled"));
+    }
   } catch (error) {
     log(t("log_error", { message: error.message ?? error }));
     bar.hidden = true;
@@ -1232,7 +1290,9 @@ async function testStory() {
   if (!source) return;
   testButton.disabled = true;
   clearResult();
-  const target = await saveTarget();
+  // A story meant for a card is not a file to be saved somewhere: the player is what
+  // the user wants here, so no box is asked for.
+  const target = sendTo ? undefined : await saveTarget();
   if (target === null) {
     testButton.disabled = false;
     return;

@@ -236,3 +236,21 @@ test("the opening text names the packs the page reads, and not the epub it reads
   assert.ok(opening.includes("daisy"), "a DAISY audiobook pack is what the page is for");
   assert.ok(opening.includes("telmi"), "a story pack this converter wrote is read back in");
 });
+
+test("the card players are offered the sending, and the page says which browsers can do it", () => {
+  assert.ok(js.includes('const SEND_NAME = { lunii: "send-lunii", flam: "send-flam" };'), "no name sends onto a card");
+  assert.ok(
+    js.includes('const SEND_ARCHIVE = { "send-lunii": "lunii-pk", "send-flam": "flam-pk" };'),
+    "a sending builds the card's own archive, not one of its own",
+  );
+  for (const key of ["fmt_send_flam", "fmt_send_lunii", "card_note", "log_card_no_browser", "log_card_cancelled", "log_card_written"]) {
+    for (const language of Object.keys(UI)) assert.ok(UI[language][key], `${language} has no ${key}`);
+  }
+  assert.ok(at('id="card-note"') > at('id="archive-picker"'), "the warning stands under the player line");
+  assert.ok(html.includes('id="card-note" class="muted" data-i18n="card_note" hidden'), "it is put away until it is true");
+  assert.ok(js.includes("cardNote.hidden = !sendTo || canWriteCard();"), "it shows only for a card asked for in a browser that cannot open one");
+  assert.ok(js.includes('saveButton.dataset.i18n = sendTo ? `fmt_send_${sendTo}` : "save";'), "the button takes the sending's name");
+  assert.ok(js.includes("const card = sendTo ? await pickCard() : null;"), "the card is asked for on the click, before anything is built");
+  assert.ok(js.includes("installFlam(pack, card)") && js.includes("installLunii(pack, card)"), "the page writes the card itself");
+  assert.ok(js.includes("const target = sendTo ? undefined : await saveTarget();"), "testing a story meant for a card asks for no file");
+});

@@ -1,0 +1,522 @@
+// Writing a story onto the card itself: the ciphering the device does, done here.
+// Port of src/daisy2telmi/flam_device.py and src/daisy2telmi/lunii_device.py.
+//
+// A browser reaches a folder only through the File System Access API, which Chrome and
+// Edge have and no other browser does — that is why the page says which browsers can
+// write onto a card. The API has no rename, so a story folder is built in place instead
+// of being staged under another name and moved in at the end, and an existing story of
+// the same uuid is removed before the new one is written.
+
+import { cbcEncrypt, pad } from "./aes.js";
+import { cipherHead, decrypt as teaDecrypt, encrypt as teaEncrypt, TeaError } from "./tea.js";
+import { readZip } from "./zip.js";
+
+export class CardError extends Error {}
+
+const MDF_FILE = ".mdf";
+const MDF_VERSION_START = 0x02;
+const MDF_SERIAL_OFFSET = 0x32;
+const MDF_SERIAL_FIELD_LEN = 24;
+const MDF_KEY_OFFSET = 0x4e;
+const MDF_IV_OFFSET = 0x5e;
+const MDF_MIN_LEN = MDF_IV_OFFSET + 16;
+const SERIAL_LEN = 7;
+const KEY_FILE = "key";
+const KEY_FILE_GAP = 10;
+const KEY_FILE_TAIL = 8;
+const FLAM_STORIES_DIR = "str";
+const FLAM_LIBRARY_DIR = "etc/library";
+const FLAM_LIBRARY_CACHE = "usr/0/library.cache";
+const FLAM_INDEX_FILE = "list";
+const MAX_INDEX_BYTES = 1024 * 1024;
+const MAX_COMPONENT = 255;
+const FORBIDDEN = '<>:"|?*\\';
+const RESERVED = new Set(["CON", "PRN", "AUX", "NUL"]);
+const FLAM_IGNORED = new Set(["uuid.bin", "_metadata.json", "_thumbnail.png", "bt"]);
+const FLAM_REQUIRED = ["uuid.bin", "info.plain", "main.lua", "version"];
+
+const MD_FILE = ".md";
+const MD_V1_SIZE = 512;
+const MD_KEY_OFFSET = 0x100;
+const MD_KEY_LEN = 0x100;
+const MD_SNU_OFFSET = 0x0a;
+const MD_SNU_LEN = 8;
+const MD_VID_OFFSET = 0x12;
+const MD_PID_OFFSET = 0x14;
+const MD_FW_OFFSET = 0x06;
+const USB_IDS = new Map([
+  ["0c45/6820", 1],
+  ["0c45/6840", 1],
+  ["0483/a341", 2],
+]);
+const GENERIC_KEY = Uint8Array.from(
+  "0a7abd91a94054a76c9dd4bbe3c0dce0".match(/../g).map((pair) => parseInt(pair, 16)),
+);
+const BT_SOURCE = 0x40;
+const LUNII_STORIES_DIR = ".content";
+const LUNII_INDEX_FILE = ".pi";
+const UUID_BYTES = 16;
+const NAME_LEN = 8;
+const LUNII_IGNORED = new Set(["uuid.bin", "_metadata.json", "_thumbnail.png", "bt"]);
+const LUNII_REQUIRED = ["uuid.bin", "li.plain", "ni", "ri.plain", "si.plain"];
+
+const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+const bytesFromHex = (text) => Uint8Array.from(text.match(/../g).map((pair) => parseInt(pair, 16)));
+const le = (raw, offset, size) => {
+  let value = 0;
+  for (let at = size - 1; at >= 0; at--) value = value * 256 + raw[offset + at];
+  return value;
+};
+
+/** This browser can be asked for a card's folder, so it can write onto one. */
+export function canWriteCard() {
+  return typeof globalThis.window?.showDirectoryPicker === "function";
+}
+
+/**
+ * Ask which card to write onto.
+ * null: the user backed out, or refused the card. undefined: this browser cannot ask at all.
+ */
+export async function pickCard() {
+  if (!canWriteCard()) return undefined;
+  let root;
+  try {
+    root = await globalThis.window.showDirectoryPicker({ mode: "readwrite" });
+  } catch (error) {
+    return error?.name === "AbortError" ? null : undefined;
+  }
+  const wanted = { mode: "readwrite" };
+  if ((await root.queryPermission?.(wanted)) === "granted") return root;
+  return (await root.requestPermission?.(wanted)) === "granted" ? root : null;
+}
+
+async function existingFolder(root, name) {
+  try {
+    return await root.getDirectoryHandle(name, { create: false });
+  } catch {
+    return null;
+  }
+}
+
+async function existingFile(root, name) {
+  try {
+    const handle = await root.getFileHandle(name, { create: false });
+    return new Uint8Array(await (await handle.getFile()).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/** Write `data` at `path`, a name with `/` between its folders, making the folders it needs. */
+async function writeAt(root, path, data) {
+  const parts = path.split("/");
+  let folder = root;
+  for (const part of parts.slice(0, -1)) folder = await folder.getDirectoryHandle(part, { create: true });
+  const file = await folder.getFileHandle(parts[parts.length - 1], { create: true });
+  const writable = await file.createWritable();
+  await writable.write(new Blob([data]));
+  await writable.close();
+}
+
+/** The folder `path` names, or null when the card has no such folder. */
+async function existingPath(root, path) {
+  let folder = root;
+  for (const part of path.split("/")) {
+    folder = await existingFolder(folder, part);
+    if (folder === null) return null;
+  }
+  return folder;
+}
+
+/** The folder `path` names, making the folders it needs. */
+async function folderAt(root, path) {
+  let folder = root;
+  for (const part of path.split("/")) folder = await folder.getDirectoryHandle(part, { create: true });
+  return folder;
+}
+
+async function removeEntry(root, name) {
+  try {
+    await root.removeEntry(name, { recursive: true });
+  } catch {
+    // Nothing of that name was on the card, which is the usual case.
+  }
+}
+
+async function removePath(root, path) {
+  const parts = path.split("/");
+  const folder = await existingPath(root, parts.slice(0, -1).join("/"));
+  if (folder === null) return;
+  await removeEntry(folder, parts[parts.length - 1]);
+}
+
+/** A name a card can hold, folder by folder, the way the device's own rules allow one. */
+function reserved(part) {
+  const stem = part.split(".")[0].toUpperCase();
+  if (RESERVED.has(stem)) return true;
+  return ["COM", "LPT"].includes(stem.slice(0, 3)) && stem.length === 4 && "0123456789".includes(stem[3]);
+}
+
+function control(char) {
+  const code = char.codePointAt(0);
+  return code <= 0x1f || (code >= 0x7f && code <= 0x9f);
+}
+
+function flamComponent(part) {
+  if (!part || part === "." || part === "..") return false;
+  if (part.length > MAX_COMPONENT) return false;
+  if (part.endsWith(".") || part.endsWith(" ")) return false;
+  if (reserved(part)) return false;
+  return [...part].every((char) => !control(char) && !FORBIDDEN.includes(char));
+}
+
+const flamSafe = (name) => name.split("/").every(flamComponent);
+
+function luniiSafe(name) {
+  if (!name || name.startsWith("/") || name.includes(":") || name.split("/")[0].startsWith(".")) return false;
+  return name.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+/** `uuid.bin` as the folder name a Flam reads: lowercase `8-4-4-4-12`. */
+function flamFolder(raw) {
+  if (raw.length !== UUID_BYTES) throw new CardError(`uuid.bin is ${raw.length} bytes, not ${UUID_BYTES}`);
+  const text = hex(raw);
+  return [text.slice(0, 8), text.slice(8, 12), text.slice(12, 16), text.slice(16, 20), text.slice(20, 32)].join("-");
+}
+
+function isUuid(text) {
+  if (text.length !== 36) return false;
+  return [...text].every((char, position) =>
+    position === 8 || position === 13 || position === 18 || position === 23
+      ? char === "-"
+      : "0123456789abcdefABCDEF".includes(char),
+  );
+}
+
+/** `<8 hex>`: the last eight characters of the uuid, as a Lunii names its story folders. */
+function luniiFolder(raw) {
+  if (raw.length !== UUID_BYTES) throw new CardError(`uuid.bin is ${raw.length} bytes, not ${UUID_BYTES}`);
+  return hex(raw).slice(24).toUpperCase();
+}
+
+// The Flam.
+
+/** The firmware version `.mdf` carries, with or without its `main:` prefix. */
+function firmwareMain(mdf) {
+  let text = new TextDecoder().decode(mdf.subarray(MDF_VERSION_START, MDF_SERIAL_OFFSET));
+  const at = text.indexOf("main:");
+  text = (at >= 0 ? text.slice(at + 5) : text).replace(/^\s+/g, "");
+  let end = 0;
+  while (end < text.length && (text[end] === "." || "0123456789".includes(text[end]))) end++;
+  let version = text.slice(0, end);
+  const following = text.slice(end, end + 1);
+  if (version.endsWith(".") && (!following || /\s/.test(following) || "-\x00".includes(following))) {
+    version = version.slice(0, -1);
+  }
+  if (!version || !"0123456789".includes(version[0])) throw new CardError("the firmware version in .mdf cannot be read");
+  return version;
+}
+
+function firmwareFamily(version) {
+  const parts = version.split(".");
+  if (!parts.every((part) => part && [...part].every((char) => "0123456789".includes(char)))) {
+    throw new CardError(`firmware ${version} cannot be read`);
+  }
+  if (parts[0] !== "2") throw new CardError(`firmware ${version}: only a 2.x Flam keeps its story keys in .mdf`);
+  return parts[0];
+}
+
+/** The serial field of `.mdf`: 14 hex characters then 10 zero bytes. */
+function mdfSerial(field) {
+  if (field.length !== MDF_SERIAL_FIELD_LEN) throw new CardError("the serial field of .mdf has the wrong length");
+  const digits = field.subarray(0, 2 * SERIAL_LEN);
+  if ([...field.subarray(2 * SERIAL_LEN)].some((byte) => byte !== 0)) {
+    throw new CardError("the serial field of .mdf holds more than 14 characters");
+  }
+  if (digits.some((byte) => byte > 0x7f)) throw new CardError("the serial field of .mdf is not ASCII");
+  const text = new TextDecoder().decode(digits);
+  if (![...text].every((char) => "0123456789abcdefABCDEF".includes(char))) {
+    throw new CardError(`the serial field of .mdf reads ${text}, not 14 hex characters`);
+  }
+  return bytesFromHex(text);
+}
+
+/** The keys one Flam writes its stories with, read from its `.mdf`. */
+function flamDevice(mdf) {
+  if (mdf.length < MDF_MIN_LEN) throw new CardError(`.mdf is ${mdf.length} bytes, ${MDF_MIN_LEN} needed`);
+  if (mdf[0] !== 0x01 || mdf[1] !== 0x00) throw new CardError(".mdf does not start with 01 00: it is not a Flam's");
+  const firmware = firmwareMain(mdf);
+  firmwareFamily(firmware);
+  const serial = mdfSerial(mdf.subarray(MDF_SERIAL_OFFSET, MDF_SERIAL_OFFSET + MDF_SERIAL_FIELD_LEN));
+  const key = mdf.subarray(MDF_KEY_OFFSET, MDF_KEY_OFFSET + 16);
+  const iv = mdf.subarray(MDF_IV_OFFSET, MDF_IV_OFFSET + 16);
+  const text = hex(serial);
+  return {
+    firmware,
+    serial: text,
+    keyFile: new TextEncoder().encode(text + "\x00".repeat(KEY_FILE_GAP) + text.slice(0, KEY_FILE_TAIL)),
+    encrypt: (plain) => cbcEncrypt(pad(plain), key, iv),
+  };
+}
+
+/** The name on the card and whether the entry is ciphered (null: the launcher's own file). */
+function flamPlan(name) {
+  if (FLAM_IGNORED.has(name.toLowerCase())) return null;
+  if (!flamSafe(name)) throw new CardError(`entry name refused: ${name}`);
+  const plain = name.toLowerCase().endsWith(".plain");
+  const stem = plain ? name.slice(0, -6) : name;
+  let target;
+  let encrypted;
+  if (stem.toLowerCase().endsWith(".lua")) {
+    target = `${stem.slice(0, -4)}.lsf`;
+    encrypted = true;
+  } else if (plain) {
+    target = stem;
+    encrypted = true;
+  } else {
+    target = name;
+    encrypted = false;
+  }
+  if (!flamSafe(target) || target.toLowerCase() === KEY_FILE) throw new CardError(`entry name refused: ${name}`);
+  return { target, encrypted };
+}
+
+function flamEntries(entries) {
+  const names = entries.map((entry) => entry.name);
+  for (const required of FLAM_REQUIRED) {
+    if (!names.includes(required)) throw new CardError(`${required} is missing from the pack`);
+  }
+  const planned = [];
+  const seen = new Map();
+  for (const entry of entries) {
+    const step = flamPlan(entry.name);
+    if (step === null) continue;
+    const folded = step.target.toUpperCase();
+    if (seen.has(folded)) throw new CardError(`${entry.name} and ${seen.get(folded)} both land on ${step.target}`);
+    seen.set(folded, entry.name);
+    planned.push({ ...entry, ...step });
+  }
+  return planned;
+}
+
+/** The uuids of `etc/library/list`, in order, lowercase, duplicates dropped. */
+async function readFlamIndex(root) {
+  const library = await existingPath(root, FLAM_LIBRARY_DIR);
+  if (library === null) return [];
+  const raw = await existingFile(library, FLAM_INDEX_FILE);
+  if (raw === null) return [];
+  if (raw.length > MAX_INDEX_BYTES) throw new CardError(`list is over ${MAX_INDEX_BYTES} bytes`);
+  if (raw.some((byte) => byte === 0)) throw new CardError("list holds a zero byte");
+  let text = new TextDecoder().decode(raw);
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  text = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  const entries = [];
+  const seen = new Set();
+  let problems = 0;
+  for (let line of text.split("\n")) {
+    line = line.trim();
+    if (!line) continue;
+    if (!isUuid(line)) {
+      problems++;
+      continue;
+    }
+    const uuid = line.toLowerCase();
+    if (seen.has(uuid)) continue;
+    seen.add(uuid);
+    entries.push(uuid);
+  }
+  if (text.trim() && !entries.length) throw new CardError("list holds no uuid the device can read");
+  return entries;
+}
+
+/** Put `uuid` at the end of the story list and drop the firmware's cache. */
+async function addFlamStory(root, uuid) {
+  if (!isUuid(uuid)) throw new CardError(`${uuid} is not a uuid the device can read`);
+  const wanted = uuid.toLowerCase();
+  const entries = await readFlamIndex(root);
+  if (entries.includes(wanted)) return false;
+  entries.push(wanted);
+  const library = await folderAt(root, FLAM_LIBRARY_DIR);
+  await writeAt(library, FLAM_INDEX_FILE, new TextEncoder().encode(entries.map((one) => `${one}\n`).join("")));
+  await removePath(root, FLAM_LIBRARY_CACHE);
+  return true;
+}
+
+/**
+ * Write `pack`, the `.plain.pk` this page just built, onto the Flam whose folder was picked.
+ *
+ * The story folder lands in `str/<uuid>`, its uuid joins `etc/library/list`, and the
+ * firmware's `usr/0/library.cache` is dropped so the menu rebuilds.
+ */
+export async function installFlam(pack, root) {
+  const mdf = await existingFile(root, MDF_FILE);
+  if (mdf === null) throw new CardError(`${root.name} has no ${MDF_FILE}: it is not a mounted Flam`);
+  const device = flamDevice(mdf);
+  const stories = await existingFolder(root, FLAM_STORIES_DIR);
+  if (stories === null) throw new CardError(`${root.name} has no ${FLAM_STORIES_DIR} folder: it is not a mounted Flam`);
+  const pack_entries = await readZip(pack.bytes);
+  const entries = flamEntries(pack_entries);
+  const uuid = flamFolder(pack_entries.find((entry) => entry.name === "uuid.bin").data);
+  await removeEntry(stories, uuid);
+  const story = await stories.getDirectoryHandle(uuid, { create: true });
+  try {
+    for (const entry of entries) {
+      const data = entry.encrypted ? device.encrypt(entry.data) : entry.data;
+      await writeAt(story, entry.target, data);
+    }
+    await writeAt(story, KEY_FILE, device.keyFile);
+  } catch (error) {
+    await removeEntry(stories, uuid);
+    throw error;
+  }
+  await addFlamStory(root, uuid);
+  return uuid;
+}
+
+// The Lunii.
+
+/** The device the card was written for, and the key its stories are ciphered with. */
+function luniiDevice(md) {
+  const version = le(md, 0x00, 2);
+  if ((version === 6 || version === 7) && (md.length === 112 || md.length === 128)) {
+    throw new CardError(
+      `.md is a v3 Lunii's .md (version ${version}): a v3 card cipheres its stories with AES keys only the key file the Lunii app kept for this device holds`,
+    );
+  }
+  if (!(version >= 1 && version <= 5) || md.length !== MD_V1_SIZE) {
+    throw new CardError(
+      `.md is .md version ${version} at ${md.length} bytes: not the 512-byte .md of a v1 or v2 card`,
+    );
+  }
+  const vid = le(md, MD_VID_OFFSET, 2).toString(16).padStart(4, "0");
+  const pid = le(md, MD_PID_OFFSET, 2).toString(16).padStart(4, "0");
+  const ids = `${vid}/${pid}`;
+  if (!USB_IDS.has(ids)) {
+    throw new CardError(`.md names USB 0x${vid}/0x${pid}: not a Lunii this page writes for`);
+  }
+  const snu = hex(md.subarray(MD_SNU_OFFSET, MD_SNU_OFFSET + MD_SNU_LEN)).toUpperCase();
+  const firmware = `${le(md, MD_FW_OFFSET, 2)}.${le(md, MD_FW_OFFSET + 2, 2)}`;
+  const plain = teaDecrypt(md.subarray(MD_KEY_OFFSET, MD_KEY_OFFSET + MD_KEY_LEN), GENERIC_KEY);
+  return { version: USB_IDS.get(ids), firmware, snu, deviceKey: Uint8Array.from([...plain.subarray(8, 16), ...plain.subarray(0, 8)]) };
+}
+
+/**
+ * The name the card holds `entry` under.
+ *
+ * A `.plain.pk` carries the card's names before they were ciphered: `li.plain` is the
+ * card's `li`, and `rf/000/<8 hex>.bmp` is its `rf/000/<8 hex>`. The card's own names are
+ * lowercase but for the eight characters of a media uuid, which are upper.
+ */
+function cardName(entry) {
+  let name = entry.toLowerCase().endsWith(".plain") ? entry.slice(0, -6) : entry;
+  name = name.replaceAll("\\", "/").toLowerCase();
+  for (const suffix of [".mp3", ".bmp"]) {
+    if (name.endsWith(suffix)) {
+      name = name.slice(0, -suffix.length);
+      break;
+    }
+  }
+  const at = name.lastIndexOf("/");
+  const folder = at < 0 ? "" : name.slice(0, at);
+  const base = name.slice(at + 1);
+  const named = base.length >= NAME_LEN ? base.toUpperCase() : base;
+  const dir = folder.length >= NAME_LEN && !folder.includes("/") ? folder.toUpperCase() : folder;
+  return dir ? `${dir}/${named}` : named;
+}
+
+/**
+ * The key the card holds `entry` ciphered with: none for `ni` and `nm`.
+ *
+ * `bt` is never asked for here: the pack's own `bt` is dropped and the card's is written
+ * from the ciphered `ri` head with the device key, which is what the firmware reads back.
+ */
+function storyKey(entry) {
+  if (entry.endsWith("ni") || entry.endsWith("nm")) return null;
+  return GENERIC_KEY;
+}
+
+function luniiEntries(entries) {
+  const names = entries.map((entry) => entry.name);
+  for (const required of LUNII_REQUIRED) {
+    if (!names.includes(required)) throw new CardError(`${required} is missing from the pack`);
+  }
+  const planned = [];
+  const seen = new Map();
+  for (const entry of entries) {
+    if (LUNII_IGNORED.has(entry.name)) continue;
+    const target = cardName(entry.name);
+    if (!luniiSafe(target)) throw new CardError(`entry name refused: ${entry.name}`);
+    const folded = target.toUpperCase();
+    if (seen.has(folded)) throw new CardError(`${entry.name} and ${seen.get(folded)} both land on ${target}`);
+    seen.set(folded, entry.name);
+    planned.push({ ...entry, target });
+  }
+  return planned;
+}
+
+/** The uuid records of `.pi`, in order. Hidden stories are the card's own and are left alone. */
+async function readLuniiIndex(root) {
+  const raw = await existingFile(root, LUNII_INDEX_FILE);
+  if (raw === null) return [];
+  if (raw.length % UUID_BYTES) {
+    throw new CardError(`.pi is ${raw.length} bytes: not whole ${UUID_BYTES}-byte uuid records`);
+  }
+  return Array.from({ length: raw.length / UUID_BYTES }, (_, at) => raw.subarray(at * UUID_BYTES, (at + 1) * UUID_BYTES));
+}
+
+/** Put the uuid at the end of the story list. Without this the story folder sits on the card and never shows in the menu. */
+async function addLuniiStory(root, uuid) {
+  const entries = await readLuniiIndex(root);
+  if (entries.some((entry) => hex(entry) === hex(uuid))) return false;
+  entries.push(uuid);
+  await writeAt(root, LUNII_INDEX_FILE, new Uint8Array(entries.reduce((all, one) => all.concat([...one]), [])));
+  return true;
+}
+
+/**
+ * Write `pack`, the `.plain.pk` this page just built, onto the Lunii whose folder was picked.
+ *
+ * The story folder lands in `.content/<8 hex>`, its uuid joins `.pi`, and each file is
+ * ciphered as the device ciphers it: the first 512 bytes with the key every Lunii shares,
+ * `ni` and `nm` left plain, and `bt` cut from the ciphered `ri` with the key this card's
+ * own `.md` carries.
+ */
+export async function installLunii(pack, root) {
+  const md = await existingFile(root, MD_FILE);
+  const stories = await existingFolder(root, LUNII_STORIES_DIR);
+  const listed = await existingFile(root, LUNII_INDEX_FILE);
+  if (md === null || (stories === null && listed === null)) {
+    throw new CardError(`${root.name} has no ${MD_FILE} beside a story list: it is not a mounted Lunii`);
+  }
+  const device = luniiDevice(md);
+  const pack_entries = await readZip(pack.bytes);
+  const entries = luniiEntries(pack_entries);
+  const uuid = pack_entries.find((entry) => entry.name === "uuid.bin").data;
+  const folder = luniiFolder(uuid);
+  const content = await root.getDirectoryHandle(LUNII_STORIES_DIR, { create: true });
+  await removeEntry(content, folder);
+  const story = await content.getDirectoryHandle(folder, { create: true });
+  try {
+    for (const entry of entries) {
+      const key = storyKey(entry.name);
+      let data = entry.data;
+      if (key !== null) {
+        try {
+          data = cipherHead(data, key);
+        } catch (error) {
+          if (!(error instanceof TeaError)) throw error;
+          throw new CardError(`${entry.name} cannot be ciphered: ${error.message}`);
+        }
+      }
+      await writeAt(story, entry.target, data);
+      if (entry.name === "ri.plain") {
+        await writeAt(story, "bt", teaEncrypt(data.subarray(0, BT_SOURCE), device.deviceKey));
+      }
+    }
+  } catch (error) {
+    await removeEntry(content, folder);
+    throw error;
+  }
+  await addLuniiStory(root, uuid);
+  return folder;
+}

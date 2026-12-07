@@ -3890,6 +3890,265 @@ def test_a_folder_named_in_options_that_holds_no_keys_is_not_sent_to(
     assert str(app._report_line.cget("foreground")) == gui.ALERT
 
 
+def _two_stories(machine: str) -> list:
+    """Two stories as the card's own module names them: one with a title, one without."""
+    module = gui.CARD_DEVICES[machine]
+    if machine == "flam":
+        return [
+            module.Story("daaa7c6b-1111-2222-3333-444444444444", "L'épreuve du Flam", 1_048_576),
+            module.Story("9a36cccd-1111-2222-3333-444444444444", "", 900),
+        ]
+    return [
+        module.Story("daaa7c6b-1111-2222-3333-444444444444", "DAAA7C6B", 1_048_576),
+        module.Story("9a36cccd-1111-2222-3333-444444444444", "9A36CCCD", 900),
+    ]
+
+
+def _device_error(machine: str):
+    return gui.flam_device.FlamDeviceError if machine == "flam" else gui.lunii_device.LuniiDeviceError
+
+
+def _stories_window(app: gui.App, monkeypatch, tmp_path, machine: str, stories: list | None = None):
+    """The stories window, opened over a card that answers with `stories`."""
+    module = gui.CARD_DEVICES[machine]
+    card = tmp_path / machine.upper()
+    card.mkdir(exist_ok=True)
+    monkeypatch.setattr(module, "find_mounts", lambda: [card])
+    monkeypatch.setattr(module, "stories", lambda _root: _two_stories(machine) if stories is None else stories)
+    monkeypatch.setattr(module, "free_space", lambda _root: 4 * 1024 * 1024)
+    app.format_var.set(machine)
+    app._show_formats()
+    app._open_stories()
+    app.root.update()
+    return app.stories_windows[machine]
+
+
+def _card_pack(path: Path, machine: str) -> Path:
+    """A real archive holding what a story for `machine` must hold."""
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in gui.CARD_DEVICES[machine].REQUIRED:
+            archive.writestr(name, b"x")
+    return path
+
+
+def test_the_stories_button_stands_only_for_a_machine_with_a_card(app: gui.App) -> None:
+    assert app.stories_button.master is app._picks, "it stands beside the box that chooses the machine"
+    assert app.stories_windows == {}, "the window exists only once it is asked for"
+    for fmt in ("telmi", "mp3", "daisy3", "merlin"):
+        app.format_var.set(fmt)
+        app._show_formats()
+        assert app.stories_button.grid_info() == {}, f"{fmt} has no card this window could list"
+    for machine in gui.CARD_STORIES:
+        app.format_var.set(machine)
+        app._show_formats()
+        assert app.stories_button.grid_info(), f"{machine} has a card to list"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_stories_window_lists_each_story_the_card_holds(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    assert page.window.winfo_viewable(), "its button opens it"
+    rows = page.rows.get_children()
+    assert len(rows) == 2
+    titled, nameless = _two_stories(machine)
+    assert page.rows.item(rows[0], "values") == ("☒", titled.name, titled.uuid, "1.0 MB")
+    assert page.rows.item(rows[1], "values") == ("☒", nameless.name, nameless.uuid, "900 B")
+    assert page.space_line.cget("text") == app.t("stories_space").format(
+        card=tmp_path / machine.upper(), size="4.0 MB"
+    )
+    assert str(page.space_line.cget("foreground")) == gui.INK
+
+    app._open_stories()
+    assert len(page.rows.get_children()) == 2, "opening it twice does not draw the list twice"
+    assert page.window.winfo_viewable()
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_stories_window_says_why_it_holds_no_line(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    module = gui.CARD_DEVICES[machine]
+    monkeypatch.setattr(module, "find_mounts", lambda: [])
+    app.format_var.set(machine)
+    app._show_formats()
+    app._open_stories()
+    app.root.update()
+    page = app.stories_windows[machine]
+    assert not page.rows.get_children()
+    assert page.space_line.cget("text") == app.t(f"{machine}_not_mounted")
+    assert str(page.space_line.cget("foreground")) == gui.ALERT
+
+    card = tmp_path / machine.upper()
+    card.mkdir()
+    monkeypatch.setattr(module, "find_mounts", lambda: [card])
+    monkeypatch.setattr(module, "stories", lambda _root: [])
+    page.refresh()
+    assert page.space_line.cget("text") == app.t("stories_empty").format(machine=app.t(f"machine_{machine}"))
+    assert str(page.space_line.cget("foreground")) == gui.ALERT
+
+    monkeypatch.setattr(
+        module, "stories", lambda _root: (_ for _ in ()).throw(_device_error(machine)("no keys here"))
+    )
+    page.refresh()
+    assert page.space_line.cget("text") == "no keys here"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_ticked_stories_are_the_ones_saved(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    written: list[str] = []
+    monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+
+    page._toggle(1)
+    assert page.rows.item(page.rows.get_children()[1], "values")[0] == "☐"
+    assert [story.uuid for story in page._chosen()] == ["daaa7c6b-1111-2222-3333-444444444444"]
+
+    page._save()
+    _settled(app, page.send_button)
+    assert written == ["daaa7c6b-1111-2222-3333-444444444444"], "only the ticked line was read off the card"
+    assert app.t("stories_saved").format(n=1, path=tmp_path / "backup") in app.log_view.get("1.0", "end")
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_saving_no_story_says_so(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    written: list[str] = []
+    monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+
+    page._toggle(0)
+    page._toggle(1)
+    page._save()
+    assert written == []
+    assert app.t("stories_none") in app.log_view.get("1.0", "end")
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_backing_up_the_whole_card_is_asked_first(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    asked: list[tuple[str, str]] = []
+    written: list[str] = []
+    monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: asked.append((title, body)) or False)
+
+    page._backup_all()
+    assert asked == [(app.t(f"stories_backup_{machine}"), app.t("stories_backup_ask").format(
+        n=2, machine=app.t(f"machine_{machine}")))]
+    assert written == [], "answering no writes nothing"
+
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: True)
+    page._backup_all()
+    _settled(app, page.send_button)
+    assert len(written) == 2, "answering yes reads every story on the card"
+    assert app.t("stories_saved").format(n=2, path=tmp_path / "backup") in app.log_view.get("1.0", "end")
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_story_that_cannot_be_read_does_not_stop_the_others(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+
+    def half(card, uuid, _dest):
+        if str(uuid).startswith("9a36"):
+            raise _device_error(machine)("no keys here")
+        return Path("p.pk")
+
+    monkeypatch.setattr(module, "backup", half)
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: True)
+    page._backup_all()
+    _settled(app, page.send_button)
+    shown = app.log_view.get("1.0", "end")
+    assert f"ERROR: {_two_stories(machine)[1].name}: no keys here" in shown
+    assert app.t("stories_saved").format(n=1, path=tmp_path / "backup") in shown
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_pack_written_for_the_other_machine_is_refused(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    other = "lunii" if machine == "flam" else "flam"
+    pack = _card_pack(tmp_path / f"story.{other}.pk", other)
+    sent: list[Path] = []
+    monkeypatch.setattr(module, "install", lambda p, _device, _card: sent.append(p) or Path("SENT"))
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(pack))
+
+    page._send()
+    assert sent == [], "the card was never written to"
+    shown = app.log_view.get("1.0", "end")
+    assert f"ERROR: {app.t('stories_wrong_format').format(pack=pack.name, machine=app.t(f'machine_{machine}'))}" in shown
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_pack_the_card_can_take_goes_onto_it(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    pack = _card_pack(tmp_path / f"story.{machine}.pk", machine)
+    sent: list[tuple[Path, object, Path]] = []
+    monkeypatch.setattr(module, "install", lambda p, device, card: sent.append((p, device, card)) or Path("SENT"))
+    monkeypatch.setattr(module, "read_mdf" if machine == "flam" else "read_md", lambda _path: "KEYS")
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(pack))
+
+    page._send()
+    _settled(app, page.send_button)
+    assert sent == [(pack, "KEYS", tmp_path / machine.upper())]
+    assert app.t("stories_sent").format(name="SENT") in app.log_view.get("1.0", "end")
+    assert len(page.rows.get_children()) == 2, "the list was read again off the card"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_card_pulled_out_while_the_window_is_open_is_said_so(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    monkeypatch.setattr(module, "find_mounts", lambda: [])
+    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    page._save()
+    assert not page.rows.get_children(), "the list was read again and found nothing"
+    assert f"ERROR: {app.t(f'{machine}_not_mounted')}" in app.log_view.get("1.0", "end")
+
+
+def test_the_stories_window_follows_the_language(app: gui.App, monkeypatch, tmp_path) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    app.language_var.set("fr")
+    app._relabel()
+    assert page.window.title() == i18n.text("fr", "stories_list")
+    assert page.rows.heading("name")["text"] == i18n.text("fr", "stories_name")
+    assert page.rows.heading("size")["text"] == i18n.text("fr", "stories_size")
+    assert page.save_button.cget("text") == i18n.text("fr", "stories_save")
+    assert page.backup_button.cget("text") == i18n.text("fr", "stories_backup_flam")
+    assert page.space_line.cget("text") == i18n.text("fr", "stories_space").format(
+        card=tmp_path / "FLAM", size="4.0 MB"
+    )
+
+
+def test_the_stories_window_is_rebuilt_when_the_machine_changes(app: gui.App, monkeypatch, tmp_path) -> None:
+    flam = _stories_window(app, monkeypatch, tmp_path, "flam")
+    flam.window.withdraw()
+    lunii = _stories_window(app, monkeypatch, tmp_path, "lunii")
+    assert lunii is not flam, "a Lunii list is not a Flam list"
+    assert lunii.machine == "lunii"
+    assert lunii.rows.get_children(), "and it read the Lunii, not the Flam"
+    app.format_var.set("flam")
+    app._show_formats()
+    app._open_stories()
+    app.root.update()
+    assert app.stories_windows["flam"] is flam, "one window per machine, not one per click"
+    assert flam.window.winfo_viewable(), "and the Flam window came back where it stood"
+
+
 def test_an_mp3_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:
     """A plain player is given no cards, so the window has nothing to draw, nothing to
     preview, no cover to place and no card to letter."""

@@ -189,7 +189,7 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 ### Gates a change must pass
 
 - **Version**: three places, `tests/test_version.py` fails otherwise.
-- **Parity**: every change that can apply to the other platforms goes to `web/` too. Documented exceptions, all because a browser cannot do the thing: the jobs list, TTS and AI voice (including the TTS Engine and Voice comboboxes), the AI cover pipeline, "Send to the Flam", "Send to the Lunii", the CLI-only mount fields, the GUI's drawn title band, the GUI **Browse** button opening on a pack's own pictures, and the web page already hiding the negative row.
+- **Parity**: every change that can apply to the other platforms goes to `web/` too. Documented exceptions, all because a browser cannot do the thing: the jobs list, TTS and AI voice (including the TTS Engine and Voice comboboxes), the AI cover pipeline, "Send to the Flam", "Send to the Lunii", the CLI-only mount fields, the GUI's drawn title band, the GUI **Browse** button opening on a pack's own pictures, the GUI **Stories list** window, and the web page already hiding the negative row.
 - **Format gates**: `--ai-cover`, the cover buttons and the negative tick belong to the `lunii` export alone (`tests/test_ombres.py:122` asserts the other four are refused).
 - **Docs**: `manual.md` and the READMEs state facts, not narrative; no explanatory comment in a config; a test report stays short.
 

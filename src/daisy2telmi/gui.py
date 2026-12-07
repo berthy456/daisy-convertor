@@ -74,6 +74,8 @@ log = logging.getLogger("daisy2telmi")
 ANNOUNCE_KEYS = {mode: f"announce_{mode}" for mode in ANNOUNCE_MODES}
 # The three machines a story is written onto its own card, and the module that reads that card.
 CARD_DEVICES = {"flam": flam_device, "lunii": lunii_device, "merlin": merlin_device}
+# The two of them whose card holds stories this tool can read back off it.
+CARD_STORIES = ("flam", "lunii")
 
 # How short and how long a card playing its own part may play it for.
 CARD_SECONDS_LIMITS = (0.5, 30.0)
@@ -1154,6 +1156,9 @@ class App:
         # and the batch now running - which is what a Save press must not interrupt.
         self.jobs: list[jobs.Job] = []
         self.jobs_window: JobList | None = None
+        # The window listing the stories a mounted card holds, and the machine it was
+        # opened for: a different machine is a different card, so a different window.
+        self.stories_windows: dict[str, CardStories] = {}
         self._batch: list[jobs.Job] | None = None
         # The engine answer one batch asks for once, instead of once per job.
         self._batch_speech: tuple[str, bool] | None = None
@@ -1303,6 +1308,11 @@ class App:
         self.archive_box = ttk.Combobox(picks, values=[], state="readonly")
         self.archive_box.grid(row=1, column=3, sticky="w", pady=(6, 0), padx=(8, 0))
         self.archive_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_archive())
+        # The two machines that hold stories on a card are the two whose card can be
+        # read back, so the button that lists them stands beside the box that picks
+        # them - and is put away for every machine that has no card to list.
+        self.stories_button = self._button(picks, "stories_list", self._open_stories)
+        self.stories_button.grid(row=1, column=4, sticky="w", pady=(6, 0), padx=(10, 0))
         self._show_formats()
         self._paths_line = ttk.Label(head, text="", style="Brand.TLabel")
         self._paths_line.grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -1775,6 +1785,8 @@ class App:
         self._show_report()
         if self.jobs_window is not None:
             self.jobs_window.relabel()
+        for page in self.stories_windows.values():
+            page.relabel()
         self._rebuild_speech()
         if not DND_FILES:
             self._append(self.t("drop_unavailable"))
@@ -3016,6 +3028,30 @@ class App:
         self.format_box.configure(values=names, width=max(len(name) for name in names))
         self.format_box.set(names[MACHINES.index(self.machine())])
         self._show_archives()
+        self._show_stories()
+
+    def _show_stories(self) -> None:
+        """The card's story list is a thing to open only for a machine that has a card.
+
+        Put away rather than greyed, so a Telmi or an MP3 output shows no button that
+        would open a window with nothing in it.
+        """
+        if self.machine() in CARD_STORIES:
+            self.stories_button.grid()
+        else:
+            self.stories_button.grid_remove()
+
+    def _open_stories(self) -> None:
+        """The stories the mounted card holds, in a window of its own."""
+        machine = self.machine()
+        if machine not in CARD_STORIES:
+            return
+        page = self.stories_windows.get(machine)
+        if page is None:
+            self.stories_windows[machine] = CardStories(self, machine)
+        else:
+            page.window.deiconify()
+            page.refresh()
 
     def machine(self) -> str:
         """The machine the chosen archive belongs to."""
@@ -3050,6 +3086,21 @@ class App:
         self.format_var.set(archives[min(chosen, len(archives) - 1)])
         self._choose_format()
 
+    def _card_for(self, machine: str) -> Path | None:
+        """The card of one machine this machine can write to, or nothing.
+
+        A card plugged in but not mounted is mounted here, as the command line does; a
+        machine that mounts its disks somewhere the app cannot walk is given the folder
+        once, in Options, and that folder is taken only when it carries the files that
+        hold that card's keys.
+        """
+        device = CARD_DEVICES[machine]
+        mounts = device.find_mounts() or device.auto_mount()
+        if not mounts:
+            named = device.named_mount(self.options.get(f"{machine}_mount"))
+            mounts = [named] if named is not None else []
+        return mounts[0] if mounts else None
+
     def _show_save(self) -> None:
         """What the button that starts a run is called, and where it writes.
 
@@ -3061,22 +3112,9 @@ class App:
         is refused, and the line beside it says why.
         """
         machine = self._send_to
-        device = CARD_DEVICES[machine] if machine else None
-        mounts = device.find_mounts() if device else []
-        if device and not mounts:
-            # Sending was asked for, so the card the machine left unmounted is mounted
-            # now, as the command line does. The window used to only look, so a card
-            # already sitting in the machine stayed invisible until the run started.
-            mounts = device.auto_mount()
-        if device and not mounts:
-            # A machine that mounts its disks somewhere the app cannot walk is given
-            # the folder once, in Options; the folder is only taken when it carries
-            # the files that hold that card's keys.
-            named = device.named_mount(self.options.get(f"{machine}_mount"))
-            mounts = [named] if named is not None else []
-        self._card_mount = mounts[0] if mounts else None
+        self._card_mount = self._card_for(machine) if machine else None
         self.save_button.configure(text=self.t(f"fmt_send_{machine}") if machine else self.t("save"))
-        hint = "" if not machine or mounts else self.t(f"{machine}_not_mounted")
+        hint = "" if not machine or self._card_mount else self.t(f"{machine}_not_mounted")
         if self._report_line.cget("text") in ("", self._send_hint):
             self._report_line.configure(text=hint, foreground=ALERT if hint else INK)
         self._send_hint = hint
@@ -4749,6 +4787,261 @@ class JobList:
 
     def _start(self) -> None:
         self.app._start_batch(self._ticked())
+
+
+def format_bytes(size: int) -> str:
+    """A disk size the way a file list writes one: 940 KB, 12.4 MB."""
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024:
+            return f"{value:.0f} {unit}" if unit in ("B", "KB") else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def card_device(machine: str, mount: Path):
+    """The keys the card mounted at `mount` carries."""
+    if machine == "flam":
+        return flam_device.read_mdf(mount / flam_device.MDF_FILE)
+    return lunii_device.read_md(mount / lunii_device.MD_FILE)
+
+
+class CardStories:
+    """The stories a mounted card holds, and the packs they can be saved as.
+
+    The list is read off the card each time the window opens, so a story sent by another
+    tool shows up without a restart. A Flam names its stories by the uuid of their folder
+    and keeps their title in the ciphered `info`; a Lunii names them by the uuid of its
+    story list and holds no title at all, so its lines are named by the folder.
+
+    A card is a slow disk, so reading it and writing packs out of it run on a thread of
+    their own, and the answers come back through the window's own queue.
+    """
+
+    STORY_COLUMNS = ("pick", "name", "uuid", "size")
+    TICK_COLUMN = "#1"
+    SHOWN_ROWS = 10
+
+    def __init__(self, app: App, machine: str) -> None:
+        self.app = app
+        self.machine = machine
+        self.module = CARD_DEVICES[machine]
+        self.mount: Path | None = None
+        self.stories: list = []
+        self.ticked: list[bool] = []
+        self.events: queue.Queue[tuple[str, object]] = queue.Queue()
+        self.window = tk.Toplevel(app.root)
+        self.window.title(app.t("stories_list"))
+        self.window.protocol("WM_DELETE_WINDOW", self.window.withdraw)
+        set_icon(self.window)
+        self.window.columnconfigure(0, weight=1)
+        self.window.rowconfigure(0, weight=1)
+
+        listing = ttk.Frame(self.window)
+        listing.grid(row=0, column=0, sticky="nsew")
+        listing.columnconfigure(0, weight=1)
+        listing.rowconfigure(0, weight=1)
+        self.rows = ttk.Treeview(
+            listing, columns=self.STORY_COLUMNS, show="headings", height=self.SHOWN_ROWS, selectmode="browse"
+        )
+        self._headings()
+        self.rows.column("pick", width=34, stretch=False, anchor="center")
+        self.rows.column("name", width=200)
+        self.rows.column("uuid", width=306, stretch=False)
+        self.rows.column("size", width=78, stretch=False, anchor="e")
+        self.rows.grid(row=0, column=0, sticky="nsew")
+        scroller = ttk.Scrollbar(listing, orient="vertical", command=self.rows.yview)
+        scroller.grid(row=0, column=1, sticky="ns")
+        self.rows.configure(yscrollcommand=scroller.set)
+        self.rows.bind("<ButtonRelease-1>", self._click)
+        self.rows.bind("<space>", lambda _event: self._toggle_selected())
+
+        footer = ttk.Frame(self.window)
+        footer.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        for column in range(3):
+            footer.columnconfigure(column, uniform="stories")
+        self.space_line = ttk.Label(footer, text="", wraplength=REPORT_WIDTH)
+        self.space_line.grid(row=0, column=0, columnspan=3, sticky="w")
+        self.save_button = app._button(footer, "stories_save", self._save)
+        self.save_button.grid(row=1, column=0, sticky="ew", padx=(0, 8), pady=(6, 0))
+        self.backup_button = app._button(footer, f"stories_backup_{machine}", self._backup_all)
+        self.backup_button.grid(row=1, column=1, sticky="ew", padx=(0, 8), pady=(6, 0))
+        self.send_button = app._button(footer, "stories_send", self._send, style="Work.TButton")
+        self.send_button.grid(row=1, column=2, sticky="ew", pady=(6, 0))
+
+        self.window.after(200, self._drain)
+        self.refresh()
+
+    def relabel(self) -> None:
+        self.window.title(self.app.t("stories_list"))
+        self._headings()
+        self.refresh()
+
+    def _headings(self) -> None:
+        app = self.app
+        self.rows.heading("pick", text="")
+        self.rows.heading("name", text=app.t("stories_name"))
+        self.rows.heading("uuid", text=app.t("stories_uuid"))
+        self.rows.heading("size", text=app.t("stories_size"))
+
+    def refresh(self) -> None:
+        """Read the card again: what it holds is the list, and nothing else is."""
+        self.mount = self.app._card_for(self.machine)
+        self.stories = []
+        unread = ""
+        if self.mount is not None:
+            try:
+                self.stories = self.module.stories(self.mount)
+            except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
+                unread = str(exc)
+        self.ticked = [True] * len(self.stories)
+        self.rows.delete(*self.rows.get_children())
+        for index, story in enumerate(self.stories):
+            self.rows.insert(
+                "", "end", iid=str(index),
+                values=(self._mark(self.ticked[index]), story.name, story.uuid, format_bytes(story.bytes)),
+            )
+        if self.mount is None:
+            self._foot(self.app.t(f"{self.machine}_not_mounted"), ALERT)
+        elif unread:
+            self._foot(unread, ALERT)
+        elif not self.stories:
+            self._foot(self.app.t("stories_empty").format(machine=self.app.t(f"machine_{self.machine}")), ALERT)
+        else:
+            self._foot(
+                self.app.t("stories_space").format(
+                    card=self.mount, size=format_bytes(self.module.free_space(self.mount))
+                ),
+                INK,
+            )
+
+    def _foot(self, text: str, colour: str) -> None:
+        self.space_line.configure(text=text, foreground=colour)
+
+    @staticmethod
+    def _mark(ticked: bool) -> str:
+        return "☒" if ticked else "☐"
+
+    def _toggle(self, index: int) -> None:
+        self.ticked[index] = not self.ticked[index]
+        self.rows.set(str(index), "pick", self._mark(self.ticked[index]))
+
+    def _click(self, event) -> str:
+        """A click on the tick changes that story; anywhere else it just selects the line."""
+        row = self.rows.identify_row(event.y)
+        if row and self.rows.identify_column(event.x) == self.TICK_COLUMN:
+            self._toggle(int(row))
+        return ""
+
+    def _toggle_selected(self) -> None:
+        chosen = self.rows.selection()
+        if chosen:
+            self._toggle(int(chosen[0]))
+
+    def _chosen(self) -> list:
+        return [story for index, story in enumerate(self.stories) if self.ticked[index]]
+
+    def _save(self) -> None:
+        """The ticked stories, each written out as a pack, into a folder the user picks."""
+        if not self._card_ready():
+            return
+        chosen = self._chosen()
+        if not chosen:
+            self.app._append(self.app.t("stories_none"))
+            return
+        folder = self.app._browse("stories_save", "", "folder")
+        if folder:
+            self._start(lambda: self._backup(chosen, Path(folder)))
+
+    def _backup_all(self) -> None:
+        """Every story on the card at once, which is said out loud before it is done."""
+        if not self._card_ready():
+            return
+        if not self.stories:
+            self.app._append(self.app.t("stories_empty").format(machine=self.app.t(f"machine_{self.machine}")))
+            return
+        asked = self.app.t("stories_backup_ask").format(
+            n=len(self.stories), machine=self.app.t(f"machine_{self.machine}")
+        )
+        if not messagebox.askokcancel(self.app.t(f"stories_backup_{self.machine}"), asked):
+            return
+        folder = self.app._browse("stories_save", "", "folder")
+        if folder:
+            self._start(lambda: self._backup(list(self.stories), Path(folder)))
+
+    def _send(self) -> None:
+        """A pack from the disk, written onto the card. A pack for the other machine is refused."""
+        if not self._card_ready():
+            return
+        path = self.app._browse("stories_send", "", "file")
+        if not path:
+            return
+        pack = Path(path)
+        if not self.module.is_pack(pack):
+            self.app._append(
+                f"ERROR: {self.app.t('stories_wrong_format').format(pack=pack.name, machine=self.app.t(f'machine_{self.machine}'))}"
+            )
+            return
+        self._start(lambda: self._install(pack))
+
+    def _card_ready(self) -> bool:
+        """The card may have been pulled out since the window was opened."""
+        self.mount = self.app._card_for(self.machine)
+        if self.mount is None:
+            self.app._append(f"ERROR: {self.app.t(f'{self.machine}_not_mounted')}")
+            self.refresh()
+            return False
+        return True
+
+    def _backup(self, chosen: list, dest: Path) -> tuple:
+        written, failed = 0, []
+        for story in chosen:
+            try:
+                self.module.backup(self.mount, story.uuid, dest)
+                written += 1
+            except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
+                failed.append(f"{story.name}: {exc}")
+        return ("saved", written, str(dest), failed)
+
+    def _install(self, pack: Path) -> tuple:
+        folder = self.module.install(pack, card_device(self.machine, self.mount), self.mount)
+        return ("sent", folder.name)
+
+    def _start(self, work) -> None:
+        for button in (self.save_button, self.backup_button, self.send_button):
+            button.state(["disabled"])
+        threading.Thread(target=self._guard, args=(work,), daemon=True).start()
+
+    def _guard(self, work) -> None:
+        try:
+            self.events.put(("result", work()))
+        except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
+            self.events.put(("error", str(exc)))
+
+    def _drain(self) -> None:
+        if not self.window.winfo_exists():
+            return
+        while True:
+            try:
+                item = self.events.get_nowait()
+            except queue.Empty:
+                break
+            for button in (self.save_button, self.backup_button, self.send_button):
+                button.state(["!disabled"])
+            if item[0] == "error":
+                self.app._append(f"ERROR: {item[1]}")
+                self.refresh()
+                continue
+            result = item[1]
+            if result[0] == "sent":
+                self.app._append(self.app.t("stories_sent").format(name=result[1]))
+            else:
+                _, written, dest, failed = result
+                for line in failed:
+                    self.app._append(f"ERROR: {line}")
+                self.app._append(self.app.t("stories_saved").format(n=written, path=dest))
+            self.refresh()
+        self.window.after(200, self._drain)
 
 
 class Settings:

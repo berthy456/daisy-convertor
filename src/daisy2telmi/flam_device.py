@@ -36,6 +36,8 @@ MDF_IV_OFFSET = 0x5E
 MDF_MIN_LEN = MDF_IV_OFFSET + 16
 SERIAL_LEN = 7
 KEY_FILE = "key"
+INFO_FILE = "info"
+STORY_MARKERS = ("key", "version", "info", "main.lsf")
 KEY_FILE_GAP = 10
 KEY_FILE_TAIL = 8
 STORIES_DIR = "str"
@@ -144,6 +146,9 @@ class Device:
     def encrypt(self, plain: bytes) -> bytes:
         return aes.cbc_encrypt(aes.pad(plain), self._key, self._iv)
 
+    def decrypt(self, cipher: bytes) -> bytes:
+        return aes.unpad(aes.cbc_decrypt(cipher, self._key, self._iv))
+
     def __repr__(self) -> str:
         return f"Device(firmware={self.firmware}, serial={self.serial.hex()})"
 
@@ -180,6 +185,19 @@ def is_flam(root: Path) -> bool:
         return (root / MDF_FILE).is_file()
     except OSError:
         return False
+
+
+def is_story_folder(folder: Path) -> bool:
+    """A folder is a story installed on a Flam: its launcher script and its key sit together.
+
+    The scripts inside are the card's own, so nothing here reads them — the markers are
+    the two files the card writes unencrypted.
+    """
+    try:
+        names = {entry.name.lower() for entry in Path(folder).iterdir() if entry.is_file()}
+    except OSError:
+        return False
+    return all(marker in names for marker in STORY_MARKERS)
 
 
 def find_mounts() -> list[Path]:
@@ -322,6 +340,96 @@ def install(pack_path: Path, device: Device, root: Path) -> Path:
     add_story(root, uuid)
     log.info("installed %s in %s", pack_path.name, uuid)
     return final
+
+
+def story_folders(root: Path) -> list[str]:
+    """The stories installed under `str`: their folder names, in folder order."""
+    try:
+        entries = sorted(
+            (entry for entry in (Path(root) / STORIES_DIR).iterdir() if entry.is_dir()),
+            key=lambda entry: entry.name.lower(),
+        )
+    except OSError:
+        return []
+    return [entry.name for entry in entries if is_uuid(entry.name)]
+
+
+def card_of(folder: Path) -> Path | None:
+    """The card a story folder was written on: the folder holding its `.mdf`.
+
+    A story sits under the card's `str`, two levels below its root.
+    """
+    folder = Path(folder)
+    for card in (folder.parent, folder.parent.parent):
+        if card / STORIES_DIR == folder.parent and is_flam(card):
+            return card
+    return None
+
+
+def _story_dir(card: Path, uuid: str) -> Path:
+    wanted = uuid.lower()
+    try:
+        entries = list((card / STORIES_DIR).iterdir())
+    except OSError as exc:
+        raise FlamDeviceError(f"{card} has no {STORIES_DIR} folder: it is not a mounted Flam") from exc
+    for entry in entries:
+        if entry.is_dir() and entry.name.lower() == wanted:
+            return entry
+    raise FlamDeviceError(f"{card} holds no story {uuid} under {STORIES_DIR}")
+
+
+def _unplan(name: str) -> tuple[str, bool] | None:
+    """The pack entry a file of the story folder came from: (name, encrypted), `None` to skip.
+
+    The inverse of `_plan` for the names this tool writes: a `.lsf` was a `.lua`, `info`
+    was `info.plain`, and everything else came over as it was. A pack written by hand can
+    mark any name `.plain` to have it encrypted; the card cannot tell that back apart, and
+    `info` is the only name written that way here.
+    """
+    lowered = name.lower()
+    if lowered == KEY_FILE:
+        return None
+    if lowered.endswith(".lsf"):
+        return f"{name[:-4]}.lua", True
+    if lowered == INFO_FILE:
+        return f"{INFO_FILE}.plain", True
+    return name, False
+
+
+def unpack(card: Path, uuid: str, dest: Path) -> Path:
+    """The story installed under `str/<uuid>`, written back as the pack folder it came from.
+
+    `info` and the scripts are read through the keys the card's `.mdf` carries, so the
+    card has to be there: a story folder copied out on its own cannot be opened. The card
+    never holds `uuid.bin` — the story folder is named after it — so it is written back
+    from the folder's name.
+    """
+    card = Path(card)
+    if not is_uuid(uuid):
+        raise FlamDeviceError(f"{uuid!r} is not a story folder name")
+    folder = _story_dir(card, uuid)
+    device = read_mdf(card / MDF_FILE)
+    dest = Path(dest)
+    for source in sorted(folder.rglob("*")):
+        if not source.is_file():
+            continue
+        entry = _unplan(source.relative_to(folder).as_posix())
+        if entry is None:
+            continue
+        name, encrypted = entry
+        raw = source.read_bytes()
+        try:
+            data = device.decrypt(raw) if encrypted else raw
+        except ValueError as exc:
+            raise FlamDeviceError(f"{source} is not a file this tool wrote: {exc}") from exc
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    if not (dest / "script" / "nodes.lua").is_file():
+        raise FlamDeviceError(f"{folder} holds no script/nodes.lua: it is not a story graph")
+    (dest / "uuid.bin").write_bytes(bytes.fromhex(uuid.replace("-", "")))
+    log.info("read the story %s off %s into %s", uuid, card, dest)
+    return dest
 
 
 def read_index(root: Path) -> list[str]:

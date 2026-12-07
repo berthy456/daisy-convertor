@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterator
 
-from . import lif
+from . import flam_device, lif
 
 _MAX_SEARCH_DEPTH = 4
 
@@ -43,9 +43,9 @@ class DaisyPack:
 class StoryPack(DaisyPack):
     """A story this tool already wrote, read back in.
 
-    `layout` is which of the three story layouts the folder uses — Telmi's own, the
-    STUdio archive a Lunii takes, or the `.plain.pk` a Flam reads — and `cover` the
-    picture it carries, which its cards were drawn over.
+    `layout` is which story layout the folder uses — Telmi's own, the STUdio archive a
+    Lunii takes, the `.plain.pk` a Flam reads, or that same story still on the card
+    ("flam") — and `cover` the picture it carries, which its cards were drawn over.
     """
 
     layout: str = "telmi"
@@ -100,7 +100,11 @@ _PLAIN_GRAPH = "script/nodes.lua"
 
 
 def _story_layout(directory: Path) -> str | None:
-    """Which story layout this folder holds: "telmi", "studio", "plain", or None."""
+    """Which story layout this folder holds: "telmi", "studio", "plain", "flam", or None.
+
+    "flam" is the story as it sits on the card: the same pack, with its scripts and its
+    `info` encrypted under the card's keys and renamed `.lsf`.
+    """
     names = {p.name.lower() for p in directory.iterdir() if p.is_file()}
     if _STUDIO_MARKER in names:
         return "studio"
@@ -108,6 +112,8 @@ def _story_layout(directory: Path) -> str | None:
         return "telmi"
     if all(marker in names for marker in _PLAIN_MARKERS) and (directory / _PLAIN_GRAPH).is_file():
         return "plain"
+    if flam_device.is_story_folder(directory):
+        return "flam"
     return None
 
 
@@ -117,7 +123,7 @@ def _story_cover(root: Path, layout: str) -> Path | None:
     metadata.json names it; a story written by hand does not always, so the two names
     this tool writes are tried after it.
     """
-    if layout == "plain":
+    if layout in ("plain", "flam"):
         # The pack holds the cover only as the two cards it was drawn into; the story's
         # own card is the bigger of them.
         for name in ("img/thumbnail.lif", "img/title.lif"):
@@ -160,6 +166,38 @@ def find_story(path: Path, max_depth: int = _MAX_SEARCH_DEPTH) -> tuple[Path, st
         frontier = [p for d in frontier for p in sorted(d.iterdir()) if p.is_dir()]
         depth += 1
     return None
+
+
+def _flam_story(path: Path) -> tuple[Path, str] | None:
+    """The card and the story to read back, when the input is a Flam card or one story on it.
+
+    A card holds every story the user installed: naming the card is not enough to know
+    which one to open, so the story folder has to be named instead.
+    """
+    if flam_device.is_flam(path):
+        uuids = flam_device.story_folders(path)
+        if len(uuids) == 1:
+            return path, uuids[0]
+        if uuids:
+            raise DaisyPackError(
+                f"{path} holds {len(uuids)} stories: open the folder of the one you want"
+            )
+        return None
+    card = flam_device.card_of(path)
+    if card is not None and flam_device.is_uuid(path.name):
+        return card, path.name
+    return None
+
+
+@contextmanager
+def _flam_pack(card: Path, uuid: str) -> Iterator[StoryPack]:
+    """The story as it sits on the card, decrypted into a pack folder this tool owns.
+
+    The card is not ours to write into, and its scripts are not ours to read plain.
+    """
+    with tempfile.TemporaryDirectory(prefix="daisy2telmi-") as tmp:
+        mirror = flam_device.unpack(card, uuid, Path(tmp) / "story")
+        yield _story_pack(mirror, "plain", folder=uuid, cover_dir=Path(tmp))
 
 
 def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
@@ -219,12 +257,27 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
     if path.is_dir():
         pack = detect(path)
         if pack is None:
+            flam = _flam_story(path)
+            if flam is not None:
+                with _flam_pack(*flam) as story_pack:
+                    yield story_pack
+                return
             story = find_story(path)
             if story is None:
                 raise DaisyPackError(
                     f"no table of contents (ncc.html or *.ncx) found under {path}"
                 )
             root, layout = story
+            if layout == "flam":
+                card = flam_device.card_of(root)
+                if card is None:
+                    raise DaisyPackError(
+                        f"{root} is a story written for the Flam, but no card's .mdf sits "
+                        "above it: its scripts are read with the card's own keys"
+                    )
+                with _flam_pack(card, root.name) as story_pack:
+                    yield story_pack
+                return
             if layout != "plain":
                 yield _story_pack(root, layout, folder=root.name)
                 return

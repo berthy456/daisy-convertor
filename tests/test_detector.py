@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import shutil
 import zipfile
 from pathlib import Path
 
 import pytest
 
+from daisy2telmi import flam_device
 from daisy2telmi.detector import DaisyPackError, StoryPack, detect, find_story, open_pack
 
 NCC = """<?xml version="1.0" encoding="utf-8"?>
@@ -266,6 +268,80 @@ def test_a_flam_archive_is_read_as_a_story(tmp_path: Path) -> None:
         assert isinstance(pack, StoryPack)
         assert pack.layout == "plain"
         assert pack.folder == "story"
+
+
+FLAM_UUID = "3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708"
+OTHER_UUID = "00112233-4455-6677-8899-aabbccddeeff"
+
+
+def write_flam_card(root: Path, uuid: str = FLAM_UUID) -> Path:
+    """A mounted Flam holding one story this tool wrote onto it."""
+    device = flam_device.Device(
+        "2.4.2", bytes.fromhex("0123456789abcd"), bytes(range(16)), bytes(range(16, 32))
+    )
+    card = root / "FLAM"
+    story = card / "str" / uuid
+    story.mkdir(parents=True)
+    field = bytearray(126)
+    field[0:2] = b"\x01\x00"
+    field[2:0x32] = b"main: 2.4.2-1199".ljust(48, b"\x00")
+    field[0x32 : 0x32 + 24] = b"0123456789abcd".ljust(24, b"\x00")
+    field[0x4E : 0x4E + 16] = bytes(range(16))
+    field[0x5E : 0x5E + 16] = bytes(range(16, 32))
+    (card / ".mdf").write_bytes(bytes(field))
+    for name, body in (
+        ("info", "Le loup et le renard"),
+        ("main.lsf", "return require('script/story.lua')"),
+        ("script/nodes.lsf", "return {meta = {title = 'Le loup et le renard'}}"),
+    ):
+        (story / name).parent.mkdir(parents=True, exist_ok=True)
+        (story / name).write_bytes(device.encrypt(body.encode("utf-8")))
+    (story / "version").write_bytes(b"1")
+    (story / "key").write_bytes(device.key_file)
+    (story / "img").mkdir()
+    (story / "img" / "thumbnail.lif").write_bytes(b"not a picture")
+    return story
+
+
+def test_find_story_recognises_a_story_installed_on_a_flam(tmp_path: Path) -> None:
+    story = write_flam_card(tmp_path)
+    assert find_story(tmp_path) == (story, "flam")
+
+
+def test_a_story_on_a_flam_is_read_back_as_a_story(tmp_path: Path) -> None:
+    story = write_flam_card(tmp_path)
+    with open_pack(story) as pack:
+        assert isinstance(pack, StoryPack)
+        assert pack.layout == "plain"
+        assert pack.folder == FLAM_UUID
+        assert pack.root != story
+        assert pack.root.joinpath("script", "nodes.lua").read_text(encoding="utf-8")
+        assert not (pack.root / "key").exists()
+        assert (pack.root / "uuid.bin").read_bytes() == bytes.fromhex(FLAM_UUID.replace("-", ""))
+
+
+def test_a_flam_holding_one_story_is_read_back(tmp_path: Path) -> None:
+    write_flam_card(tmp_path)
+    with open_pack(tmp_path / "FLAM") as pack:
+        assert pack.layout == "plain"
+        assert pack.folder == FLAM_UUID
+
+
+def test_a_flam_holding_two_stories_asks_which_one(tmp_path: Path) -> None:
+    write_flam_card(tmp_path)
+    (tmp_path / "FLAM" / "str" / OTHER_UUID).mkdir()
+    with pytest.raises(DaisyPackError, match="2 stories"):
+        with open_pack(tmp_path / "FLAM"):
+            pass
+
+
+def test_a_flam_story_copied_off_its_card_is_refused(tmp_path: Path) -> None:
+    story = write_flam_card(tmp_path)
+    loose = tmp_path / "loose" / story.name
+    shutil.copytree(story, loose)
+    with pytest.raises(DaisyPackError, match="card"):
+        with open_pack(loose):
+            pass
 
 
 def test_a_cover_that_cannot_be_redrawn_is_dropped(tmp_path: Path) -> None:

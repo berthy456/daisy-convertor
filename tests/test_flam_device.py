@@ -108,6 +108,33 @@ def test_the_cipher_holds_the_flam_padding_rule() -> None:
 def test_the_cipher_refuses_a_key_of_the_wrong_size() -> None:
     with pytest.raises(ValueError):
         aes.expand_key(bytes(15))
+
+
+def test_the_cipher_runs_backwards() -> None:
+    """openssl aes-128-cbc on this key, this IV and this plain gives this cipher."""
+    key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
+    iv = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+    plain = bytes.fromhex(
+        "6bc1bee22e5e6f36983638798265c4d0"
+        "afe4f7713d3b6874309071d98cad9ae9"
+    )
+    cipher = bytes.fromhex(
+        "a57fe4bb42a93c195faa4b020ee4064e"
+        "157ff3f84374f535375622788a1267cb"
+    )
+    assert aes.cbc_encrypt(plain, key, iv) == cipher
+    assert aes.cbc_decrypt(cipher, key, iv) == plain
+    keys = aes.expand_key(key)
+    assert aes.decrypt_block(cipher[:16], keys) == bytes(
+        a ^ b for a, b in zip(plain[:16], iv)
+    )
+
+
+def test_the_cipher_unpads_what_it_padded() -> None:
+    key, iv = bytes(range(16)), bytes(range(16, 32))
+    for text in (b"", b"abc", b"\x00" * 16, b"return {}\n" * 40):
+        back = aes.unpad(aes.cbc_decrypt(aes.cbc_encrypt(aes.pad(text), key, iv), key, iv))
+        assert back == text.rstrip(b"\x00")
     with pytest.raises(ValueError):
         aes.cbc_encrypt(b"", bytes(16), bytes(15))
 
@@ -329,6 +356,101 @@ def test_a_folder_that_is_not_a_flam_is_refused(tmp_path: Path) -> None:
     (tmp_path / "str").mkdir()
     with pytest.raises(flam_device.FlamDeviceError):
         flam_device.install(pack, _device(), tmp_path)
+
+
+# Reading a story back off the card.
+
+
+@pytest.mark.parametrize(
+    "name, entry, encrypted",
+    [
+        ("main.lsf", "main.lua", True),
+        ("script/nodes.lsf", "script/nodes.lua", True),
+        ("info", "info.plain", True),
+        ("img/a.lif", "img/a.lif", False),
+        ("sounds/a.mp3", "sounds/a.mp3", False),
+        ("sounds/a.mp3map", "sounds/a.mp3map", False),
+        ("version", "version", False),
+    ],
+)
+def test_a_device_file_maps_back_to_its_pack_entry(
+    name: str, entry: str, encrypted: bool
+) -> None:
+    assert flam_device._unplan(name) == (entry, encrypted)
+
+
+def test_the_key_file_belongs_to_the_card_not_to_the_pack() -> None:
+    assert flam_device._unplan("key") is None
+    assert flam_device._unplan("KEY") is None
+
+
+def test_a_story_read_off_the_card_is_the_pack_it_came_from(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.plain.pk", _story_entries())
+    flam_device.install(pack, _device(), card)
+
+    out = flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
+    read = {p.relative_to(out).as_posix(): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    assert read == dict(_story_entries())
+
+
+def test_the_story_folder_gives_the_uuid_the_pack_held(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.plain.pk", _story_entries())
+    flam_device.install(pack, _device(), card)
+
+    out = flam_device.unpack(card, UUID_TEXT.upper(), tmp_path / "back")
+    assert (out / "uuid.bin").read_bytes() == UUID
+
+
+def test_a_card_lists_the_stories_it_holds(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.plain.pk", _story_entries())
+    flam_device.install(pack, _device(), card)
+    other = "00112233-4455-6677-8899-aabbccddeeff"
+    (card / "str" / other).mkdir()
+    (card / "str" / ".remplace-old").mkdir()
+
+    assert flam_device.story_folders(card) == [other, UUID_TEXT]
+    assert flam_device.story_folders(tmp_path) == []
+
+
+def test_a_story_folder_is_known_by_its_launcher_and_its_key(tmp_path: Path) -> None:
+    story = tmp_path / UUID_TEXT
+    story.mkdir()
+    for name in ("info", "key", "version", "main.lsf"):
+        (story / name).write_bytes(b"1")
+    assert flam_device.is_story_folder(story)
+    (story / "key").unlink()
+    assert not flam_device.is_story_folder(story)
+    assert not flam_device.is_story_folder(tmp_path)
+
+
+def test_the_card_sits_two_levels_above_its_story(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    story = card / "str" / UUID_TEXT
+    story.mkdir()
+
+    assert flam_device.card_of(story) == card
+    assert flam_device.card_of(card / "str") is None
+    assert flam_device.card_of(tmp_path) is None
+
+
+def test_a_story_that_holds_no_graph_is_refused(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    story = card / "str" / UUID_TEXT
+    (story / "img").mkdir(parents=True)
+    for name in ("info", "key", "version", "main.lsf"):
+        (story / name).write_bytes(b"1")
+
+    with pytest.raises(flam_device.FlamDeviceError):
+        flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
+
+
+def test_a_uuid_that_is_not_a_folder_name_is_refused(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    with pytest.raises(flam_device.FlamDeviceError):
+        flam_device.unpack(card, "not-a-uuid", tmp_path / "back")
 
 
 # The story list.

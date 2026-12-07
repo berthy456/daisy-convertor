@@ -651,3 +651,30 @@ def test_the_items_a_story_lists_reach_the_card_with_their_pictures(tmp_path, st
     assert (folder / "script" / "nodes.lsf").read_bytes() == _device().encrypt(files["script/nodes.lua"])
     assert (folder / "img" / icon.name).read_bytes() == files[f"img/{icon.name}"]
     assert flam_device.read_index(card) == [story_folder(files["uuid.bin"])]
+
+
+def test_a_story_on_the_card_reads_back_as_the_story_that_was_written(tmp_path, story) -> None:
+    """Opening the card gives back the part list the conversion put on it."""
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["inventory"] = [{"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "m0.png"}]
+    nodes["stages"]["s1"]["control"] = {"ok": True, "home": True, "autoplay": False}
+    _rewrite(story, "nodes.json", nodes)
+    card = _card(tmp_path)
+    folder = flam_device.install(flam_pk.write_pack(story), _device(), card)
+
+    with detector.open_pack(story) as written, detector.open_pack(card) as back:
+        first = story_reader.read_story(written)
+        read = story_reader.read_story(back)
+
+    assert back.layout == "plain"
+    assert story_reader.player_of(back) == "flam"
+    assert [chapter.title for chapter in read.chapters] == [c.title for c in first.chapters]
+    assert [chapter.next for chapter in read.chapters] == [c.next for c in first.chapters]
+    assert [chapter.autoplay for chapter in read.chapters] == [c.autoplay for c in first.chapters]
+    assert [chapter.items for chapter in read.chapters] == [c.items for c in first.chapters]
+    assert [(i.name, i.initial_number, i.max_number, i.display) for i in read.inventory] == [
+        (i.name, i.initial_number, i.max_number, i.display) for i in first.inventory
+    ]
+    assert [item.image.name for item in read.inventory] == ["m0_inv.lif"]
+    assert read.identifier == folder.name
+    assert read.title == first.title

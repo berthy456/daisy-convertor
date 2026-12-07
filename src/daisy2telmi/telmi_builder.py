@@ -417,9 +417,8 @@ def build_nodes(
 
     A chapter stage shows the card it was read from until its own picture, if the
     story has one, replaces it: `chapter_images` is that picture per chapter. A
-    story built by `build_story` names a picture for every chapter — its caption
-    or the plain cover — so the lettered card never stays on screen while the
-    chapter plays.
+    story built by `build_story` names a picture for every chapter — its caption,
+    its own illustration, or the card it was read from when it brought neither.
 
     `card_autoplay` is one answer for every card or one per card, for a story that
     runs the parts inside a chapter on their own and stops at its end.
@@ -792,7 +791,7 @@ def build_story(
     lettered = [images.card_title(title, scene_size) if show_title else "" for title in titles]
     texts = [chapter.text for chapter in book.chapters]
     # A part whose words the font cannot write gets no caption picture: its audio
-    # plays over the plain cover, as it does when no caption was asked for.
+    # plays over its own card, as it does when no caption was asked for.
     captioned = (
         [bool(images.caption_lines(text, *scene_size)) for text in texts] if captions else [False] * count
     )
@@ -899,11 +898,12 @@ def build_story(
 
     metadata = build_metadata(book)
     # The picture a part plays over: its own words when they are drawn on screen, its
-    # own picture when it brought one, and the cover for the parts that brought none.
+    # own picture when it brought one, and its own card for the parts that brought
+    # none — the one picture that always says which part this is.
     chapter_images = [
         f"s{k}.png"
         if shown or (drew_cover and k < len(grounds) and grounds[k] is not None)
-        else images.PLAY_IMAGE
+        else f"m{k}.png"
         for k, shown in enumerate(captioned)
     ]
     (out_dir / "metadata.json").write_text(

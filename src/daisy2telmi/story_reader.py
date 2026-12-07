@@ -144,17 +144,18 @@ def _stage_picture(root: Path, folder: str, key: str, stage: dict, drawn: bool) 
     """The picture a stage carries of its own, or None when a converter drew it.
 
     A stage a converter wrote has a picture that converter wrote: a card's crop, a
-    sentence's words on the card's ground, or the plain cover a chapter plays over,
-    not an illustration the pack brought with it. Those layouts keep the name —
-    `s0.png` for the stage `s0` — except the STUdio archive, which renames every
-    asset and keeps the stage's own name beside it. `drawn` says whether this graph
-    is one of them.
+    sentence's words on the card's ground, or the card a part with no picture of its
+    own plays over, not an illustration the pack brought with it. Those layouts keep
+    the name — `s0.png` for the stage `s0`, `m0.png` for its card — except the STUdio
+    archive, which renames every asset and keeps the stage's own name beside it.
+    `drawn` says whether this graph is one of them.
     """
     given = stage.get("image")
     if not isinstance(given, str):
         return None
     name = _text(stage.get("name"))
-    if (drawn and Path(given).stem == key) or given.lower() == images.PLAY_IMAGE or (
+    written = {key, f"m{key[1:]}"} if key.startswith("s") else {key}
+    if (drawn and Path(given).stem in written) or given.lower() == images.PLAY_IMAGE or (
         name is not None and _STAGE_NAME.match(name)
     ):
         return None

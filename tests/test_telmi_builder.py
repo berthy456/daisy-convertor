@@ -144,9 +144,9 @@ def test_a_chapter_can_carry_its_own_picture() -> None:
     assert validate_nodes(nodes) == []
 
 
-def test_a_chapter_plays_over_the_plain_cover(tmp_path, monkeypatch) -> None:
-    """The lettered card belongs to the node the story waits on: the stage that
-    plays names the unlettered cover, so the card never stays on screen."""
+def test_a_chapter_with_no_picture_of_its_own_plays_over_its_card(tmp_path, monkeypatch) -> None:
+    """A part that brought no picture and whose words the font cannot write still
+    names a picture: its own card, the one picture that says which part it is."""
     from daisy2telmi import audio
 
     monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
@@ -155,8 +155,8 @@ def test_a_chapter_plays_over_the_plain_cover(tmp_path, monkeypatch) -> None:
     build_story(carried_card_book(tmp_path), out, Announce(mode="off"))
 
     nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
-    assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["play.png", "play.png"]
-    assert (out / "images" / "play.png").is_file()
+    assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["m0.png", "m1.png"]
+    assert all((out / "images" / f"m{k}.png").is_file() for k in range(2))
 
 
 def test_a_part_that_brought_its_own_picture_plays_over_it(tmp_path, monkeypatch) -> None:
@@ -170,6 +170,7 @@ def test_a_part_that_brought_its_own_picture_plays_over_it(tmp_path, monkeypatch
     def draw(source, out_dir, labels, texts, *args):
         (out_dir / "images").mkdir(parents=True, exist_ok=True)
         for index, ground in enumerate(args[-1]):
+            (out_dir / "images" / f"m{index}.png").write_bytes(b"card")
             if ground is not None:
                 (out_dir / "images" / f"s{index}.png").write_bytes(b"own")
         (out_dir / "images" / images.PLAY_IMAGE).write_bytes(b"cover")
@@ -194,8 +195,9 @@ def test_a_part_that_brought_its_own_picture_plays_over_it(tmp_path, monkeypatch
     )
 
     nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
-    assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["s0.png", "play.png"]
-    assert (out / "images" / "s0.png").is_file()
+    assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["s0.png", "m1.png"]
+    assert (out / "images" / "s0.png").read_bytes() == b"own"
+    assert (out / "images" / "m1.png").read_bytes() == b"card"
     assert validate_nodes(nodes) == []
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
@@ -49,6 +49,8 @@ class _Part:
     image: Path | None = None
     card_audio: Path | None = None
     autoplay: bool = True
+    hidden: bool = False
+    back: int | None = None
 
 
 @dataclass(frozen=True)
@@ -155,7 +157,7 @@ def _stage_picture(root: Path, folder: str, key: str, stage: dict, drawn: bool) 
         return None
     name = _text(stage.get("name"))
     written = {key, f"m{key[1:]}"} if key.startswith("s") else {key}
-    if (drawn and Path(given).stem in written) or given.lower() == images.PLAY_IMAGE or (
+    if (drawn and _STAGE_NAME.match(key) and Path(given).stem in written) or given.lower() == images.PLAY_IMAGE or (
         name is not None and _STAGE_NAME.match(name)
     ):
         return None
@@ -432,6 +434,62 @@ def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return parts or [(key, stage) for key, stage in order if stage.get("audio")]
 
 
+def _back_stages(
+    order: list[tuple[str, dict]], lands: Callable[[object], list[tuple[str, dict, int]]]
+) -> dict[str, list[tuple[str, dict]]]:
+    """The stages a part's Back button leads to that nothing else ever reaches.
+
+    A chapter menu and a game's back menu are made of stages the story walks to on its
+    own, so rebuilding the part list rebuilds them too. A hint or an info screen sits
+    off that path: only the Back button reaches it, and a story rebuilt from the part
+    list alone would drop it.
+    """
+    walked = {key for key, _ in order}
+    found: dict[str, list[tuple[str, dict]]] = {}
+    for key, stage in order:
+        move = stage.get("home") or stage.get("homeTransition")
+        if not isinstance(move, dict):
+            continue
+        extra = [(name, node) for name, node, _ in lands(move) if name != key and name not in walked]
+        if extra:
+            found[key] = extra
+            walked.update(name for name, _ in extra)
+    return found
+
+
+def _back_parts(
+    root: Path,
+    parts: list[_Part],
+    stages: list[tuple[str, dict]],
+    backs: dict[str, list[tuple[str, dict]]],
+    notes: dict | None,
+    audio_folder: str,
+    image_folder: str,
+    drawn: bool,
+) -> None:
+    """Each Back-only stage appended as a hidden part, with the chapter it hangs off saying so."""
+    at = {key: number for number, (key, _) in enumerate(stages)}
+    for key, nodes in backs.items():
+        number = at.get(key)
+        if number is None:
+            continue
+        for name, stage in nodes:
+            note = notes.get(name) if notes else None
+            title = _text(note.get("title")) if isinstance(note, dict) else _text(stage.get("text"))
+            parts.append(
+                _Part(
+                    title=title or "",
+                    audio=_asset(root, audio_folder, stage.get("audio")),
+                    lines=_part_text(root, stage.get("audio")),
+                    next=(),
+                    image=_stage_picture(root, image_folder, name, stage, drawn),
+                    autoplay=False,
+                    hidden=True,
+                )
+            )
+            parts[number] = replace(parts[number], back=len(parts) - 1)
+
+
 def _card_pictures(
     root: Path,
     folder: str,
@@ -508,8 +566,9 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     drawn = _drawn_cards(nodes)
     cards = _card_pictures(root, "images", order, lands, drawn)
     sounds = _card_audio(root, "audios", order, lands)
+    stages = _story_stages(order)
     parts: list[_Part] = []
-    for key, stage in _story_stages(order):
+    for key, stage in stages:
         note = notes.get(key)
         title = _text(note.get("title")) if isinstance(note, dict) else None
         ops, reset = operations.get(key, ((), False))
@@ -526,6 +585,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 autoplay=_stage_autoplay(stage),
             )
         )
+    _back_parts(root, parts, stages, _back_stages(order, lands), notes, "audios", "images", drawn)
     return _Story(
         title=_text(metadata.get("title")) or folder or "Untitled",
         identifier=_text(metadata.get("uuid")),
@@ -608,8 +668,9 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
     drawn = _drawn_cards(graph)
     cards = _card_pictures(root, "img", order, lands, drawn)
     sounds = _card_audio(root, "sounds", order, lands)
+    stages = _story_stages(order)
     parts: list[_Part] = []
-    for key, stage in _story_stages(order):
+    for key, stage in stages:
         ops, reset = operations.get(key, ((), False))
         parts.append(
             _Part(
@@ -624,6 +685,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
                 autoplay=_stage_autoplay(stage),
             )
         )
+    _back_parts(root, parts, stages, _back_stages(order, lands), None, "sounds", "img", drawn)
     # The pack carries no credits of its own: only the id its launcher lists it under.
     return _Story(
         title=_text(meta.get("title")) or folder or "Untitled",
@@ -681,6 +743,8 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 image=part.image,
                 card_audio=part.card_audio,
                 autoplay=part.autoplay,
+                hidden=part.hidden,
+                back=part.back,
             )
         )
     return Book(

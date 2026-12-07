@@ -273,6 +273,49 @@ def test_a_choice_the_converter_wrote_reads_back_as_it_was(tmp_path: Path) -> No
     assert [chapter.next for chapter in book.chapters] == [(1, 2), None, ()]
 
 
+HINT_NODES = json.loads(json.dumps(NODES))
+HINT_NODES["stages"]["s0"]["home"] = {"action": "h0", "index": 0}
+HINT_NODES["stages"]["h0"] = stage("h0.png", "h0.mp3", {"action": "s0", "index": 0}, {"action": "m", "index": 0})
+HINT_NODES["actions"]["h0"] = [{"stage": "h0"}]
+HINT_NOTES = {**NOTES, "h0": {"title": "Indice", "notes": ""}}
+
+
+def test_the_hint_a_chapter_keeps_behind_its_back_button_reads_back_as_a_part(tmp_path: Path) -> None:
+    """`h0` sits off the story's own path: only part one's Back button reaches it.
+    A part list built by walking the OK transitions alone would drop it, and the
+    chapter would lose the screen it keeps behind HOME."""
+    book = extract(pack_of(write_story(tmp_path, nodes=HINT_NODES, notes=HINT_NOTES)))
+
+    assert [chapter.title for chapter in book.chapters] == ["一", "二", "Indice"]
+    assert [chapter.hidden for chapter in book.chapters] == [False, False, True]
+    assert [chapter.back for chapter in book.chapters] == [2, None, None]
+    assert book.chapters[2].segments[0].src.name == "h0.mp3"
+    assert book.chapters[2].image.name == "h0.png"
+
+
+def test_a_back_menu_made_of_the_story_s_own_parts_adds_no_part(tmp_path: Path) -> None:
+    """A chapter menu and a game's back menu are stages the story walks to anyway,
+    so rebuilding the part list already carries them."""
+    book = extract(pack_of(write_story(tmp_path)))
+
+    assert [chapter.hidden for chapter in book.chapters] == [False, False]
+    assert [chapter.back for chapter in book.chapters] == [None, None]
+
+
+def test_a_hint_the_converter_wrote_reads_back_as_a_hint(tmp_path: Path) -> None:
+    nodes = build_nodes(
+        ["s0", "s1", "h0"],
+        ["c0.mp3", "c1.mp3", None],
+        chapter_hidden=[False, False, True],
+        chapter_back=[None, 2, None],
+    )
+    notes = {name: {"title": name, "notes": ""} for name in nodes["stages"] if name.startswith("s")}
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes=notes)))
+
+    assert [chapter.hidden for chapter in book.chapters] == [False, False, True]
+    assert [chapter.back for chapter in book.chapters] == [None, 2, None]
+
+
 def test_a_branch_running_back_into_the_story_is_read_once(tmp_path: Path) -> None:
     # `q1` runs into `q3`, which the choice already offers beside it, and `q2` runs
     # back to `s0`, which is where the choice came from.

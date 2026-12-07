@@ -114,6 +114,11 @@ class Chapter:
     # each of its stages: a game node that asks a question waits for the answer, and
     # a chapter of a linear story plays on to the next one.
     autoplay: bool = True
+    # A part only the Back button reaches: the hint or the info screen a chapter keeps
+    # behind itself. It gets no card and no place in the chapter menu.
+    hidden: bool = False
+    # Which part's Back button leads to this one.
+    back: int | None = None
 
 
 @dataclass(frozen=True)
@@ -150,7 +155,7 @@ def renumber_targets(chapters: Sequence[Chapter], kept: Sequence[int]) -> tuple[
         else:
             moved = sorted({at[target] for target in chapter.next if target in at})
             lead = None if not moved or moved == [number + 1] else tuple(moved)
-        out.append(replace(chapter, next=lead))
+        out.append(replace(chapter, next=lead, back=at.get(chapter.back) if chapter.back is not None else None))
     return tuple(out)
 
 

@@ -404,6 +404,8 @@ def build_nodes(
     chapter_resets: Sequence[bool] | None = None,
     chapter_next: Sequence[Sequence[int] | None] | None = None,
     chapter_autoplay: bool | Sequence[bool] = True,
+    chapter_hidden: Sequence[bool] | None = None,
+    chapter_back: Sequence[int | None] | None = None,
 ) -> dict:
     """Chapter-menu `nodes.json`, mirroring Telmi-Sync's own audio-list generator.
 
@@ -435,6 +437,12 @@ def build_nodes(
     `chapter_next` is where each chapter's OK press leads: nothing for the chapter
     that follows it, an empty list for the end of the story, one chapter number to
     jump to, or several, which becomes a choice the player scrolls through.
+
+    `chapter_hidden` marks the parts no card announces and no chapter menu lists —
+    the hint or the info screen a chapter keeps behind its Back button. `chapter_back`
+    is, for the chapter that keeps one, the number of that hidden part: HOME leads to
+    it directly, its OK press leads back to the chapter, and its own HOME leads to the
+    chapter menu.
     """
     if not chapter_names:
         raise StoryError("no chapters to build a story from")
@@ -453,15 +461,52 @@ def build_nodes(
         chapter_next = [None] * len(chapter_names)
     if isinstance(chapter_autoplay, bool):
         chapter_autoplay = [chapter_autoplay] * len(chapter_names)
+    if chapter_hidden is None:
+        chapter_hidden = [False] * len(chapter_names)
+    if chapter_back is None:
+        chapter_back = [None] * len(chapter_names)
+
+    visible = [k for k, hidden in enumerate(chapter_hidden) if not hidden]
+    menu_at = {k: at for at, k in enumerate(visible)}
+    following = {k: visible[at + 1] if at + 1 < len(visible) else None for at, k in enumerate(visible)}
+    # A chapter that runs on to the part after it runs on to the next one the player
+    # is taken to, not into the hint sitting behind the chapter before it.
+    chapter_next = [
+        targets
+        if targets is not None or following.get(k) == k + 1
+        else ((following[k],) if following.get(k) is not None else ())
+        for k, targets in enumerate(chapter_next)
+    ]
+    # The hidden part a chapter's Back button leads to, and the chapter it hangs off.
+    owner = {}
+    for k, back in enumerate(chapter_back):
+        if back is not None:
+            owner.setdefault(back, k)
 
     # A card one of several branches begins on is reached by scrolling the wheel onto
     # it, which only works while that card is waiting for OK.
     chosen = {target for targets in chapter_next if targets and len(targets) > 1 for target in targets}
 
     stages: dict[str, dict] = {}
-    actions: dict[str, list[dict]] = {"m": [{"stage": f"m{k}"} for k in range(len(chapter_names))]}
+    actions: dict[str, list[dict]] = {"m": [{"stage": f"m{k}"} for k in visible]}
 
     for k in range(len(chapter_names)):
+        if chapter_hidden[k]:
+            lead = owner.get(k)
+            stage = {
+                "image": chapter_images[k],
+                "audio": f"{chapter_names[k]}.mp3",
+                "ok": {"action": f"s{lead}", "index": 0} if lead is not None else None,
+                "home": {"action": "m", "index": menu_at[lead]} if lead is not None else None,
+                "control": {"ok": True, "home": True, "autoplay": False},
+            }
+            if chapter_items[k]:
+                stage["items"] = [_operation(op) for op in chapter_items[k]]
+            if chapter_resets[k]:
+                stage["inventoryReset"] = True
+            stages[f"s{k}"] = stage
+            actions[f"s{k}"] = [{"stage": f"s{k}"}]
+            continue
         stages[f"m{k}"] = {
             "image": f"m{k}.png",
             "audio": card_audio[k],
@@ -469,11 +514,12 @@ def build_nodes(
             "home": None,
             "control": {"ok": True, "home": True, "autoplay": card_autoplay[k] and k not in chosen},
         }
+        back = chapter_back[k]
         stage = {
             "image": chapter_images[k],
             "audio": f"{chapter_names[k]}.mp3",
             "ok": _next_move(k, chapter_next[k], len(chapter_names), actions),
-            "home": {"action": "m", "index": k},
+            "home": {"action": f"s{back}", "index": 0} if back is not None else {"action": "m", "index": menu_at[k]},
             "control": {"ok": not chapter_autoplay[k], "home": True, "autoplay": chapter_autoplay[k]},
         }
         if chapter_items[k]:
@@ -509,14 +555,21 @@ def build_card_audio(
     loudness: str | None = None,
     titles: Sequence[str] = (),
     pauses: Sequence[bool] | None = None,
+    numbers: Sequence[tuple[int, int]] | None = None,
 ) -> tuple[list[str | None], bool]:
     """Speak one announcement per card. A failure silences them all: the same
     engine would fail again, and a silent card is still a valid story.
 
     A card the story runs through without stopping has nothing to announce.
+
+    `numbers` is the number each card announces itself as and the total it counts
+    to, which is not `k + 1` and `count` when a part sits between the cards.
     """
     phrases = {
-        k: announce.phrase(k + 1, count, titles[k] if k < len(titles) else "")
+        k: announce.phrase(
+            *(numbers[k] if numbers is not None else (k + 1, count)),
+            titles[k] if k < len(titles) else "",
+        )
         for k in range(count)
         if pauses is None or pauses[k]
     }
@@ -676,6 +729,11 @@ def build_story(
 
     count = len(book.chapters)
     chapter_names = [f"s{k}" for k in range(count)]
+    # A part only the Back button reaches is not one of the chapters the story counts:
+    # it gets no card, no number on a card, and no place in the chapter menu.
+    shown = [k for k, chapter in enumerate(book.chapters) if not chapter.hidden]
+    card_at = {k: at for at, k in enumerate(shown)}
+    numbers = [(card_at[k] + 1, len(shown)) if k in card_at else (k + 1, count) for k in range(count)]
     modes = set()
     spoken = [c for c in book.chapters if not c.segments]
     if spoken:
@@ -696,6 +754,7 @@ def build_story(
     # pauses at its chapters, however finely it was cut.
     autoplay = bool(announce.autoplay) if announce is not None else False
     pauses = pause_points(book.chapters, cut, announce.pause_after if autoplay and announce else "chapter")
+    pauses = [stop and k in card_at for stop, k in zip(pauses, range(count))]
     stops = sum(1 for stop in pauses if stop)
     log.info(
         "the story stops after %s of the %d part(s)", f"{stops} card(s)" if stops else "nothing", count
@@ -728,7 +787,13 @@ def build_story(
             where = f"; the card is levelled to {tts.card_target(story):.1f} LUFS" if story is not None else ""
             log.info("speaking %d chapter card(s) in %s%s", to_make, language(announce.language).name, where)
             made, _ = build_card_audio(
-                count, announce, audios, tts.card_loudness(story), [c.title for c in book.chapters], waiting
+                count,
+                announce,
+                audios,
+                tts.card_loudness(story),
+                [c.title for c in book.chapters],
+                waiting,
+                numbers,
             )
             cards = [carried or fresh for carried, fresh in zip(cards, made)]
         else:
@@ -779,12 +844,14 @@ def build_story(
     labels = [
         images.card_label(
             code,
-            k + 1,
-            count,
+            card_at[k] + 1,
+            len(shown),
             cut == "chapter" and show_word,
             show_total,
             scene_size,
         )
+        if k in card_at
+        else ""
         for k in range(count)
     ]
     # A title is a line of its own, and only where the card can letter it.
@@ -812,7 +879,11 @@ def build_story(
         """
         scene, cover_size = images.screen(player)
         # A four-grey card is the Lunii's, and carries its number alone.
-        cards = [str(k + 1) for k in range(count)] if style == "bw" else labels
+        cards = (
+            [str(card_at[k] + 1) if k in card_at else "" for k in range(count)]
+            if style == "bw"
+            else labels
+        )
         # A card with its on-screen lettering switched off is the plain cover: no
         # number, no opening words, no title.
         if show_osd:
@@ -921,6 +992,8 @@ def build_story(
                 [chapter.inventory_reset for chapter in book.chapters],
                 [chapter.next for chapter in book.chapters],
                 [chapter.autoplay for chapter in book.chapters],
+                [chapter.hidden for chapter in book.chapters],
+                [chapter.back for chapter in book.chapters],
             ),
             ensure_ascii=False,
             indent=2,

@@ -135,6 +135,82 @@ def test_a_part_that_waits_for_an_answer_waits_for_ok() -> None:
     assert validate_nodes(nodes) == []
 
 
+HINT = dict(chapter_hidden=[False, False, True], chapter_back=[None, 2, None])
+
+
+def test_a_part_only_the_back_button_reaches_gets_no_card(tmp_path) -> None:
+    """The hint a chapter keeps behind its Back button is a part of the story, but
+    nothing announces it: no card, and no place in the chapter menu."""
+    nodes = build_nodes(SAMPLE, **HINT)
+
+    assert nodes["actions"]["m"] == [{"stage": "m0"}, {"stage": "m1"}]
+    assert "m2" not in nodes["stages"]
+    assert nodes["stages"]["s1"]["home"] == {"action": "s2", "index": 0}
+    assert validate_nodes(nodes) == []
+
+
+def test_the_hidden_part_leads_back_to_the_chapter_that_kept_it() -> None:
+    """Its OK press replays the chapter the player left; its own Back button gives
+    up on the hint and lands on the chapter menu, at the card of that chapter."""
+    hint = build_nodes(SAMPLE, **HINT)["stages"]["s2"]
+
+    assert hint["ok"] == {"action": "s1", "index": 0}
+    assert hint["home"] == {"action": "m", "index": 1}
+    assert hint["control"] == {"ok": True, "home": True, "autoplay": False}
+
+
+def test_a_chapter_running_on_leads_to_the_next_card_not_the_part_after_it() -> None:
+    """A chapter that runs on by itself is carried to the next chapter the player is
+    taken to, not to the hint sitting at the end of the part list."""
+    nodes = build_nodes(SAMPLE, chapter_hidden=[False, True, False], chapter_back=[1, None, None])
+
+    assert nodes["stages"]["s0"]["ok"] == {"action": "m2", "index": 0}
+    assert nodes["stages"]["s2"]["ok"] is None
+    assert validate_nodes(nodes) == []
+
+
+def test_a_hidden_part_is_spoken_but_never_lettered_on_a_card(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, images
+    from daisy2telmi.extractor import AudioSegment
+
+    seen: dict[str, list] = {}
+
+    def draw(source, out_dir, labels, texts, *args):
+        seen["labels"] = list(labels)
+        (out_dir / "images").mkdir(parents=True, exist_ok=True)
+        for index in range(len(labels)):
+            (out_dir / "images" / f"m{index}.png").write_bytes(b"card")
+        (out_dir / "images" / images.PLAY_IMAGE).write_bytes(b"cover")
+
+    rendered: list[str] = []
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: rendered.append(dest.name) or "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: rendered.append(dest.name) or "silence")
+    monkeypatch.setattr(images, "write_cover", draw)
+
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(b"x")
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),)),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), back=2),
+                Chapter("Indice", (AudioSegment(tmp_path / "h.mp3"),), hidden=True),
+            )
+        ),
+        out,
+        Announce(mode="off"),
+        cover=cover,
+    )
+
+    assert rendered[:3] == ["s0.mp3", "s1.mp3", "s2.mp3"]
+    assert seen["labels"][2] == ""
+    assert seen["labels"][0] and seen["labels"][1]
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert nodes["stages"]["s1"]["home"] == {"action": "s2", "index": 0}
+    assert validate_nodes(nodes) == []
+
+
 def test_a_chapter_can_carry_its_own_picture() -> None:
     """A captioned part shows its sentence while its audio plays; a stage left with
     no picture keeps showing the card it was read from."""

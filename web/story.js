@@ -13,6 +13,8 @@ const CREDIT_LABELS = new Set(["author", "narrator", "publisher", "language"]);
 
 const LISTED_PART = /^- (.+) \(\d+\/\d+\)$/gm;
 const STAGE_NAME = /^[ms]\d+$/;
+const MENU_ACTION = "m";
+const PLAY_IMAGE = "play.png";
 const SRT_MARK = /(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{3})/;
 const LRC_MARK = /^\[(\d+):(\d{2})[,.](\d{1,3})\](.*)$/;
 
@@ -349,7 +351,7 @@ function backStages(order, land) {
 /**
  * Each Back-only stage appended as a hidden part, with the chapter it hangs off saying so.
  */
-function backParts(reader, parts, stages, backs, notes, audioFolder, imageFolder) {
+function backParts(reader, parts, stages, backs, notes, audioFolder, imageFolder, drawn) {
   const at = new Map(stages.map(([key], number) => [key, number]));
   for (const [key, reached] of backs) {
     const number = at.get(key);
@@ -363,7 +365,7 @@ function backParts(reader, parts, stages, backs, notes, audioFolder, imageFolder
         items: [],
         inventoryReset: false,
         next: [],
-        image: stagePicture(reader, imageFolder, name, stage),
+        image: stagePicture(reader, imageFolder, name, stage, drawn),
         cardAudio: null,
         hidden: true,
       });
@@ -414,19 +416,36 @@ function stageOps(order, resetKey) {
   return found;
 }
 
+/** Whether this graph's pictures are cards a converter drew, not illustrations. */
+function drawnCards(nodes) {
+  const actions = nodes.actions && typeof nodes.actions === "object" ? nodes.actions : null;
+  return Boolean(actions && MENU_ACTION in actions);
+}
+
+const stemOf = (path) => path.split("/").pop().replace(/\.[^.]*$/u, "");
+
 /**
  * The picture a stage carries of its own, or null when this tool drew it.
  *
- * A stage this tool wrote has a picture this tool wrote: a card's crop, or a
- * sentence's words on the card's ground, not an illustration the pack brought with
- * it. Its layouts keep the name — `s0.png` for the stage `s0` — except the STUdio
- * archive, which renames every asset and keeps the stage's own name beside it.
+ * A stage this tool wrote has a picture this tool wrote: a card's crop, a sentence's
+ * words on the card's ground, or the card a part with no picture of its own plays
+ * over, not an illustration the pack brought with it. Its layouts keep the name —
+ * `s0.png` for the stage `s0`, `m0.png` for its card — except the STUdio archive,
+ * which renames every asset and keeps the stage's own name beside it. `drawn` says
+ * whether this graph is one of them.
  */
-function stagePicture(reader, folder, key, stage) {
+function stagePicture(reader, folder, key, stage, drawn) {
   const given = kept(stage.image);
   if (!given) return null;
   const name = kept(stage.name);
-  if (given.split("/").pop().replace(/\.[^.]*$/u, "") === key || (name !== null && STAGE_NAME.test(name))) return null;
+  const written = STAGE_NAME.test(key) && key.startsWith("s") ? [key, `m${key.slice(1)}`] : [key];
+  if (
+    (drawn && STAGE_NAME.test(key) && written.includes(stemOf(given))) ||
+    given.toLowerCase() === PLAY_IMAGE ||
+    (name !== null && STAGE_NAME.test(name))
+  ) {
+    return null;
+  }
   return reader.asset(folder, given);
 }
 
@@ -438,12 +457,12 @@ function stagePicture(reader, folder, key, stage) {
  * card a part is landed on from counts: the story's own cover sits further up the
  * graph, and every part would take that one picture.
  */
-function cardPictures(reader, folder, order, land) {
+function cardPictures(reader, folder, order, land, drawn) {
   const parts = new Set(storyStages(order).map(([key]) => key));
   const found = new Map();
   for (const [key, stage] of order) {
     if (parts.has(key)) continue;
-    const picture = stagePicture(reader, folder, key, stage);
+    const picture = stagePicture(reader, folder, key, stage, drawn);
     if (picture === null) continue;
     for (const [target] of land(stage.ok || stage.okTransition)) {
       if (parts.has(target) && !found.has(target)) found.set(target, picture);
@@ -546,7 +565,8 @@ function telmiStory(reader) {
   const order = follow(land, nodes.startAction);
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
   const operations = stageOps(order, "inventoryReset");
-  const cards = cardPictures(reader, "images", order, land);
+  const drawn = drawnCards(nodes);
+  const cards = cardPictures(reader, "images", order, land, drawn);
   const sounds = cardAudio(reader, "audios", order, land);
   const stages = storyStages(order);
   const parts = stages.map(([key, stage]) => {
@@ -558,11 +578,11 @@ function telmiStory(reader) {
       items: changed.items,
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
-      image: stagePicture(reader, "images", key, stage) ?? cards.get(key) ?? null,
+      image: stagePicture(reader, "images", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
     };
   });
-  backParts(reader, parts, stages, backStages(order, land), notes, "audios", "images");
+  backParts(reader, parts, stages, backStages(order, land), notes, "audios", "images", drawn);
   return {
     title: kept(metadata.title) ?? "",
     identifier: kept(metadata.uuid),
@@ -583,7 +603,7 @@ function studioStory(reader) {
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, opening), land, opening));
   const stages = storyStages(order);
   const listed = [...(story.description ?? "").matchAll(LISTED_PART)].map((part) => part[1]);
-  const cards = cardPictures(reader, "assets", order, land);
+  const cards = cardPictures(reader, "assets", order, land, true);
   const sounds = cardAudio(reader, "assets", order, land, cover?.uuid ?? null);
   const parts = stages.map(([key, stage], index) => {
     const name = kept(stage.name) ?? "";
@@ -597,7 +617,7 @@ function studioStory(reader) {
       items: [],
       inventoryReset: false,
       next: targets.get(key) ?? null,
-      image: stagePicture(reader, "assets", key, stage) ?? cards.get(key) ?? null,
+      image: stagePicture(reader, "assets", key, stage, true) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
     };
   });
@@ -619,7 +639,8 @@ function plainStory(reader) {
   const order = follow(land, graph.start);
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, graph.start), land, graph.start));
   const operations = stageOps(order, "reset");
-  const cards = cardPictures(reader, "img", order, land);
+  const drawn = drawnCards(graph);
+  const cards = cardPictures(reader, "img", order, land, drawn);
   const sounds = cardAudio(reader, "sounds", order, land);
   const stages = storyStages(order);
   const parts = stages.map(([key, stage]) => {
@@ -631,11 +652,11 @@ function plainStory(reader) {
       items: changed.items,
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
-      image: stagePicture(reader, "img", key, stage) ?? cards.get(key) ?? null,
+      image: stagePicture(reader, "img", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
     };
   });
-  backParts(reader, parts, stages, backStages(order, land), null, "sounds", "img");
+  backParts(reader, parts, stages, backStages(order, land), null, "sounds", "img", drawn);
   // The pack carries no credits of its own: only the id its launcher lists it under.
   return {
     title: kept(meta.title) ?? "",

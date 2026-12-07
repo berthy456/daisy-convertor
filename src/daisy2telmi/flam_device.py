@@ -20,6 +20,7 @@ import shutil
 import tempfile
 import unicodedata
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import aes, mounts
@@ -57,6 +58,20 @@ UUID_LEN = 36
 
 class FlamDeviceError(RuntimeError):
     """The device, its `.mdf` or the pack cannot be installed."""
+
+
+@dataclass(frozen=True)
+class Story:
+    """A story on the card: its folder name, the title its `info` carries, its size on disk."""
+
+    uuid: str
+    title: str
+    bytes: int
+
+    @property
+    def name(self) -> str:
+        """What the story is called: its own title, or the folder it sits in."""
+        return self.title or self.uuid
 
 
 def story_folder(raw: bytes) -> str:
@@ -296,6 +311,20 @@ def _plan_all(archive: zipfile.ZipFile) -> list[tuple[str, str, bool]]:
     return planned
 
 
+def is_pack(path: Path) -> bool:
+    """Whether an archive holds the files a story for this device must have.
+
+    The names are what `install` refuses a pack without, so a pack that fails here is
+    one the device would refuse too — usually a story written for the other machine.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = {info.filename for info in archive.infolist() if not info.is_dir()}
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return all(name in names for name in REQUIRED)
+
+
 def install(pack_path: Path, device: Device, root: Path) -> Path:
     """Write `pack_path` into `str/<uuid>` on the Flam mounted at `root`.
 
@@ -435,11 +464,11 @@ def unpack(card: Path, uuid: str, dest: Path) -> Path:
     return dest
 
 
-def _title(info: Path) -> str:
+def _title(info: bytes) -> str:
     """The story's own title: the first line of the `info.plain` the card holds ciphered."""
     try:
-        lines = info.read_bytes().decode("utf-8-sig").splitlines()
-    except (OSError, UnicodeDecodeError):
+        lines = info.decode("utf-8-sig").splitlines()
+    except UnicodeDecodeError:
         return ""
     return lines[0].strip() if lines else ""
 
@@ -460,7 +489,7 @@ def backup(card: Path, uuid: str, dest: Path) -> Path:
     dest = Path(dest)
     with tempfile.TemporaryDirectory(prefix="flam-backup-") as tmp:
         story = unpack(card, uuid, Path(tmp) / "story")
-        name = pack_name(_title(story / f"{INFO_FILE}.plain"), bytes.fromhex(uuid.replace("-", "")))
+        name = pack_name(_title((story / f"{INFO_FILE}.plain").read_bytes()), bytes.fromhex(uuid.replace("-", "")))
         out = dest if dest.suffix.lower() == ".pk" else dest / name
         out.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -469,6 +498,43 @@ def backup(card: Path, uuid: str, dest: Path) -> Path:
                     archive.write(entry, entry.relative_to(story).as_posix())
     log.info("backed up the story %s off %s to %s", uuid, card, out)
     return out
+
+
+def stories(card: Path) -> list[Story]:
+    """Every story under `str`, each with the title its ciphered `info` carries.
+
+    Only `info` is opened: the scripts, the pictures and the sounds stay where they are.
+    A folder whose `info` this card's keys cannot open is listed with no title, which is
+    what a story another tool wrote looks like.
+    """
+    card = Path(card)
+    device = read_mdf(card / MDF_FILE)
+    entries: list[Story] = []
+    for uuid in story_folders(card):
+        folder = _story_dir(card, uuid)
+        try:
+            title = _title(device.decrypt((folder / INFO_FILE).read_bytes()))
+        except (OSError, ValueError):
+            title = ""
+        entries.append(Story(uuid, title, _size(folder)))
+    return entries
+
+
+def _size(folder: Path) -> int:
+    """Every byte the story folder holds on the card, the card's own files included."""
+    total = 0
+    for entry in folder.rglob("*"):
+        try:
+            if entry.is_file():
+                total += entry.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def free_space(root: Path) -> int:
+    """Bytes the card mounted at `root` still has room for."""
+    return shutil.disk_usage(root).free
 
 
 def read_index(root: Path) -> list[str]:

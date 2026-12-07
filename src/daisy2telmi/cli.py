@@ -473,6 +473,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "the key the card's .md carries, so the story shows in the menu",
     )
     parser.add_argument(
+        "--backup-lunii",
+        metavar=("MOUNT", "DEST"),
+        nargs=2,
+        help="instead of a pack, copy every story on the Lunii mounted at MOUNT (or found, "
+        "or mounted, on Linux, when MOUNT is `auto`) into DEST, one .plain.pk each: each "
+        "file is deciphered with the key every Lunii shares, and the card's own bt — cut "
+        "with the key this card alone has — is left out, so any Lunii can take the pack back",
+    )
+    parser.add_argument(
         "--install-merlin",
         metavar="MOUNT",
         help="with --format merlin, write the story onto the Merlin card mounted at MOUNT, or at "
@@ -515,12 +524,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         parser.error(
             " and ".join(f"--install-{name}" for name in named) + " name different cards: pass one"
         )
+    backed = [name for name in CARDS if getattr(args, f"backup_{name}", None) is not None]
+    if len(backed) > 1:
+        parser.error(
+            " and ".join(f"--backup-{name}" for name in backed) + " name different cards: pass one"
+        )
     cards = args.flam_mounts or args.lunii_mounts or args.merlin_mounts
-    standalone = cards or args.install_cover or args.backup_flam
+    standalone = cards or args.install_cover or any(getattr(args, f"backup_{name}", None) for name in CARDS)
     if args.input is None and args.jobs is None and not standalone:
         parser.error(
             "name a pack to convert, a --jobs file to run, or ask for --flam-mounts, "
-            "--lunii-mounts, --merlin-mounts, --backup-flam or --install-cover"
+            "--lunii-mounts, --merlin-mounts, --backup-flam, --backup-lunii or --install-cover"
         )
     if args.jobs is None and args.output is None and not (args.list or args.preview or standalone):
         parser.error(
@@ -1214,32 +1228,38 @@ def install_cover() -> int:
     return 0
 
 
-def backup_flam(card: Path, dest: Path) -> int:
-    """Every story on a Flam, copied into `dest` as a pack any Flam can take back.
+def backup_card(machine: str, mount: Path, dest: Path) -> int:
+    """Every story on a card, copied into `dest` as a pack any such card can take back.
 
     One story that cannot be opened is said so and the rest go on: a card holding a
     folder this tool did not write should not hold back the stories it can read.
     """
+    module = CARD_MODULES[machine]
     try:
-        device = flam_device.read_mdf(card / flam_device.MDF_FILE)
-    except FlamDeviceError as exc:
+        stories = module.stories(mount)
+    except (FlamDeviceError, lunii_device.LuniiDeviceError) as exc:
         log.error("%s", exc)
         return 1
-    log.info("Flam at %s: firmware %s, serial %s", card, device.firmware, device.serial_text)
-    uuids = flam_device.story_folders(card)
-    if not uuids:
-        log.error("%s holds no story under %s", card, flam_device.STORIES_DIR)
+    if not stories:
+        log.error("%s holds no story to back up", mount)
         return 1
+    log.info(
+        "%s at %s: %d story(ies), %d byte(s) free",
+        CARDS[machine],
+        mount,
+        len(stories),
+        module.free_space(mount),
+    )
     written = 0
-    for uuid in uuids:
+    for story in stories:
         try:
-            flam_device.backup(card, uuid, dest)
+            module.backup(mount, story.uuid, dest)
             written += 1
-        except (FlamDeviceError, OSError) as exc:
-            log.error("%s: %s", uuid, exc)
+        except (FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
+            log.error("%s: %s", story.uuid, exc)
     if not written:
         return 1
-    log.info("%d of %d story pack(s) written to %s", written, len(uuids), dest)
+    log.info("%d of %d story pack(s) written to %s", written, len(stories), dest)
     return 0
 
 
@@ -1320,9 +1340,11 @@ def main(argv: list[str] | None = None) -> int:
             return report_mounts(machine)
     if args.install_cover:
         return install_cover()
-    if args.backup_flam is not None:
-        mount, dest = args.backup_flam
-        return backup_flam(card_mount(mount, "flam"), Path(dest))
+    for machine in CARDS:
+        asked = getattr(args, f"backup_{machine}", None)
+        if asked is not None:
+            mount, dest = asked
+            return backup_card(machine, card_mount(mount, machine), Path(dest))
     if args.jobs is not None:
         return run_jobs(args.jobs)
     if args.list or args.preview:

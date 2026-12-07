@@ -18,6 +18,7 @@ import os
 import secrets
 import shutil
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -55,12 +56,33 @@ HIDDEN_INDEX_FILE = ".pi.hidden"
 UUID_BYTES = 16
 NAME_LEN = 8
 FILE_UUID = "uuid.bin"
-IGNORED = (FILE_UUID, "_metadata.json", "_thumbnail.png", "bt")
+BT_FILE = "bt"
+MEDIA_DIRS = {"rf/000": ".bmp", "sf/000": ".mp3"}
+PLAIN_TABLES = ("li", "ri", "si")
+IGNORED = (FILE_UUID, "_metadata.json", "_thumbnail.png", BT_FILE)
 REQUIRED = (FILE_UUID, "li.plain", "ni", "ri.plain", "si.plain")
 
 
 class LuniiDeviceError(RuntimeError):
     """The card, or the pack being written to it, is not something this device reads."""
+
+
+@dataclass(frozen=True)
+class Story:
+    """A story on the card: its uuid, the folder it sits in, and its size on disk.
+
+    A Lunii card holds no title. `li` is a list of stage indices, and the words a story
+    is named by stay in the app that wrote the card, so the folder is the only name the
+    card can give back.
+    """
+
+    uuid: str
+    folder: str
+    bytes: int
+
+    @property
+    def name(self) -> str:
+        return self.folder
 
 
 class Device:
@@ -223,6 +245,20 @@ def _plan_all(archive: zipfile.ZipFile) -> list[tuple[str, str]]:
     return planned
 
 
+def is_pack(path: Path) -> bool:
+    """Whether an archive holds the files a story for this device must have.
+
+    The names are what `install` refuses a pack without, so a pack that fails here is
+    one the device would refuse too — usually a story written for the other machine.
+    """
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = {info.filename for info in archive.infolist() if not info.is_dir()}
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return all(name in names for name in REQUIRED)
+
+
 def install(pack_path: Path, device: Device, root: Path) -> Path:
     """Write `pack_path` onto the Lunii mounted at `root`, ciphered as the device ciphers it.
 
@@ -281,6 +317,110 @@ def install(pack_path: Path, device: Device, root: Path) -> Path:
     add_story(root, uuid)
     log.info("installed %s in %s", pack_path.name, folder)
     return final
+
+
+def _story_dir(root: Path, wanted: str) -> Path:
+    """The story folder under `.content` named `wanted`, whatever case the card writes it in."""
+    stories = Path(root) / CONTENT_DIR
+    try:
+        entries = list(stories.iterdir())
+    except OSError as exc:
+        raise LuniiDeviceError(f"{stories} cannot be read: {exc}") from exc
+    for entry in entries:
+        if entry.is_dir() and entry.name.upper() == wanted.upper():
+            return entry
+    raise LuniiDeviceError(f"{root} holds no story {wanted} under {CONTENT_DIR}")
+
+
+def _unplan(name: str) -> tuple[str, bytes | None] | None:
+    """The pack entry a file of the story folder came from, and the key it is ciphered with.
+
+    The inverse of `card_name` for the names `install` writes: `li` was `li.plain`,
+    `rf/000/<8 hex>` was `rf/000/<8 hex>.bmp`, and `ni` and `nm` stayed plain. `bt` is
+    the card's own — cut from the ciphered `ri` with the key this device alone has — so
+    it belongs in neither what is written onto the card nor what is read back off it.
+    """
+    lowered = name.lower()
+    if lowered == BT_FILE:
+        return None
+    if lowered in PLAIN_TABLES:
+        return f"{name}.plain", GENERIC_KEY
+    if lowered in ("ni", "nm"):
+        return lowered, None
+    folder, _, base = name.rpartition("/")
+    if folder.lower() in MEDIA_DIRS and len(base) == NAME_LEN:
+        return f"{folder}/{base}{MEDIA_DIRS[folder.lower()]}", GENERIC_KEY
+    return name, GENERIC_KEY
+
+
+def backup(root: Path, uuid: UUID | str, dest: Path) -> Path:
+    """The story the card lists under `uuid`, written out as a `.plain.pk`.
+
+    Each file is deciphered with the key every Lunii shares, except `ni` and `nm`, which
+    the card keeps plain. `bt` is left out: it is cut with this device's own key, so it
+    says only that this device may read this story. What is left is the story before any
+    device ciphered it, which is what `install` writes onto any other Lunii.
+    """
+    from .lunii_pk import pack_name
+
+    root = Path(root)
+    entry = uuid if isinstance(uuid, UUID) else UUID(str(uuid))
+    folder = _story_dir(root, story_folder(entry.bytes))
+    out = Path(dest)
+    name = pack_name("", entry)
+    out = out if out.suffix.lower() == ".pk" else out / name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for source in sorted(folder.rglob("*")):
+            if not source.is_file():
+                continue
+            planned = _unplan(source.relative_to(folder).as_posix())
+            if planned is None:
+                continue
+            target, key = planned
+            data = source.read_bytes()
+            if key is not None:
+                try:
+                    data = tea.decipher_head(data, key)
+                except tea.TeaError as exc:
+                    raise LuniiDeviceError(f"{source} cannot be deciphered: {exc}") from exc
+            archive.writestr(target, data)
+        archive.writestr(FILE_UUID, entry.bytes)
+    log.info("backed up the story %s off %s to %s", entry, root, out)
+    return out
+
+
+def stories(root: Path) -> list[Story]:
+    """Every story the card's own list names: its uuid, its folder, its size on disk.
+
+    A uuid on the list with no folder under `.content` is left out: the menu would show a
+    story the card cannot play.
+    """
+    entries: list[Story] = []
+    for uuid in read_index(root):
+        try:
+            folder = _story_dir(root, story_folder(uuid.bytes))
+        except LuniiDeviceError:
+            continue
+        entries.append(Story(str(uuid), folder.name, _size(folder)))
+    return entries
+
+
+def _size(folder: Path) -> int:
+    """Every byte the story folder holds on the card, the card's own files included."""
+    total = 0
+    for entry in folder.rglob("*"):
+        try:
+            if entry.is_file():
+                total += entry.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def free_space(root: Path) -> int:
+    """Bytes the card mounted at `root` still has room for."""
+    return shutil.disk_usage(root).free
 
 
 def _records(path: Path) -> list[UUID]:

@@ -882,6 +882,33 @@ def test_install_lunii_needs_the_lunii_pk_format(tmp_path, monkeypatch, caplog) 
     assert not list((card / ".content").iterdir())
 
 
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_backup_lunii_copies_the_story_off_the_card_without_its_bt(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    card = _lunii(tmp_path)
+    assert main([str(PACK), str(tmp_path / "out"), "--format", "lunii-pk", "--install-lunii", str(card)]) == 0
+    story = next(iter((card / ".content").iterdir()))
+    dest = tmp_path / "backup"
+
+    assert main(["--backup-lunii", str(card), str(dest)]) == 0
+
+    packs = [entry for entry in dest.iterdir() if entry.suffix == ".pk"]
+    assert len(packs) == 1, packs
+    assert packs[0].name == f"story.lunii.{story.name}.plain.pk"
+    with zipfile.ZipFile(packs[0]) as archive:
+        names = archive.namelist()
+        assert "bt" not in names
+        assert {"li.plain", "ni", "ri.plain", "si.plain", "uuid.bin"} <= set(names)
+        assert archive.read("uuid.bin").hex()[24:].upper() == story.name
+        # A deciphered table reads as the records it was: a head still ciphered is noise.
+        for table in ("ri.plain", "si.plain"):
+            assert re.fullmatch(rb"(?:000\\[0-9A-F]{8})+", archive.read(table)), table
+    assert LUNII_KEY.hex().encode() not in packs[0].read_bytes()
+    assert "1 of 1 story pack(s) written" in caplog.text
+
+
 def test_lunii_mounts_names_each_disk_and_says_which_is_a_lunii(tmp_path, monkeypatch, caplog) -> None:
     caplog.set_level(logging.INFO)
     card = _lunii(tmp_path)

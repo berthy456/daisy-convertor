@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import zipfile
 from collections import namedtuple
 from pathlib import Path
@@ -81,12 +82,22 @@ def _story_entries() -> list[tuple[str, bytes]]:
     )
 
 
-def _card(tmp_path: Path) -> Path:
-    root = tmp_path / "LUNII"
+def _card(tmp_path: Path, name: str = "LUNII", key: bytes = DEVICE_KEY) -> Path:
+    root = tmp_path / name
     (root / ".content").mkdir(parents=True)
-    (root / ".md").write_bytes(_md())
+    (root / ".md").write_bytes(_md(key=key))
     (root / ".pi").write_bytes(OTHER)
     return root
+
+
+def _zip_names(pack: Path) -> list[str]:
+    with zipfile.ZipFile(pack) as archive:
+        return sorted(archive.namelist())
+
+
+def _zip_entries(pack: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(pack) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
 
 
 # The card's own file.
@@ -261,6 +272,62 @@ def test_installing_twice_replaces_the_folder_and_leaves_the_list_alone(tmp_path
     assert not (card / ".content" / FOLDER / "left.over").exists()
     assert not list((card / ".content").glob(".remplace-*"))
     assert (card / ".pi").read_bytes() == OTHER + UUID
+
+
+def test_a_backup_carries_the_story_and_not_the_cards_own_bt(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.lunii.pk", _story_entries())
+    folder = lunii_device.install(pack, _device(), card)
+
+    backed = lunii_device.backup(card, record(bytes=UUID), tmp_path / "backup")
+    entries = _zip_entries(backed)
+
+    assert backed.name == f"story.lunii.{FOLDER}.plain.pk"
+    assert _zip_names(backed) == sorted(
+        {"li.plain", "ni", "ri.plain", "si.plain", "nm", "uuid.bin"}
+        | {f"rf/000/{stem.upper()}.bmp" for stem in STEMS}
+        | {f"sf/000/{stem.upper()}.mp3" for stem in STEMS}
+    )
+    assert "bt" not in entries
+    plain = dict(_story_entries())
+    for name in ("li.plain", "ri.plain", "si.plain"):
+        assert entries[name] == plain[name]
+    for name in ("ni", "nm"):
+        assert entries[name] == plain[name]
+    for stem in STEMS:
+        assert entries[f"rf/000/{stem.upper()}.bmp"] == plain[f"rf/000/{stem}.bmp"]
+        assert entries[f"sf/000/{stem.upper()}.mp3"] == plain[f"sf/000/{stem}.mp3"]
+    assert entries["uuid.bin"] == UUID
+    assert DEVICE_KEY.hex().encode() not in backed.read_bytes()
+    assert (folder / "bt").read_bytes() == tea.encrypt(
+        tea.cipher_head(plain["ri.plain"], lunii_device.GENERIC_KEY)[:0x40], DEVICE_KEY
+    )
+
+
+def test_a_backed_up_story_goes_onto_another_lunii(tmp_path: Path) -> None:
+    other = bytes.fromhex("11111111222222223333333344444444")
+    first, second = _card(tmp_path), _card(tmp_path, "LUNII2", other)
+    folder = lunii_device.install(_pack(tmp_path / "story.lunii.pk", _story_entries()), _device(), first)
+    backed = lunii_device.backup(first, record(bytes=UUID), tmp_path / "backup")
+
+    moved = lunii_device.install(backed, lunii_device.Device(1, "1.0", "0102030405060708", other), second)
+    assert moved.name == folder.name
+    assert moved.joinpath("bt").read_bytes() != folder.joinpath("bt").read_bytes()
+    assert moved.joinpath("bt").read_bytes() == tea.encrypt(moved.joinpath("ri").read_bytes()[:0x40], other)
+    assert (second / ".pi").read_bytes() == OTHER + UUID
+
+
+def test_the_stories_list_names_each_story_the_card_can_play(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    lunii_device.install(_pack(tmp_path / "story.lunii.pk", _story_entries()), _device(), card)
+
+    stories = lunii_device.stories(card)
+    assert [story.uuid for story in stories] == [str(record(bytes=UUID))]
+    assert stories[0].folder == FOLDER and stories[0].name == FOLDER
+    assert stories[0].bytes == sum(
+        entry.stat().st_size for entry in (card / ".content" / FOLDER).rglob("*") if entry.is_file()
+    )
+    assert lunii_device.free_space(card) == shutil.disk_usage(card).free
 
 
 @pytest.mark.parametrize("missing", ["uuid.bin", "li.plain", "ni", "ri.plain", "si.plain"])

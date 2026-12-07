@@ -125,14 +125,15 @@ export async function buildStudioFiles(story) {
       // which is what Telmi's home button means too.
       homeTransition: transition(stage.home),
       controlSettings: {
-        // Published cards switch the wheel on wherever a picture shows, so the
-        // chapter choices scroll and the audio plays untouched, and switch pause
-        // on the other way round: only a stage that is nothing but sound is a
-        // chapter you can stop.
-        wheel: image !== null,
+        // Published cards switch the wheel on wherever a picture shows and pause on
+        // the other way round, because their cards are the only stages with a
+        // picture. A chapter here carries the cover while it plays, so the two
+        // follow the controls instead: the wheel scrolls where a stage waits for OK,
+        // and a stage that plays on its own is a chapter you can stop.
+        wheel: Boolean(controls.ok),
         ok: Boolean(controls.ok),
         home: Boolean(controls.home),
-        pause: image === null,
+        pause: !controls.ok,
         autoplay: Boolean(controls.autoplay),
       },
     });

@@ -93,13 +93,21 @@ function inventoryEntry(item, index) {
   return entry;
 }
 
-// `menuAt` is where each chapter sits in the chapter menu, which leaves out the parts
-// no card announces: the menu counts them, the story does not.
-function nextMove(k, targets, count, actions, menuAt = null) {
-  const place = (chapter) => (menuAt ? menuAt.get(chapter) : chapter) ?? chapter;
-  if (targets === null || targets === undefined) return k + 1 < count ? { action: "m", index: place(k + 1) } : null;
+/**
+ * An action holding one stage, which the player is taken to rather than shown.
+ *
+ * A one-option action is entered directly by every published player; the chapter menu
+ * is not, because it holds the whole story and is scrolled.
+ */
+function direct(stage, actions) {
+  actions[stage] = [{ stage }];
+  return { action: stage, index: 0 };
+}
+
+function nextMove(k, targets, count, actions) {
+  if (targets === null || targets === undefined) return k + 1 < count ? direct(`m${k + 1}`, actions) : null;
   if (!targets.length) return null;
-  if (targets.length === 1) return { action: "m", index: place(targets[0]) };
+  if (targets.length === 1) return direct(`m${targets[0]}`, actions);
   actions[`c${k}`] = targets.map((target) => ({ stage: `m${target}` }));
   return { action: `c${k}`, index: 0 };
 }
@@ -191,7 +199,7 @@ export function buildNodes(
     const stage = {
       image: chapterImages[k] ?? null,
       audio: `s${k}.mp3`,
-      ok: nextMove(k, leads[k], chapterNames.length, actions, menuAt),
+      ok: nextMove(k, leads[k], chapterNames.length, actions),
       home:
         target === null || target === undefined
           ? { action: "m", index: menuAt.get(k) }

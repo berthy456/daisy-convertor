@@ -64,8 +64,9 @@ test("the archive unfolds the Telmi story into stages and actions", async () => 
   assert.equal(storyJson.stageNodes[0].type, "cover");
   assert.equal(storyJson.stageNodes[0].squareOne, true);
   assert.equal(storyJson.stageNodes.length, 1 + 2 * book.book.chapters.length);
-  // Six chapters: one menu action per chapter plus one play action each.
-  assert.equal(storyJson.actionNodes.length, 1 + book.book.chapters.length);
+  // Six chapters: the chapter menu, one play action each, and one action carrying
+  // each chapter's card except the first, which the story is taken to directly.
+  assert.equal(storyJson.actionNodes.length, 2 * book.book.chapters.length);
 
   const media = new Set(
     book.files
@@ -100,13 +101,13 @@ test("a card stage keeps home as the way out of the story", async () => {
   assert.ok(cards.every((node) => node.controlSettings.ok && node.okTransition !== null));
 });
 
-test("the wheel turns where a picture shows, and the pause where only sound plays", async () => {
+test("the wheel turns where a stage waits for OK, and the pause where it plays on", async () => {
   const book = await story();
   const { storyJson } = await buildStudioFiles(book);
 
-  // Read off a published card: the wheel is switched on on the stages that show a
-  // picture, so the chapter choices scroll, and pause on the stages that are
-  // nothing but sound, so a chapter can be stopped.
+  // Read off a published card: the wheel is switched on where a stage waits for OK, so
+  // the chapter choices scroll, and pause where it plays on its own, so a chapter can
+  // be stopped.
   const cards = storyJson.stageNodes.filter((node) => node.name.startsWith("m"));
   const audio = storyJson.stageNodes.filter((node) => node.name.startsWith("s"));
   assert.ok(cards.length >= 2, "the story offers more than one chapter to scroll between");
@@ -115,8 +116,19 @@ test("the wheel turns where a picture shows, and the pause where only sound play
     "a chapter card scrolls to the next, and is not a clip to stop"
   );
   assert.ok(
-    audio.every((node) => node.image === null && !node.controlSettings.wheel && node.controlSettings.pause),
+    audio.every((node) => !node.controlSettings.wheel && node.controlSettings.pause),
     "a chapter's audio leaves the wheel still, and can be stopped"
+  );
+});
+
+test("a chapter plays over the card it was read from", async () => {
+  const book = await story();
+  const { storyJson } = await buildStudioFiles(book);
+  const cards = new Map(storyJson.stageNodes.filter((node) => node.name.startsWith("m")).map((node) => [node.name, node]));
+  const chapters = storyJson.stageNodes.filter((node) => node.name.startsWith("s"));
+  assert.ok(
+    chapters.every((node, k) => node.image === cards.get(`m${k}`).image),
+    "a chapter shows a picture while its audio plays"
   );
 });
 
@@ -142,7 +154,7 @@ test("a story cut to sentences still folds into stages", async () => {
   const parts = book.book.chapters.length;
 
   assert.equal(storyJson.stageNodes.length, 1 + 2 * parts);
-  assert.equal(storyJson.actionNodes.length, 1 + parts);
+  assert.equal(storyJson.actionNodes.length, 2 * parts);
   // A short part's card points at the part itself, so the archive holds it once.
   const audios = assets.filter((asset) => asset.name.endsWith(".mp3")).length;
   assert.ok(audios < 1 + 2 * parts);
@@ -172,8 +184,8 @@ test("the .pk's tables are the desktop converter's", async () => {
 
   // Read off the `.plain.pk` the desktop converter writes for this same pack.
   for (const [name, [length, sum]] of [
-    ["ni", [1084, 0xc5b30aca]],
-    ["li.plain", [48, 0x96d6a013]],
+    ["ni", [1084, 0xfe636873]],
+    ["li.plain", [68, 0x6b0028c0]],
     ["ri.plain", [84, 0xcee966cb]],
     ["si.plain", [156, 0x5def39b4]],
   ]) {

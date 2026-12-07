@@ -206,7 +206,7 @@ test("a story cut at sentences carries a picture of each part's own words", asyn
   // those parts keep the card's own picture, as they do in the app.
   assert.equal(story.book.chapters[1].text, "1");
   assert.equal(story.files.some((file) => file.name.endsWith("/images/s1.png")), false);
-  assert.equal(story.nodes.stages.s1.image, null);
+  assert.equal(story.nodes.stages.s1.image, "m1.png");
   assert.equal(story.nodes.stages.s0.image, "s0.png");
   // The card keeps its own picture: only the part being played shows its words.
   assert.equal(story.nodes.stages.m0.image, "m0.png");
@@ -217,7 +217,7 @@ test("a screen too small for a sentence, or a cut too coarse, gets no caption pi
   for (const asked of [{ player: "lunii", cut: "sentence" }, { player: "telmi", cut: "chapter" }]) {
     const story = await buildStoryFiles(await pack("gon-ruby-mp3.zip"), silent, () => {}, { ...asked, captions: true });
     assert.equal(story.files.some((file) => /\/images\/s\d+\.png$/.test(file.name)), false, asked.player);
-    assert.equal(story.nodes.stages.s0.image, null);
+    assert.equal(story.nodes.stages.s0.image, "m0.png");
   }
 });
 
@@ -247,7 +247,7 @@ test("the hidden part leads back to the chapter that kept it", () => {
 
 test("a chapter running on leads to the next card, not the part after it", () => {
   const nodes = buildNodes(["s0", "h0", "s2"], [], [], false, [], null, null, null, [false, true, false], [1, null, null]);
-  assert.deepEqual(nodes.stages.s0.ok, { action: "m", index: 1 });
+  assert.deepEqual(nodes.stages.s0.ok, { action: "m2", index: 0 });
   assert.equal(nodes.stages.s2.ok, null);
 });
 
@@ -266,14 +266,15 @@ test("a choice becomes an action of its own", () => {
   const nodes = buildNodes(["s0", "s1", "s2"], [], [], false, [], null, null, [[1, 2], [2], []]);
   assert.deepEqual(nodes.actions.c0, [{ stage: "m1" }, { stage: "m2" }]);
   assert.deepEqual(nodes.stages.s0.ok, { action: "c0", index: 0 });
-  assert.deepEqual(nodes.stages.s1.ok, { action: "m", index: 2 });
+  assert.deepEqual(nodes.stages.s1.ok, { action: "m2", index: 0 });
   assert.equal(nodes.stages.s2.ok, null);
 });
 
-test("a part leading to one other part needs no action of its own", () => {
+test("a part leading to one other part is taken straight to its card", () => {
   const nodes = buildNodes(["s0", "s1", "s2"], [], [], false, [], null, null, [[2], null, []]);
-  assert.deepEqual(nodes.stages.s0.ok, { action: "m", index: 2 });
-  assert.deepEqual(nodes.stages.s1.ok, { action: "m", index: 2 });
+  assert.deepEqual(nodes.stages.s0.ok, { action: "m2", index: 0 });
+  assert.deepEqual(nodes.stages.s1.ok, { action: "m2", index: 0 });
+  assert.deepEqual(nodes.actions.m2, [{ stage: "m2" }]);
   assert.equal(nodes.actions.c1, undefined);
 });
 
@@ -628,14 +629,14 @@ test("the choice a story carries is written back into it", async () => {
   const again = await gonStory(branchingStory(await gonStory()));
   assert.deepEqual(again.nodes.actions.c0, [{ stage: "m1" }, { stage: "m2" }]);
   assert.deepEqual(again.nodes.stages.s0.ok, { action: "c0", index: 0 });
-  assert.deepEqual(again.nodes.stages.s1.ok, { action: "m", index: 2 });
+  assert.deepEqual(again.nodes.stages.s1.ok, { action: "m2", index: 0 });
   assert.equal(again.nodes.stages.s5.ok, null);
 });
 
 test("dropping a part a choice offers leaves the choice a plain way on", async () => {
   const kept = await buildStoryFiles(branchingStory(await gonStory()), await silence(), () => {}, { drop: [3] });
   assert.equal(kept.nodes.actions.c0, undefined);
-  assert.deepEqual(kept.nodes.stages.s0.ok, { action: "m", index: 1 });
+  assert.deepEqual(kept.nodes.stages.s0.ok, { action: "m1", index: 0 });
   assert.equal(kept.nodes.stages.s4.ok, null);
 });
 

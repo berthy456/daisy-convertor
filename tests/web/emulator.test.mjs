@@ -129,7 +129,7 @@ test("the card's own records read back as the same walk", async () => {
 
   const pictures = [...story.stages.values()].filter((stage) => stage.image !== null);
   const sounds = [...story.stages.values()].filter((stage) => stage.audio !== null);
-  assert.equal(pictures.length, 7, "the cover and the six chapter cards carry a picture");
+  assert.equal(pictures.length, 13, "the cover, the six chapter cards, and each chapter over its own card");
   assert.equal(sounds.length, 13, "and the cover, the six cards and the six chapters carry audio");
 });
 

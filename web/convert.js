@@ -164,6 +164,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // over its own part's picture, cropped the same way at this machine's size. The
   // cover still outranks it, and a part with no picture of its own takes the cover's.
   const grounds = options.carried ? book.chapters.map((chapter) => chapter.image ?? null) : [];
+  const ownPictures = Boolean(cover) || grounds.some(Boolean);
   const decoded = new Map();
   const ground = async (index) => {
     const entry = grounds[index];
@@ -244,6 +245,29 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     if (caption) {
       files.push({ name: `${dirName}/images/s${k}.png`, data: caption });
       scenes[k] = `s${k}.png`;
+    } else if (ownPictures && grounds[k]) {
+      // A part that brought a picture of its own gets it a second time, unlettered:
+      // that is the picture its own stage shows while its audio plays.
+      files.push({
+        name: `${dirName}/images/s${k}.png`,
+        data: await cardPng(
+          "",
+          "",
+          await ground(k),
+          view,
+          ...scene,
+          style,
+          negative,
+          "",
+          contrast,
+          numberAt,
+          titleAt,
+          luminosity,
+        ),
+      });
+      scenes[k] = `s${k}.png`;
+    } else {
+      scenes[k] = `m${k}.png`;
     }
 
     let card = null;

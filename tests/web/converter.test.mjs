@@ -228,6 +228,29 @@ test("a chapter can carry its own picture", () => {
   assert.equal(nodes.stages.m1.audio, null);
 });
 
+const HIDDEN = [false, false, true];
+const BEHIND = [null, 2, null];
+
+test("a part only the back button reaches gets no card", () => {
+  const nodes = buildNodes(["s0", "s1", "h0"], [], [], false, [], null, null, null, HIDDEN, BEHIND);
+  assert.deepEqual(nodes.actions.m, [{ stage: "m0" }, { stage: "m1" }]);
+  assert.equal(nodes.stages.m2, undefined);
+  assert.deepEqual(nodes.stages.s1.home, { action: "s2", index: 0 });
+});
+
+test("the hidden part leads back to the chapter that kept it", () => {
+  const hint = buildNodes(["s0", "s1", "h0"], [], [], false, [], null, null, null, HIDDEN, BEHIND).stages.s2;
+  assert.deepEqual(hint.ok, { action: "s1", index: 0 });
+  assert.deepEqual(hint.home, { action: "m", index: 1 });
+  assert.deepEqual(hint.control, { ok: true, home: true, autoplay: false });
+});
+
+test("a chapter running on leads to the next card, not the part after it", () => {
+  const nodes = buildNodes(["s0", "h0", "s2"], [], [], false, [], null, null, null, [false, true, false], [1, null, null]);
+  assert.deepEqual(nodes.stages.s0.ok, { action: "m", index: 1 });
+  assert.equal(nodes.stages.s2.ok, null);
+});
+
 test("a card that runs on does not wait for ok", () => {
   const once = buildNodes(["s0", "s1"], [], [], [false, true]);
   assert.equal(once.stages.m0.control.autoplay, false);
@@ -614,6 +637,58 @@ test("dropping a part a choice offers leaves the choice a plain way on", async (
   assert.equal(kept.nodes.actions.c0, undefined);
   assert.deepEqual(kept.nodes.stages.s0.ok, { action: "m", index: 1 });
   assert.equal(kept.nodes.stages.s4.ok, null);
+});
+
+/**
+ * A Telmi-layout story whose first part keeps a hint behind its Back button.
+ * Without it, that Back button leads to the other part's card, a stage the story
+ * walks to anyway.
+ */
+function hintPack(withHint = true) {
+  const nodes = {
+    startAction: { action: "m", index: 0 },
+    stages: {
+      m0: { image: "m0.png", audio: "c0.mp3", ok: { action: "s0", index: 0 }, home: null, control: { ok: true, home: true, autoplay: false } },
+      s0: { image: null, audio: "s0.mp3", ok: { action: "m", index: 1 }, home: { action: "h0", index: 0 }, control: { ok: true, home: true, autoplay: true } },
+      m1: { image: "m1.png", audio: "c1.mp3", ok: { action: "s1", index: 0 }, home: null, control: { ok: true, home: true, autoplay: false } },
+      s1: { image: null, audio: "s1.mp3", ok: null, home: { action: "m", index: 1 }, control: { ok: true, home: true, autoplay: true } },
+      h0: { image: "hint.png", audio: "h0.mp3", ok: { action: "s0", index: 0 }, home: { action: "m", index: 0 }, control: { ok: true, home: true, autoplay: false } },
+    },
+    actions: { m: [{ stage: "m0" }, { stage: "m1" }], s0: [{ stage: "s0" }], s1: [{ stage: "s1" }], h0: [{ stage: "h0" }] },
+  };
+  const notes = { m0: { title: "m0", notes: "Un" }, s0: { title: "Un", notes: "" }, m1: { title: "m1", notes: "Deux" }, s1: { title: "Deux", notes: "" }, h0: { title: "Indice", notes: "" } };
+  if (!withHint) {
+    delete nodes.stages.h0;
+    delete nodes.actions.h0;
+    delete notes.h0;
+    nodes.stages.s0.home = { action: "m", index: 1 };
+  }
+  const entries = [
+    { name: "story/metadata.json", data: utf8(JSON.stringify({ title: "épreuve", image: "cover.png" })) },
+    { name: "story/nodes.json", data: utf8(JSON.stringify(nodes)) },
+    { name: "story/notes.json", data: utf8(JSON.stringify(notes)) },
+    { name: "story/title.mp3", data: utf8("x") },
+    { name: "story/title.png", data: utf8("x") },
+  ];
+  for (const stage of Object.values(nodes.stages)) {
+    if (stage.audio) entries.push({ name: `story/audios/${stage.audio}`, data: utf8("x") });
+    if (stage.image) entries.push({ name: `story/images/${stage.image}`, data: utf8("x") });
+  }
+  return entries;
+}
+
+test("the hint a chapter keeps behind its back button reads back as a hidden part", () => {
+  const book = extractBook(hintPack(), "chapter");
+  assert.deepEqual(book.chapters.map((part) => part.title), ["Un", "Deux", "Indice"]);
+  assert.deepEqual(book.chapters.map((part) => part.hidden), [false, false, true]);
+  assert.deepEqual(book.chapters.map((part) => part.back), [2, null, null]);
+});
+
+test("a back menu made of the story's own parts adds no part", () => {
+  const book = extractBook(hintPack(false), "chapter");
+  assert.deepEqual(book.chapters.map((part) => part.title), ["Un", "Deux"]);
+  assert.deepEqual(book.chapters.map((part) => part.hidden), [false, false]);
+  assert.deepEqual(book.chapters.map((part) => part.back), [null, null]);
 });
 
 /** The Lunii archive above, with a choice hanging off its first part and a part on each branch. */

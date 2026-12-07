@@ -305,7 +305,8 @@ export function renumberTargets(chapters, kept) {
       );
       lead = !moved.length || (moved.length === 1 && moved[0] === number + 1) ? null : moved;
     }
-    out.push({ ...chapter, next: lead });
+    const back = chapter.back === null || chapter.back === undefined ? null : (at.get(chapter.back) ?? null);
+    out.push({ ...chapter, next: lead, back });
   }
   return out;
 }
@@ -320,6 +321,55 @@ export function renumberTargets(chapters, kept) {
 function storyStages(order) {
   const parts = order.filter(([, stage]) => stage.home || stage.homeTransition);
   return parts.length ? parts : order.filter(([, stage]) => stage.audio);
+}
+
+/**
+ * The stages a part's Back button leads to that nothing else ever reaches.
+ *
+ * A chapter menu and a game's back menu are made of stages the story walks to on its
+ * own, so rebuilding the part list rebuilds them too. A hint or an info screen sits
+ * off that path: only the Back button reaches it, and a story rebuilt from the part
+ * list alone would drop it.
+ */
+function backStages(order, land) {
+  const walked = new Set(order.map(([key]) => key));
+  const found = new Map();
+  for (const [key, stage] of order) {
+    const move = stage.home || stage.homeTransition;
+    if (!move || typeof move !== "object") continue;
+    const extra = land(move).filter(([name]) => name !== key && !walked.has(name));
+    if (extra.length) {
+      found.set(key, extra);
+      for (const [name] of extra) walked.add(name);
+    }
+  }
+  return found;
+}
+
+/**
+ * Each Back-only stage appended as a hidden part, with the chapter it hangs off saying so.
+ */
+function backParts(reader, parts, stages, backs, notes, audioFolder, imageFolder) {
+  const at = new Map(stages.map(([key], number) => [key, number]));
+  for (const [key, reached] of backs) {
+    const number = at.get(key);
+    if (number === undefined) continue;
+    for (const [name, stage] of reached) {
+      const note = notes ? notes[name] : null;
+      parts.push({
+        title: (note && typeof note === "object" ? kept(note.title) : kept(stage.text)) ?? "",
+        audio: reader.asset(audioFolder, stage.audio),
+        lines: reader.text(stage.audio),
+        items: [],
+        inventoryReset: false,
+        next: [],
+        image: stagePicture(reader, imageFolder, name, stage),
+        cardAudio: null,
+        hidden: true,
+      });
+      parts[number] = { ...parts[number], back: parts.length - 1 };
+    }
+  }
 }
 
 const amount = (value) => (typeof value === "number" ? value : 0);
@@ -498,7 +548,8 @@ function telmiStory(reader) {
   const operations = stageOps(order, "inventoryReset");
   const cards = cardPictures(reader, "images", order, land);
   const sounds = cardAudio(reader, "audios", order, land);
-  const parts = storyStages(order).map(([key, stage]) => {
+  const stages = storyStages(order);
+  const parts = stages.map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
       title: reader.title(notes[key]) ?? "",
@@ -511,6 +562,7 @@ function telmiStory(reader) {
       cardAudio: sounds.get(key) ?? null,
     };
   });
+  backParts(reader, parts, stages, backStages(order, land), notes, "audios", "images");
   return {
     title: kept(metadata.title) ?? "",
     identifier: kept(metadata.uuid),
@@ -569,7 +621,8 @@ function plainStory(reader) {
   const operations = stageOps(order, "reset");
   const cards = cardPictures(reader, "img", order, land);
   const sounds = cardAudio(reader, "sounds", order, land);
-  const parts = storyStages(order).map(([key, stage]) => {
+  const stages = storyStages(order);
+  const parts = stages.map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
       title: kept(stage.text) ?? "",
@@ -582,6 +635,7 @@ function plainStory(reader) {
       cardAudio: sounds.get(key) ?? null,
     };
   });
+  backParts(reader, parts, stages, backStages(order, land), null, "sounds", "img");
   // The pack carries no credits of its own: only the id its launcher lists it under.
   return {
     title: kept(meta.title) ?? "",
@@ -628,6 +682,8 @@ export function readStory(entries, level = "chapter") {
       next: part.next ?? null,
       image: part.image ?? null,
       cardAudio: part.cardAudio ?? null,
+      hidden: Boolean(part.hidden),
+      back: part.back ?? null,
     });
   });
   return {

@@ -93,10 +93,13 @@ function inventoryEntry(item, index) {
   return entry;
 }
 
-function nextMove(k, targets, count, actions) {
-  if (targets === null || targets === undefined) return k + 1 < count ? { action: "m", index: k + 1 } : null;
+// `menuAt` is where each chapter sits in the chapter menu, which leaves out the parts
+// no card announces: the menu counts them, the story does not.
+function nextMove(k, targets, count, actions, menuAt = null) {
+  const place = (chapter) => (menuAt ? menuAt.get(chapter) : chapter) ?? chapter;
+  if (targets === null || targets === undefined) return k + 1 < count ? { action: "m", index: place(k + 1) } : null;
   if (!targets.length) return null;
-  if (targets.length === 1) return { action: "m", index: targets[0] };
+  if (targets.length === 1) return { action: "m", index: place(targets[0]) };
   actions[`c${k}`] = targets.map((target) => ({ stage: `m${target}` }));
   return { action: `c${k}`, index: 0 };
 }
@@ -115,6 +118,12 @@ function nextMove(k, targets, count, actions) {
  * `chapterNext` is where each chapter's OK press leads: nothing for the chapter
  * that follows it, an empty list for the end of the story, one chapter number to
  * jump to, or several, which becomes a choice the player scrolls through.
+ *
+ * `chapterHidden` marks the parts no card announces and no chapter menu lists — the
+ * hint or the info screen a chapter keeps behind its Back button. `chapterBack` is,
+ * for the chapter that keeps one, the number of that hidden part: HOME leads to it
+ * directly, its OK press leads back to the chapter, and its own HOME leads to the
+ * chapter menu.
  */
 export function buildNodes(
   chapterNames,
@@ -125,20 +134,52 @@ export function buildNodes(
   chapterItems = null,
   chapterResets = null,
   chapterNext = null,
+  chapterHidden = null,
+  chapterBack = null,
 ) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
   const runs = Array.isArray(cardAutoplay) ? cardAutoplay : chapterNames.map(() => cardAutoplay);
   const changes = chapterItems ?? chapterNames.map(() => []);
   const resets = chapterResets ?? chapterNames.map(() => false);
+  const hidden = chapterHidden ?? chapterNames.map(() => false);
+  const back = chapterBack ?? chapterNames.map(() => null);
+  const visible = chapterNames.map((_, k) => k).filter((k) => !hidden[k]);
+  const menuAt = new Map(visible.map((k, at) => [k, at]));
+  const following = new Map(visible.map((k, at) => [k, at + 1 < visible.length ? visible[at + 1] : null]));
   const stages = {};
-  const actions = { m: chapterNames.map((_, k) => ({ stage: `m${k}` })) };
-  const leads = chapterNext ?? chapterNames.map(() => null);
+  const actions = { m: visible.map((k) => ({ stage: `m${k}` })) };
+  const leads = (chapterNext ?? chapterNames.map(() => null)).map((targets, k) => {
+    if (targets !== null && targets !== undefined) return targets;
+    const next = following.get(k);
+    if (next === k + 1) return null;
+    return next === null || next === undefined ? [] : [next];
+  });
+  // The hidden part a chapter's Back button leads to, and the chapter it hangs off.
+  const owner = new Map();
+  back.forEach((target, k) => {
+    if (target !== null && target !== undefined && !owner.has(target)) owner.set(target, k);
+  });
   const branches = new Set(
     leads.flatMap((targets) => (targets && targets.length > 1 ? targets : [])),
   );
 
   chapterNames.forEach((_, k) => {
+    if (hidden[k]) {
+      const lead = owner.get(k);
+      const stage = {
+        image: chapterImages[k] ?? null,
+        audio: `${chapterNames[k]}.mp3`,
+        ok: lead === undefined ? null : { action: `s${lead}`, index: 0 },
+        home: lead === undefined ? null : { action: "m", index: menuAt.get(lead) },
+        control: { ok: true, home: true, autoplay: false },
+      };
+      if (changes[k]?.length) stage.items = changes[k].map(operation);
+      if (resets[k]) stage.inventoryReset = true;
+      stages[`s${k}`] = stage;
+      actions[`s${k}`] = [{ stage: `s${k}` }];
+      return;
+    }
     stages[`m${k}`] = {
       image: `m${k}.png`,
       audio: cardAudio[k] ?? null,
@@ -146,11 +187,15 @@ export function buildNodes(
       home: null,
       control: { ok: true, home: true, autoplay: Boolean(runs[k]) && !branches.has(k) },
     };
+    const target = back[k];
     const stage = {
       image: chapterImages[k] ?? null,
       audio: `s${k}.mp3`,
-      ok: nextMove(k, leads[k], chapterNames.length, actions),
-      home: { action: "m", index: k },
+      ok: nextMove(k, leads[k], chapterNames.length, actions, menuAt),
+      home:
+        target === null || target === undefined
+          ? { action: "m", index: menuAt.get(k) }
+          : { action: `s${target}`, index: 0 },
       control: { ok: false, home: true, autoplay: true },
     };
     if (changes[k]?.length) stage.items = changes[k].map(operation);

@@ -197,7 +197,13 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const words = options.chapterWords ?? [];
   const titles = book.chapters.map((chapter) => partTitle(chapter.title, words));
   const autoplay = Boolean(options.autoplay);
-  const pauses = pausePoints(book.chapters, cut, autoplay ? options.pauseAfter ?? "chapter" : "chapter");
+  // A part only the Back button reaches is not one of the chapters the story counts:
+  // it gets no number on a card, and no place in the chapter menu.
+  const shown = book.chapters.map((_, k) => k).filter((k) => !book.chapters[k].hidden);
+  const cardAt = new Map(shown.map((k, at) => [k, at]));
+  const pauses = pausePoints(book.chapters, cut, autoplay ? options.pauseAfter ?? "chapter" : "chapter").map(
+    (stop, k) => stop && cardAt.has(k),
+  );
   const cards = [];
   const scenes = [];
   let done = 0;
@@ -214,7 +220,11 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
       name: `${dirName}/images/m${k}.png`,
       data: await cardPng(
         // A grey card is the Lunii's, and carries its number alone.
-        style === "bw" ? String(k + 1) : cardLabel(k + 1, partCount, cut === "chapter"),
+        cardAt.has(k)
+          ? style === "bw"
+            ? String(cardAt.get(k) + 1)
+            : cardLabel(cardAt.get(k) + 1, shown.length, cut === "chapter")
+          : "",
         chapter.text,
         (await ground(k)) ?? cover,
         view,
@@ -254,7 +264,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
       card = snippet.length === 0 ? null : snippet.length === audio.length ? `s${k}.mp3` : `c${k}.mp3`;
       if (card === `c${k}.mp3`) files.push({ name: `${dirName}/audios/c${k}.mp3`, data: snippet });
     } else if (pauses[k] && source !== "off") {
-      const voice = await spoken(k + 1, partCount);
+      const voice = await spoken(cardAt.get(k) + 1, shown.length);
       if (voice !== null) {
         files.push({ name: `${dirName}/audios/c${k}.mp3`, data: voice });
         card = `c${k}.mp3`;
@@ -307,6 +317,8 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     book.chapters.map((chapter) => chapter.items ?? []),
     book.chapters.map((chapter) => Boolean(chapter.inventoryReset)),
     book.chapters.map((chapter) => chapter.next ?? null),
+    book.chapters.map((chapter) => Boolean(chapter.hidden)),
+    book.chapters.map((chapter) => chapter.back ?? null),
   );
   const notes = buildNotes(book);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });

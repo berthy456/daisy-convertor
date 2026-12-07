@@ -455,6 +455,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "dropped so the story shows in the menu",
     )
     parser.add_argument(
+        "--backup-flam",
+        metavar=("MOUNT", "DEST"),
+        nargs=2,
+        help="instead of a pack, copy every story on the Flam mounted at MOUNT (or found, "
+        "or mounted, on Linux, when MOUNT is `auto`) into DEST, one .plain.pk each: the "
+        "card's own keys open its scripts, and its `key` — the card's serial written out, "
+        "the only thing tying a story to the machine it was written on — is left out, so "
+        "any Flam can take the pack back",
+    )
+    parser.add_argument(
         "--install-lunii",
         metavar="MOUNT",
         help="with --format lunii-pk, write the story onto the Lunii mounted at MOUNT, or at "
@@ -506,11 +516,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             " and ".join(f"--install-{name}" for name in named) + " name different cards: pass one"
         )
     cards = args.flam_mounts or args.lunii_mounts or args.merlin_mounts
-    standalone = cards or args.install_cover
+    standalone = cards or args.install_cover or args.backup_flam
     if args.input is None and args.jobs is None and not standalone:
         parser.error(
             "name a pack to convert, a --jobs file to run, or ask for --flam-mounts, "
-            "--lunii-mounts, --merlin-mounts or --install-cover"
+            "--lunii-mounts, --merlin-mounts, --backup-flam or --install-cover"
         )
     if args.jobs is None and args.output is None and not (args.list or args.preview or standalone):
         parser.error(
@@ -1204,6 +1214,35 @@ def install_cover() -> int:
     return 0
 
 
+def backup_flam(card: Path, dest: Path) -> int:
+    """Every story on a Flam, copied into `dest` as a pack any Flam can take back.
+
+    One story that cannot be opened is said so and the rest go on: a card holding a
+    folder this tool did not write should not hold back the stories it can read.
+    """
+    try:
+        device = flam_device.read_mdf(card / flam_device.MDF_FILE)
+    except FlamDeviceError as exc:
+        log.error("%s", exc)
+        return 1
+    log.info("Flam at %s: firmware %s, serial %s", card, device.firmware, device.serial_text)
+    uuids = flam_device.story_folders(card)
+    if not uuids:
+        log.error("%s holds no story under %s", card, flam_device.STORIES_DIR)
+        return 1
+    written = 0
+    for uuid in uuids:
+        try:
+            flam_device.backup(card, uuid, dest)
+            written += 1
+        except (FlamDeviceError, OSError) as exc:
+            log.error("%s: %s", uuid, exc)
+    if not written:
+        return 1
+    log.info("%d of %d story pack(s) written to %s", written, len(uuids), dest)
+    return 0
+
+
 def run_jobs(path: Path) -> int:
     """Run the jobs a file holds, in the order they stand, each with the settings it was kept with.
 
@@ -1281,6 +1320,9 @@ def main(argv: list[str] | None = None) -> int:
             return report_mounts(machine)
     if args.install_cover:
         return install_cover()
+    if args.backup_flam is not None:
+        mount, dest = args.backup_flam
+        return backup_flam(card_mount(mount, "flam"), Path(dest))
     if args.jobs is not None:
         return run_jobs(args.jobs)
     if args.list or args.preview:

@@ -769,6 +769,31 @@ def test_install_flam_needs_the_flam_pk_format(tmp_path, monkeypatch, caplog) ->
     assert not list((card / "str").iterdir())
 
 
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_backup_flam_copies_the_story_off_the_card_without_its_key(tmp_path, monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    card = _flam(tmp_path)
+    assert main([str(PACK), str(tmp_path / "out"), "--format", "flam-pk", "--install-flam", str(card)]) == 0
+    story = next(iter((card / "str").iterdir()))
+    dest = tmp_path / "backup"
+
+    assert main(["--backup-flam", str(card), str(dest)]) == 0
+
+    digest = bytes.fromhex(story.name.replace("-", ""))
+    packs = [entry for entry in dest.iterdir() if entry.suffix == ".pk"]
+    assert len(packs) == 1, packs
+    assert packs[0].name == f"story.flam.{digest[:4].hex().upper()}.plain.pk"
+    with zipfile.ZipFile(packs[0]) as archive:
+        names = archive.namelist()
+        assert "key" not in names
+        assert digest == archive.read("uuid.bin")
+        assert archive.read("info.plain").split(b"\n", 1)[0]
+        assert b"return {" in archive.read("script/nodes.lua")
+    assert "1 of 1 story pack(s) written" in caplog.text
+
+
 def test_flam_mounts_names_each_disk_and_says_which_is_a_flam(tmp_path, monkeypatch, caplog) -> None:
     caplog.set_level(logging.INFO)
     card = _flam(tmp_path)

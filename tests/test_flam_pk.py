@@ -64,17 +64,16 @@ def _device() -> flam_device.Device:
     return flam_device.Device("2.4.2", bytes.fromhex(SERIAL), KEY, IV)
 
 
-def _card(tmp_path: Path) -> Path:
+def _card(tmp_path: Path, name: str = "FLAM", serial: str = SERIAL) -> Path:
     """A mounted Flam, holding the same keys `_device` writes with."""
-    root = tmp_path / "FLAM"
+    root = tmp_path / name
     (root / flam_device.STORIES_DIR).mkdir(parents=True)
     (root / "etc" / "library").mkdir(parents=True)
-    serial = SERIAL.encode("ascii")
     field = bytearray(flam_device.MDF_MIN_LEN)
     field[0:2] = flam_device.MDF_HEADER
     field[flam_device.MDF_VERSION_START : flam_device.MDF_SERIAL_OFFSET] = b"main: 2.4.2-1199".ljust(48, b"\x00")
     start = flam_device.MDF_SERIAL_OFFSET
-    field[start : start + flam_device.MDF_SERIAL_FIELD_LEN] = serial.ljust(24, b"\x00")
+    field[start : start + flam_device.MDF_SERIAL_FIELD_LEN] = serial.encode("ascii").ljust(24, b"\x00")
     field[flam_device.MDF_KEY_OFFSET : flam_device.MDF_KEY_OFFSET + 16] = KEY
     field[flam_device.MDF_IV_OFFSET : flam_device.MDF_IV_OFFSET + 16] = IV
     (root / flam_device.MDF_FILE).write_bytes(bytes(field))
@@ -678,3 +677,41 @@ def test_a_story_on_the_card_reads_back_as_the_story_that_was_written(tmp_path, 
     assert [item.image.name for item in read.inventory] == ["m0_inv.lif"]
     assert read.identifier == folder.name
     assert read.title == first.title
+
+
+def test_a_backup_carries_the_story_and_not_the_card(tmp_path, story) -> None:
+    """The pack a backup writes is the story decrypted, with the card's own file left out."""
+    card = _card(tmp_path)
+    written = flam_pk.write_pack(story)
+    files = _pack_of(written)
+    folder = flam_device.install(written, _device(), card)
+
+    pack = flam_device.backup(card, folder.name, tmp_path / "backup")
+
+    backed = _pack_of(pack)
+    assert pack.name == flam_pk.pack_name("Wesh la fée", bytes.fromhex(folder.name.replace("-", "")))
+    assert backed == files
+    assert flam_device.KEY_FILE.encode() not in pack.read_bytes()
+    assert (folder / flam_device.KEY_FILE).read_bytes().startswith(SERIAL.encode("ascii"))
+
+
+def test_a_backed_up_story_goes_onto_another_flam(tmp_path, story) -> None:
+    """A story copied off one card lands on another, keyed to that one.
+
+    The backup holds no serial, so the second card's `key` is its own: the file the
+    device reads to tell a story written for it from one copied in from elsewhere.
+    """
+    other = "ffeeddccbbaa9988"
+    first, second = _card(tmp_path), _card(tmp_path, "FLAM2", other)
+    folder = flam_device.install(flam_pk.write_pack(story), _device(), first)
+    pack = flam_device.backup(first, folder.name, tmp_path / "backup")
+
+    moved = flam_device.install(pack, flam_device.Device("2.4.2", bytes.fromhex(other), KEY, IV), second)
+
+    assert moved.name == folder.name
+    assert (moved / flam_device.KEY_FILE).read_bytes().startswith(other.encode("ascii"))
+    assert flam_device.read_index(second) == [folder.name]
+    with detector.open_pack(first) as source, detector.open_pack(pack) as archive:
+        assert [c.title for c in story_reader.read_story(source).chapters] == [
+            c.title for c in story_reader.read_story(archive).chapters
+        ]

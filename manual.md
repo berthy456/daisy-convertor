@@ -41,6 +41,7 @@ No arguments opens the GUI, and `-v` alone opens it with its log frame carrying 
 | `--merlin-merge` | a `playlist.bin` copied off a Merlin card | |
 | `--install-flam MOUNT` | the folder a mounted Flam is seen as | with `--format flam-pk` only: writes the story into the device's `str/`, adds its uuid to `etc/library/list` and drops `usr/0/library.cache` so the menu rebuilds. With any other format it exits 2 |
 | `--flam-mounts` | | lists each folder this machine has a disk mounted under and says whether a Flam's `.mdf` sits at its root, then stops. Exits 0 when a Flam was found, 1 when it was not |
+| `--backup-flam MOUNT DEST` | the folder a mounted Flam is seen as, and the folder the packs are written to | reads every story under the card's `str/` back through the keys its `.mdf` carries and writes each one to DEST as a `.plain.pk`, without the `key` file the card writes. Exits 0 when at least one story was written, 1 when none was |
 | `--install-lunii MOUNT` | the folder a mounted Lunii is seen as | with `--format lunii-pk` only: writes the story into the card's `.content/<8 hex>`, ciphered as the device ciphers it, and adds its uuid to `.pi`. With any other format it exits 2. `--install-flam` and `--install-lunii` together exit 2 |
 | `--lunii-mounts` | | lists each folder this machine has a disk mounted under and says whether a Lunii's `.md` and story list sit at its root, then stops. Exits 0 when a Lunii was found, 1 when it was not |
 | `--install-merlin MOUNT` | the folder a mounted Merlin card is seen as | with `--format merlin` only: the story's `.mp3` and `.jpg` go at the card's root and its records join the card's own `playlist.bin`, under the card's own root. With any other format it exits 2. Two `--install-…` flags together exit 2 |
@@ -212,6 +213,8 @@ The same story in the layout the Flam's launcher reads off its own card. Stored,
 | `uuid.bin` | md5 of the story uuid, which is what the pack's name ends with and what the device names the story folder from |
 
 `--install-flam` writes the pack into the device's `str/<uuid>`: the folder is named after `uuid.bin` written back as a dashed uuid, `info` and every script are ciphered AES-128-CBC with the key and the IV the device's `.mdf` carries, a 32-byte `key` says the story was written for that serial, and the pictures and the sounds are copied as they are. The uuid joins `etc/library/list` and `usr/0/library.cache` is dropped so the menu rebuilds. The web page writes the same `.plain.pk` and downloads it; a browser cannot write onto a card, so the ciphered folder stays the window's and the command line's job.
+
+`--backup-flam MOUNT DEST` runs the same mapping backwards for every folder under the card's `str/`: `info` and the `.lsf` scripts are read through that card's `.mdf` keys, every other file is copied as the card holds it, and `uuid.bin` is written back from the folder's name. The `key` file is left out — it is the card's serial written out, and it is the only part of a story folder that says which machine it was written on. The pack that comes out is therefore readable by this converter with no card in sight, and `--install-flam` writes it onto any other Flam with that one's own `key` and its own keys.
 
 ### Merlin (beta)
 

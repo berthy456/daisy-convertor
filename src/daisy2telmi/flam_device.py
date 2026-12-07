@@ -17,6 +17,7 @@ import logging
 import os
 import secrets
 import shutil
+import tempfile
 import unicodedata
 import zipfile
 from pathlib import Path
@@ -36,6 +37,7 @@ MDF_IV_OFFSET = 0x5E
 MDF_MIN_LEN = MDF_IV_OFFSET + 16
 SERIAL_LEN = 7
 KEY_FILE = "key"
+SAVE_FILE = "bt"
 INFO_FILE = "info"
 STORY_MARKERS = ("key", "version", "info", "main.lsf")
 KEY_FILE_GAP = 10
@@ -384,10 +386,11 @@ def _unplan(name: str) -> tuple[str, bool] | None:
     The inverse of `_plan` for the names this tool writes: a `.lsf` was a `.lua`, `info`
     was `info.plain`, and everything else came over as it was. A pack written by hand can
     mark any name `.plain` to have it encrypted; the card cannot tell that back apart, and
-    `info` is the only name written that way here.
+    `info` is the only name written that way here. `key` and `bt` are the card's own, and
+    `_plan` refuses to write either, so neither belongs in what is read back off it.
     """
     lowered = name.lower()
-    if lowered == KEY_FILE:
+    if lowered == KEY_FILE or lowered == SAVE_FILE:
         return None
     if lowered.endswith(".lsf"):
         return f"{name[:-4]}.lua", True
@@ -430,6 +433,42 @@ def unpack(card: Path, uuid: str, dest: Path) -> Path:
     (dest / "uuid.bin").write_bytes(bytes.fromhex(uuid.replace("-", "")))
     log.info("read the story %s off %s into %s", uuid, card, dest)
     return dest
+
+
+def _title(info: Path) -> str:
+    """The story's own title: the first line of the `info.plain` the card holds ciphered."""
+    try:
+        lines = info.read_bytes().decode("utf-8-sig").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return lines[0].strip() if lines else ""
+
+
+def backup(card: Path, uuid: str, dest: Path) -> Path:
+    """The story installed under `str/<uuid>`, written out as a pack any Flam can take back.
+
+    The card has to be there to take the backup — `unpack` reads the keys out of its
+    `.mdf` to open `info` and the scripts — but nothing after that does. The pack holds
+    those files decrypted, each other file as the card holds it, and no `key`: that file
+    is the card's serial written out, the one thing that ties a story folder to the
+    machine it was written on. `install` writes the target card's own `key` and re-opens
+    the story with its own keys, so the same pack goes onto any Flam.
+    """
+    from .flam_pk import pack_name
+
+    card = Path(card)
+    dest = Path(dest)
+    with tempfile.TemporaryDirectory(prefix="flam-backup-") as tmp:
+        story = unpack(card, uuid, Path(tmp) / "story")
+        name = pack_name(_title(story / f"{INFO_FILE}.plain"), bytes.fromhex(uuid.replace("-", "")))
+        out = dest if dest.suffix.lower() == ".pk" else dest / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+            for entry in sorted(story.rglob("*")):
+                if entry.is_file():
+                    archive.write(entry, entry.relative_to(story).as_posix())
+    log.info("backed up the story %s off %s to %s", uuid, card, out)
+    return out
 
 
 def read_index(root: Path) -> list[str]:

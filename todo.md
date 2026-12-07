@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-07. Version 1.8.5. `main` and `origin/main` are both at `b03f47b`: the twenty-four commits that were local are pushed.
+State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; everything since it is local, waiting for the user's card test before it is pushed.
 
 ## Where things stand
 
@@ -9,8 +9,8 @@ State as of 2026-12-07. Version 1.8.5. `main` and `origin/main` are both at `b03
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1425 pass + 11 skip in the `gate` container with the GUI file (340 s), 1098 pass + 3 skip without it on this Mac (224 s) |
-| Browser tests | 327: 326 pass, 1 skip |
+| Python tests | 1135 pass + 3 skip without the GUI file on this Mac (303 s), 353 pass + 3 skip for the GUI file in the `gate` container (60 s) |
+| Browser tests | 368: 367 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
@@ -189,7 +189,7 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 ### Gates a change must pass
 
 - **Version**: three places, `tests/test_version.py` fails otherwise.
-- **Parity**: every change that can apply to the other platforms goes to `web/` too. Documented exceptions, all because a browser cannot do the thing: the jobs list, TTS and AI voice (including the TTS Engine and Voice comboboxes), the AI cover pipeline, "Send to the Flam", "Send to the Lunii", the CLI-only mount fields, the GUI's drawn title band, the GUI **Browse** button opening on a pack's own pictures, the GUI **Stories list** window, and the web page already hiding the negative row.
+- **Parity**: every change that can apply to the other platforms goes to `web/` too. Documented exceptions, because a browser cannot do the thing: the jobs list, TTS and AI voice (including the TTS Engine and Voice comboboxes), the AI cover pipeline, the CLI-only mount fields, the GUI's drawn title band, the GUI **Browse** button opening on a pack's own pictures, the GUI **Stories list** window, and the web page already hiding the negative row. The Lunii and the Flam sendings are ported in `web/card.js`, where the API cannot mirror the free-space check or the `.partiel-` staging: it reports no disk usage and has no rename. **Send to the Merlin** is not ported — the page offers one Merlin archive and no sending.
 - **Format gates**: `--ai-cover`, the cover buttons and the negative tick belong to the `lunii` export alone (`tests/test_ombres.py:122` asserts the other four are refused).
 - **Docs**: `manual.md` and the READMEs state facts, not narrative; no explanatory comment in a config; a test report stays short.
 
@@ -400,15 +400,27 @@ Open in other repositories, none open in `daisy-convertor`:
 | `3c7e97f` | **Test the story** plays the pack it already built when nothing changed since the last test, the way **Save** already did |
 | `a19dc80` | **TTS Engine** and **Voice** moved into the Audio card's **Chapters cards** column, with the missing-voice line beside them; the engine choice and its handlers moved from the window to the audio page, and a shadowed duplicate `_show_voice_warning` went with them |
 | `c53cb39` | the Lunii export says how many items and stages it dropped instead of dropping them quietly, and a real `.plain.pk` installed onto a fake Flam card is proven to carry the story's graph and its item's picture, with the story listed |
+| `38933d8` | the red missing-voice line moved out of the **Advanced** fold onto the open Audio card, and only shows when the run would really fall back off Piper; a run that would fall back now asks first and points at **Audio > Advanced** |
+| `abe64f9` | a chapter's HOME replayed that chapter for ever — the card node chains back into it — so the Start menu, the chapter list and the inventory were unreachable; `homeOf` now follows the card's chain |
+| `2a3186d` | the Flam graph names its controls `ctrl`, not `control`: every Flam part read back as autoplay |
+| `52fc640` | opening a mounted Flam card, or one of its `str/` folders, reads the story back through that card's `.mdf` keys into the same `StoryPack` the conversion wrote |
+| `67ad087` | a part with no picture of its own, and words the font cannot write, took the unlettered cover and read on the card as the story's first screen; the card is now the fallback |
+| `868feec` | a screen hidden behind a chapter — HOME instead of OK — survived a conversion: the reader appends each Back-only stage as a hidden part, the builder gives it no card and no place in the chapter menu |
+| `569c351` | the same hint on the web page, and its chapter menu counts only the visible chapters |
+| `5204026` | a story laid out in Telmi Sync Studio keeps the picture its own stage names; the reader dropped `s3.png` as if a converter had drawn it |
+| `8615420` | the web export's graph, chapter pictures and Lunii wheel match the desktop's; the two `.plain.pk` are now byte for byte the same |
+| `8d1c31c` | `backup` reads a Flam story back decrypted and drops the `key` file, so the pack carries no serial: it converts onward with no card in sight and `install` re-keys it for whatever card takes it back. `--backup-flam MOUNT DEST` runs it over the card |
+| `2c86e80` | the same backwards for a Lunii: each head deciphered with the shared key, `bt` left out, the pack named after the folder the card lists it under. `--backup-lunii MOUNT DEST`, plus `stories()`, `free_space()` and `is_pack()` for both cards |
+| `74235a7` | a **Stories list** button beside the two format boxes, drawn only while Flam or Lunii is the format: a tick per story with its name, uuid and size, the space left on the card under them, **Save packs**, **Backup the Flam** / **Backup the Lunii** asking once, and **Send a story** taking a pack off the disk and refusing one that does not hold that card's required files |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 
-Not proven on a real card: the Merlin export and its install are written from the record layout read off `merlinator` and `pinpin`, and from nothing else.
+Not proven on a real card: the Merlin export and its install are written from the record layout read off `merlinator` and `pinpin`, and from nothing else. `web/card.js` is proven against a card held in memory and the Python suites' own cipher vectors; no browser has yet written onto a card, because the Debian laptop enumerates no USB mass storage.
 
 ## Rules this project runs on
 
 - Correctives first, features next, upstream PRs last.
-- Every change that can apply to the other platforms goes to `web/` too. Documented exceptions: the jobs list, TTS and AI voice (including the TTS Engine and Voice comboboxes), the AI cover pipeline, "Send to the Flam", "Send to the Lunii", the CLI-only mount fields, the GUI's drawn title band, and the GUI **Browse** button opening on a pack's own pictures — a browser can do none of those.
+- Every change that can apply to the other platforms goes to `web/` too. Documented exceptions: the jobs list, TTS and AI voice (including the TTS Engine and Voice comboboxes), the AI cover pipeline, the CLI-only mount fields, the GUI's drawn title band, the GUI **Browse** button opening on a pack's own pictures and the GUI **Stories list** window — a browser can do none of those. **Send to the Lunii** and **Send to the Flam** are ported in `web/card.js`; **Send to the Merlin** is not.
 - `--ai-cover`, the cover buttons and the negative tick belong to the `lunii` export alone.
 - A beta is a build copy under `beta/`, numbered up, never overwritten; only `beta10` and later are kept. A non-tag build carries `0.0.0-dev-<commit>` in its name.
 - Commit co-author is `qwen-flash-next`, no email.

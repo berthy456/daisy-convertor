@@ -197,9 +197,9 @@ The graph is flattened into fixed-size records instead of a `story.json`; the me
 | `uuid.bin` | the story's 16 uuid bytes |
 | `_metadata.json`, `_thumbnail.png` | the title and picture Lunii.QT lists the story under. Neither reaches a card |
 
-The `bt` authorisation file a card really carries needs that card's own key, which is why only Lunii.QT writes it, as it copies a `.plain.pk` onto one.
+The `bt` authorisation file a card really carries needs that card's own key, so no `.plain.pk` holds one. Lunii.QT writes it as it copies a pack onto a card; `--install-lunii` reads the key off the card's `.md` and writes it there too.
 
-`--backup-lunii MOUNT DEST` runs `--install-lunii` backwards for every uuid the card's `.pi` lists: each file under its `.content/<8 hex>` folder has its first 512 bytes deciphered with the key every Lunii shares, `ni` and `nm` are taken as the card holds them, and `uuid.bin` is written back from the `.pi` record. `bt` is left out — it is cut from the ciphered `ri` with the key this card's `.md` carries, so it says only that this card may read this story. What is left is the story before any card ciphered it, which `--install-lunii` writes onto any other Lunii. A card holds no title: `li` is stage indices only, so each pack is named `story.lunii.<8 hex>.plain.pk` after the folder the card names the story by.
+`--backup-lunii MOUNT DEST` runs `--install-lunii` backwards for every uuid the card's `.pi` lists: each file under its `.content/<8 hex>` folder has its first 512 bytes deciphered with the key every Lunii shares, `ni` and `nm` are taken as the card holds them, and `uuid.bin` is written back from the `.pi` record. `bt` is left out — it is cut from the ciphered `ri` with the key this card's `.md` carries, so it says only that this card may read this story. What is left is the story before any card ciphered it, which `--install-lunii` writes onto any other Lunii. A card holds no title: `li` is stage indices only, so each pack is named `story.lunii.<8 hex>.plain.pk` after the folder the card names the story by. Chrome and Edge do the writing from the page too: **Send to the Lunii** asks for the card's folder and `web/card.js` cipheres and writes it, `.md` key and `bt` included.
 
 ### Flam `.plain.pk`
 
@@ -215,7 +215,7 @@ The same story in the layout the Flam's launcher reads off its own card. Stored,
 | `version` | `1` |
 | `uuid.bin` | md5 of the story uuid, which is what the pack's name ends with and what the device names the story folder from |
 
-`--install-flam` writes the pack into the device's `str/<uuid>`: the folder is named after `uuid.bin` written back as a dashed uuid, `info` and every script are ciphered AES-128-CBC with the key and the IV the device's `.mdf` carries, a 32-byte `key` says the story was written for that serial, and the pictures and the sounds are copied as they are. The uuid joins `etc/library/list` and `usr/0/library.cache` is dropped so the menu rebuilds. The web page writes the same `.plain.pk` and downloads it; a browser cannot write onto a card, so the ciphered folder stays the window's and the command line's job.
+`--install-flam` writes the pack into the device's `str/<uuid>`: the folder is named after `uuid.bin` written back as a dashed uuid, `info` and every script are ciphered AES-128-CBC with the key and the IV the device's `.mdf` carries, a 32-byte `key` says the story was written for that serial, and the pictures and the sounds are copied as they are. The uuid joins `etc/library/list` and `usr/0/library.cache` is dropped so the menu rebuilds. Chrome and Edge do the same from the page: **Send to the Flam** in the archive list asks for the card's folder and `web/card.js` writes it — the same `.mdf` keys, the same 32-byte `key`, the same list. Other browsers get the `.plain.pk` download and the page says why.
 
 `--backup-flam MOUNT DEST` runs the same mapping backwards for every folder under the card's `str/`: `info` and the `.lsf` scripts are read through that card's `.mdf` keys, every other file is copied as the card holds it, and `uuid.bin` is written back from the folder's name. The `key` file is left out — it is the card's serial written out, and it is the only part of a story folder that says which machine it was written on. The pack that comes out is therefore readable by this converter with no card in sight, and `--install-flam` writes it onto any other Flam with that one's own `key` and its own keys.
 
@@ -421,7 +421,7 @@ pytest
 node --test tests/web/*.test.mjs
 ```
 
-1300 Python tests, 315 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
+1488 Python tests, 368 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
 
 ## Build a binary
 
@@ -539,6 +539,7 @@ The browser converter (`web/`), run under Node against both packs:
 - Conversion time: 0.5 s for the 22-minute Japanese pack, 2.7 s for the 2 h 18 French one.
 - Driven in headless Chrome against `gon-ruby-mp3.zip`: the zip picker and the folder picker each produce a downloadable zip that passes `validate_story_zip` and `validate_story_dir`, with no page errors. The download link is hidden until a story exists, and feeding a converted story back to the page reports that it is already a Telmi story.
 - Under Node it reads the same three inputs the app does: a DAISY 3 pack's `*.opf`/`*.ncx` and its camelCase clip points, a text-only pack's parts and their words, an EPUB's outline anchors. It trims clips at MP3 frame boundaries, as the CLI does.
+- `tests/web/card.test.mjs` writes a Flam pack and a Lunii pack onto a card held in memory, asking the same questions `tests/test_flam_device.py` and `tests/test_lunii_device.py` ask, and the bytes land the same: the `.mdf` keys, the 32-byte `key`, the ciphered heads, the `bt` cut from the ciphered `ri`, the uuid joining `etc/library/list` and `.pi`, and the dropped `usr/0/library.cache`. `tests/web/aes.test.mjs` and `tests/web/tea.test.mjs` hold `web/aes.js` and `web/tea.js` to the same vectors the Python ciphers are held to.
 
 Builds:
 
@@ -562,6 +563,7 @@ Builds:
 - **No resume or bookmarking.** Telmi has no position concept in this format, so a listener restarts at chapter 1.
 - **The web page does not re-encode.** It joins MP3 frame data, so audio keeps the source sample rate and bitrate, and each source file's encoder padding survives (about 0.1 s per file). The player resamples, so it plays. Use the CLI when the audio has to meet the 44100 Hz / 64–192 kbps range exactly.
 - **The web page needs a recent browser.** It relies on `DecompressionStream`/`CompressionStream` (Chrome 80+, Firefox 113+, Safari 16.4+) and `crypto.subtle`, which requires a secure context — `https://` or `localhost`.
+- **Writing onto a card from the page needs Chrome or Edge.** They are the browsers with the File System Access API, so **Send to the Lunii** and **Send to the Flam** stand in the archive list everywhere but only there do they reach the card; elsewhere the page says so and hands over the `.plain.pk` instead. Two things the window does that the API cannot: it reports no disk usage, so a Lunii story too big for the card is refused by the card rather than by the page; and it has no rename, so the story folder is built in place under its final name instead of under `.partiel-…` and moved in at the end — a run that raises removes that folder, and one the browser itself stops leaves it until the next run of the same uuid.
 
 ## Next
 

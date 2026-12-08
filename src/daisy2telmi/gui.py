@@ -1198,6 +1198,12 @@ class App:
         # and the batch now running - which is what a Save press must not interrupt.
         self.jobs: list[jobs.Job] = []
         self.jobs_window: JobList | None = None
+        # Where the one job being edited stood: the run added back goes into that place
+        # rather than onto the end of the list.
+        self._editing: int | None = None
+        # Whether the list changed since it was last written to a file. Only a file keeps
+        # a job, so an unsaved list is lost when the window closes.
+        self._jobs_dirty = False
         # The window listing the stories a mounted card holds, and the machine it was
         # opened for: a different machine is a different card, so a different window.
         self.stories_windows: dict[str, CardStories] = {}
@@ -1222,6 +1228,9 @@ class App:
         self._size_window()
         if self.frameless:
             self._take_system_bar()
+        # Tk's own close button, Cmd-Q and the window manager all come through here, so
+        # nothing closes the window without the work it holds being said first.
+        root.protocol("WM_DELETE_WINDOW", self._quit)
         root.after(100, self._drain)
 
     def t(self, key: str) -> str:
@@ -2524,8 +2533,65 @@ class App:
         # a pack opened from elsewhere once does not move the window's own stories away.
         path = self._browse("browse_zip", self.pack_var.get(), "file", first=("input_dir",))
         if path:
-            self.pack_var.set(path)
-            self._find_cover()
+            self._open_pack(Path(path))
+
+    def _open_pack(self, pack: Path) -> None:
+        """The pack the window opens is asked for first: a second one takes the place of
+        the one it holds, and of everything set up for it. Choosing the same file again is
+        the same pack, so it is not asked for twice."""
+        opened = self._opened_pack()
+        if opened is not None and opened.resolve() != pack.resolve() and not self._may_replace("browse_zip"):
+            return
+        self.pack_var.set(str(pack))
+        self._find_cover()
+
+    def _opened_pack(self) -> Path | None:
+        """The pack the window holds, or nothing when it holds none that is there."""
+        opened = self._typed_path(self.pack_var)
+        return opened if opened is not None and opened.exists() else None
+
+    def _may_replace(self, title_key: str) -> bool:
+        """Whether the window may drop the pack it holds - for another pack, or for the
+        settings a job was kept with. The cover picked for that pack, the parts left out
+        of it and the level its book was cut at all go with it, and nothing keeps them."""
+        opened = self._opened_pack()
+        if opened is None:
+            return True
+        return messagebox.askokcancel(self.t(title_key), self.t("pack_replace").format(pack=opened.name))
+
+    def _quit(self) -> None:
+        """Closing the window drops what only ever existed for the pack it has open, and
+        the jobs kept since the list was last written to a file. The pack on the disk and
+        every saved option stay where they are; only the window's own work goes, so it is
+        said before the window closes."""
+        lost = [line for line in (self._pack_work(), self._jobs_work()) if line]
+        if lost and not messagebox.askokcancel(self.t("quit_title"), "\n".join(lost)):
+            return
+        self.root.destroy()
+
+    def _pack_work(self) -> str:
+        """What the window set up for the pack it holds, or nothing when it holds none.
+        The framing counts only when it was moved: a picture left where the fit put it
+        costs nothing to lose."""
+        opened = self._opened_pack()
+        if opened is None:
+            return ""
+        moved = (
+            self.dropped
+            or self._editing is not None
+            or self._typed_path(self.cover_var) is not None
+            or self._crop_zoom_value != 1.0
+            or self._crop_focus is not None
+            or self._crop_aspect_value != 1.0
+        )
+        return self.t("quit_pack").format(pack=opened.name) if moved else ""
+
+    def _jobs_work(self) -> str:
+        """The kept jobs, when no file holds them. Saving is the only way a job outlives
+        the window, so an untouched list is not a loss worth asking about."""
+        if not self._jobs_dirty or not self.jobs:
+            return ""
+        return self.t("quit_jobs").format(count=len(self.jobs))
 
     def _find_cover(self) -> None:
         """Read the pack, and offer the cover of the print book it was read from.
@@ -3811,8 +3877,7 @@ class App:
     def _on_drop(self, event: tk.Event) -> None:
         dropped = self.root.tk.splitlist(event.data)
         if dropped:
-            self.pack_var.set(dropped[0])
-            self._find_cover()
+            self._open_pack(Path(dropped[0]))
 
     def _show_log(self) -> None:
         self.log_window.deiconify()
@@ -4063,32 +4128,111 @@ class App:
             return
         source, cover = picked
         given, found = self._cover_request(cover)
-        self.jobs.append(
-            jobs.Job(
-                pack=source,
-                out=self._out_dir(),
-                cut=self.cut,
-                fmt=self.format_var.get(),
-                crop=self.crop_var.get() or "center",
-                zoom=self._crop_zoom_value,
-                focus=self._crop_focus,
-                aspect=self._crop_aspect_value,
-                cover=given,
-                find_cover=found,
-                negative=self.negative_var.get(),
-                captions=self.captions_wanted(),
-                cover_scenes=bool(self.options["cover_scenes"]),
-                cover_original=self.cover_original_var.get(),
-                cover_audio_original=self.cover_audio_original_var.get(),
-                install_on=self._send_to,
-                force=self.force_var.get(),
-                drop=tuple(sorted(self.dropped)),
-                announce=self.announce(),
-            )
+        job = jobs.Job(
+            pack=source,
+            out=self._out_dir(),
+            cut=self.cut,
+            fmt=self.format_var.get(),
+            crop=self.crop_var.get() or "center",
+            zoom=self._crop_zoom_value,
+            focus=self._crop_focus,
+            aspect=self._crop_aspect_value,
+            cover=given,
+            find_cover=found,
+            negative=self.negative_var.get(),
+            captions=self.captions_wanted(),
+            cover_scenes=bool(self.options["cover_scenes"]),
+            cover_original=self.cover_original_var.get(),
+            cover_audio_original=self.cover_audio_original_var.get(),
+            install_on=self._send_to,
+            force=self.force_var.get(),
+            drop=tuple(sorted(self.dropped)),
+            announce=self.announce(),
         )
+        self._jobs_dirty = True
+        held, self._editing = self._editing, None
+        if held is None:
+            self.jobs.append(job)
+        else:
+            # The job being edited left the list when it was opened, so this one takes its
+            # place in the order rather than standing beside a copy of it.
+            self.jobs.insert(min(held, len(self.jobs)), job)
         self._append(self.t("jobs_added").format(pack=source.name), counted=False)
         if self.jobs_window is not None:
             self.jobs_window.refresh()
+
+    def _show_job(self, job: jobs.Job) -> None:
+        """The window set up again as one kept job was set up, so it can be changed and
+        added back.
+
+        The parts that were left out are numbers into one pack's chapters, so they come
+        back only with the pack they were counted on. The cover a job names is put in the
+        Image box as a picture picked from the disk: a cover the window looked up was
+        looked up for another pack, and the search is asked for again instead.
+        """
+        self.pack_var.set(str(job.pack))
+        self.out_var.set(str(job.out))
+        self.format_var.set(job.fmt)
+        self._send_to = job.install_on
+        self.cut = job.cut
+        self.options["cut"] = job.cut
+        self.crop_var.set(job.crop)
+        self._crop_zoom_value = job.zoom
+        self._crop_focus = job.focus
+        self._crop_aspect_value = job.aspect
+        self._own_cover = None
+        self._picked_cover = None
+        self._own_pack_cover = None
+        self.cover_var.set("" if job.cover is None else str(job.cover))
+        self._cover_asked = "pack"
+        self.negative_var.set(job.negative)
+        self.captions_var.set(job.captions)
+        self.options["cover_scenes"] = job.cover_scenes
+        self.cover_original_var.set(job.cover_original)
+        self.cover_audio_original_var.set(job.cover_audio_original)
+        self.force_var.set(job.force)
+        self.dropped = set(job.drop)
+        self.dropped_source = job.pack
+        self.options["speech_language"] = None if job.announce.auto_language else job.announce.language
+        for key, value in (
+            ("announce", job.announce.mode),
+            ("card_seconds", job.announce.seconds),
+            ("autoplay", job.announce.autoplay),
+            ("pause_after", job.announce.pause_after),
+            ("card_total", job.announce.show_total),
+            ("card_word", job.announce.show_word),
+            ("card_title", job.announce.show_title),
+            ("card_osd", job.announce.show_osd),
+            ("card_number_at", job.announce.number_at),
+            ("card_title_at", job.announce.title_at),
+            ("card_title_big", job.announce.title_big),
+            ("card_contrast", job.announce.contrast),
+            ("card_luminosity", job.announce.luminosity),
+            ("tts", job.announce.engine),
+            ("voice", job.announce.voice),
+            ("command", job.announce.command),
+            ("python", job.announce.python),
+            ("clip", job.announce.clip),
+            ("device", job.announce.device),
+            ("speed", job.announce.speed),
+            ("expression", job.announce.expression),
+            ("read_tts", job.announce.read_engine),
+            ("read_voice", job.announce.read_voice),
+            ("read_clip", job.announce.read_clip),
+            ("read_device", job.announce.read_device),
+            ("read_speed", job.announce.read_speed),
+            ("read_expression", job.announce.read_expression),
+        ):
+            self.options[key] = value
+        settings.save(self.options)
+        self._show_formats()
+        self._show_cut()
+        self._show_announce()
+        self._show_card_at()
+        self._show_cover()
+        self._show_crop()
+        self._show_paths()
+        self._append(self.t("jobs_editing").format(pack=job.pack.name), counted=False)
 
     def _open_jobs(self) -> None:
         """The list keeps its own window: closing it hides it, and what it held stays."""
@@ -4111,6 +4255,7 @@ class App:
         except OSError as exc:
             self._append(f"ERROR: {exc}")
             return
+        self._jobs_dirty = False
         self._append(self.t("jobs_saved").format(n=len(self.jobs), path=path), counted=False)
 
     def _import_jobs(self) -> None:
@@ -4853,18 +4998,20 @@ class JobList:
 
         actions = ttk.Frame(self.window)
         actions.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        for column in range(5):
+        for column in range(6):
             actions.columnconfigure(column, uniform="jobs")
         self.all_button = app._button(actions, "jobs_all", self._all)
         self.all_button.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         self.delete_button = app._button(actions, "jobs_delete", self._delete)
         self.delete_button.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        self.edit_button = app._button(actions, "jobs_edit", self._edit)
+        self.edit_button.grid(row=0, column=2, sticky="ew", padx=(0, 8))
         self.start_button = app._button(actions, "jobs_start", self._start, style="Work.TButton")
-        self.start_button.grid(row=0, column=2, sticky="ew", padx=(0, 8))
+        self.start_button.grid(row=0, column=3, sticky="ew", padx=(0, 8))
         self.save_button = app._button(actions, "jobs_save", app._save_jobs)
-        self.save_button.grid(row=0, column=3, sticky="ew", padx=(0, 8))
+        self.save_button.grid(row=0, column=4, sticky="ew", padx=(0, 8))
         self.import_button = app._button(actions, "jobs_import", app._import_jobs)
-        self.import_button.grid(row=0, column=4, sticky="ew")
+        self.import_button.grid(row=0, column=5, sticky="ew")
         self.refresh()
 
     def relabel(self) -> None:
@@ -4931,7 +5078,31 @@ class JobList:
             self.app._append(self.app.t("jobs_none"))
             return
         self.app.jobs = left
+        self.app._jobs_dirty = True
         self.refresh()
+
+    def _edit(self) -> None:
+        """The selected line, put back into the window's own options so it can be changed.
+
+        It leaves the list while that is done, so the run added back takes its place in the
+        order instead of standing beside a copy of it. The list is a batch to run, not a
+        place a story's settings are kept: a job opened and never added back is gone with
+        the settings it held.
+        """
+        chosen = self.rows.selection()
+        if not chosen:
+            self.app._append(self.app.t("jobs_edit_none"))
+            return
+        index = int(chosen[0])
+        job = self.app.jobs[index]
+        opened = self.app._opened_pack()
+        if (opened is None or opened.resolve() != job.pack.resolve()) and not self.app._may_replace("jobs_edit"):
+            return
+        self.app.jobs.pop(index)
+        self.app._editing = index
+        self.app._jobs_dirty = True
+        self.refresh()
+        self.app._show_job(job)
 
     def _start(self) -> None:
         self.app._start_batch(self._ticked())
@@ -5129,8 +5300,31 @@ class CardStories:
             self.app._append(
                 f"ERROR: {self.app.t('stories_wrong_format').format(pack=pack.name, machine=self.app.t(f'machine_{self.machine}'))}"
             )
+            self._offer_job(pack)
             return
         self._start(lambda: self._install(pack))
+
+    def _offer_job(self, pack: Path) -> None:
+        """A story written for another card is a story to convert, so the refused file is
+        offered to the jobs list aimed at this card instead of being sent back to the folder
+        it came from. The job holds the window's own settings: what a refused story says
+        about how it should be converted is a guess, and the list can be edited after."""
+        asked = self.app.t("stories_send_job").format(
+            pack=pack.name, machine=self.app.t(f"machine_{self.machine}")
+        )
+        if not messagebox.askokcancel(self.app.t("stories_send"), asked):
+            return
+        self.app.jobs.append(
+            jobs.Job(
+                pack=pack,
+                out=self.app._out_dir(),
+                fmt=MACHINE_FORMATS[self.machine][-1],
+                install_on=self.machine,
+            )
+        )
+        self.app._append(self.app.t("jobs_added").format(pack=pack.name), counted=False)
+        if self.app.jobs_window is not None:
+            self.app.jobs_window.refresh()
 
     def _card_ready(self) -> bool:
         """The card may have been pulled out since the window was opened."""

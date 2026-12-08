@@ -1186,6 +1186,126 @@ def test_a_second_pack_loses_the_parts_dropped_from_the_first(app: gui.App, tmp_
     assert app.dropped == {4}, "the same pack keeps what was dropped from it"
 
 
+def test_a_second_pack_is_asked_for_before_it_takes_the_opened_one(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    """The cover picked, the parts left out and the level the book was cut at all belong to
+    the pack that is open, and nothing carries over to the next one. So a second pack is
+    asked for - and the same file chosen again is the same pack, so it is not."""
+    for name in ("wesh.zip", "aiguille.zip"):
+        (tmp_path / name).write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "wesh.zip"))
+    app.dropped = {2}
+    asked: list[str] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, text: asked.append(text) or True)
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "aiguille.zip"))
+    monkeypatch.setattr(app, "_find_cover", lambda: None)
+
+    app._pick_pack_file()
+
+    assert asked == [app.t("pack_replace").format(pack="wesh.zip")], "the question names the pack being dropped"
+    assert app.pack_var.get() == str(tmp_path / "aiguille.zip")
+    assert app.dropped == set(), "and what was set up for the first pack went with it"
+
+    asked.clear()
+    app._pick_pack_file()
+    assert asked == [], "choosing the opened pack again is not a second pack"
+
+
+def test_answering_no_leaves_the_opened_pack_and_everything_set_up_for_it(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    for name in ("wesh.zip", "aiguille.zip"):
+        (tmp_path / name).write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "wesh.zip"))
+    app.dropped = {2}
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, _text: False)
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "aiguille.zip"))
+    monkeypatch.setattr(app, "_find_cover", lambda: None)
+
+    app._pick_pack_file()
+
+    assert app.pack_var.get() == str(tmp_path / "wesh.zip"), "the pack stayed where it was"
+    assert app.dropped == {2}, "and so did the parts left out of it"
+
+
+def test_a_pack_dropped_on_the_window_is_asked_for_too(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    """Dropping is the other way a pack arrives, and it replaces the opened one the same
+    way, so it goes through the same question."""
+    if gui.DND_FILES is None:
+        pytest.skip("tkinterdnd2 not installed")
+
+    class Event:
+        data = "{/tmp/aiguille.zip}"
+
+    (tmp_path / "wesh.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "wesh.zip"))
+    asked: list[str] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, text: asked.append(text) or True)
+    monkeypatch.setattr(app, "_find_cover", lambda: None)
+
+    app._on_drop(Event())
+
+    assert asked == [app.t("pack_replace").format(pack="wesh.zip")]
+    assert app.pack_var.get() == "/tmp/aiguille.zip"
+
+
+def _window_open(app: gui.App) -> bool:
+    """Whether the window is still there. Destroying the root takes the whole Tcl
+    interpreter with it, so asking a closed window is itself refused."""
+    try:
+        return bool(app.root.winfo_exists())
+    except tk.TclError:
+        return False
+
+
+def test_closing_the_window_says_what_the_opened_pack_held(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    """The parts left out of a pack, the cover and the framing chosen for it exist only in
+    this window. Closing it drops them, so it says so first - and answering no keeps the
+    window open."""
+    (tmp_path / "wesh.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "wesh.zip"))
+    app.dropped = {2}
+    asked: list[tuple[str, str]] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, text: asked.append((title, text)) or False)
+
+    app._quit()
+
+    assert asked == [(app.t("quit_title"), app.t("quit_pack").format(pack="wesh.zip"))]
+    assert _window_open(app), "answering no keeps the window where it was"
+
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, _text: True)
+    app._quit()
+    assert not _window_open(app), "answering yes closes it"
+
+
+def test_closing_the_window_warns_about_jobs_no_file_holds(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A job outlives the window only in a file. A list that was never written to one is
+    lost with it, so it is said - and a list a file holds is not a loss worth asking about."""
+    _keep_two_jobs(app, tmp_path)
+    asked: list[str] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, text: asked.append(text) or False)
+
+    app._quit()
+
+    assert asked == [app.t("quit_jobs").format(count=2)]
+    assert _window_open(app)
+
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path))
+    app._save_jobs()
+    asked.clear()
+    app._quit()
+    assert asked == [], "the saved list is on the disk, so nothing was asked"
+    assert not _window_open(app)
+
+
+def test_closing_a_window_that_holds_nothing_is_not_asked_for(app: gui.App, monkeypatch) -> None:
+    def asked(*_args):
+        raise AssertionError("an empty window loses nothing, so nothing should be asked")
+
+    monkeypatch.setattr(gui.messagebox, "askokcancel", asked)
+    app._quit()
+    assert not _window_open(app)
+
+
 def test_a_dialog_opens_where_the_pack_is(app: gui.App, tmp_path: Path, monkeypatch) -> None:
     opened: list[str] = []
     monkeypatch.setattr(gui.Browser, "run", lambda self: opened.append(str(self.current)) or "")
@@ -4219,11 +4339,40 @@ def test_a_pack_written_for_the_other_machine_is_refused(
     sent: list[Path] = []
     monkeypatch.setattr(module, "install", lambda p, _device, _card: sent.append(p) or Path("SENT"))
     monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(pack))
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, _text: False)
 
     page._send()
     assert sent == [], "the card was never written to"
+    assert app.jobs == [], "and the offer to convert it was answered no"
     shown = app.log_view.get("1.0", "end")
     assert f"ERROR: {app.t('stories_wrong_format').format(pack=pack.name, machine=app.t(f'machine_{machine}'))}" in shown
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_refused_story_is_offered_to_the_jobs_list_aimed_at_the_card(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """A story written for the other card is a story to convert, so the window offers it
+    to the jobs list aimed at the card that refused it, instead of sending it back to the
+    folder it came from."""
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    other = "lunii" if machine == "flam" else "flam"
+    pack = _card_pack(tmp_path / f"story.{other}.pk", other)
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(pack))
+    monkeypatch.setattr(app, "_out_dir", lambda: tmp_path / "out")
+    asked: list[str] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, text: asked.append(text) or True)
+
+    page._send()
+
+    assert asked == [
+        app.t("stories_send_job").format(pack=pack.name, machine=app.t(f"machine_{machine}"))
+    ], "the offer names the story and the card it would be converted for"
+    assert app.jobs == [
+        jobs.Job(pack=pack, out=tmp_path / "out", fmt=gui.MACHINE_FORMATS[machine][-1], install_on=machine)
+    ], "the job writes the archive that card reads, and sends it to that card"
+    assert app.t("jobs_added").format(pack=pack.name) in app.log_view.get("1.0", "end")
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
@@ -5887,6 +6036,86 @@ def test_the_ticked_lines_are_the_ones_the_buttons_act_on(app: gui.App, tmp_path
     assert page.ticked == [True]
 
 
+def test_the_edit_button_stands_with_the_other_job_buttons(app: gui.App, tmp_path) -> None:
+    _keep_two_jobs(app, tmp_path)
+    app._open_jobs()
+    page = app.jobs_window
+    assert page.edit_button.master is page.delete_button.master, "it stands on the same button line"
+    assert page.edit_button.cget("text") == app.t("jobs_edit")
+
+
+def test_editing_a_job_sets_the_window_up_as_it_was_kept(app: gui.App, tmp_path) -> None:
+    """A kept job is the whole window as it stood when it was kept, so opening one sets
+    the window up again as it stood - and the job leaves the list while that is done, so
+    the run added back takes its place instead of standing beside a copy of it."""
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "first"))
+    app.format_var.set("lunii")
+    app.cut = "sentence"
+    app.options["announce"] = "number"
+    app.dropped = {3}
+    app._add_job()
+
+    app.out_var.set(str(tmp_path / "second"))
+    app.format_var.set("telmi")
+    app.cut = "chapter"
+    app.options["announce"] = "title"
+    app.dropped = set()
+    app._add_job()
+
+    app._open_jobs()
+    page = app.jobs_window
+    page.rows.selection_set("0")
+    page._edit()
+
+    assert [job.out.name for job in app.jobs] == ["second"], "the opened job left the list, the other one stayed on it"
+    assert app._editing == 0, "and its place is kept for it"
+    assert (app.out_var.get(), app.format_var.get(), app.cut) == (str(tmp_path / "first"), "lunii", "sentence")
+    assert app.options["announce"] == "number"
+    assert app.dropped == {3}, "the parts left out come back with the pack they were counted on"
+    assert app.t("jobs_editing").format(pack="pack.zip") in app.log_view.get("1.0", "end")
+
+    app.out_var.set(str(tmp_path / "changed"))
+    app._add_job()
+    assert [job.out.name for job in app.jobs] == ["changed", "second"], "the run took the first place back"
+    assert app._editing is None, "and nothing is being edited any more"
+
+
+def test_editing_a_job_needs_a_selected_line(app: gui.App, tmp_path) -> None:
+    _keep_two_jobs(app, tmp_path)
+    app._open_jobs()
+    app.jobs_window._edit()
+    assert app.t("jobs_edit_none") in app.log_view.get("1.0", "end")
+    assert len(app.jobs) == 2 and app._editing is None, "the list is left alone"
+
+
+def test_editing_a_job_asks_before_it_drops_the_opened_pack(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A job's settings belong to the pack they were kept for, so opening one while
+    another pack is open drops that pack's cover, its left-out parts and its framing."""
+    for name in ("pack.zip", "other.zip"):
+        (tmp_path / name).write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "other.zip"))
+    app.jobs.append(jobs.Job(pack=tmp_path / "pack.zip", out=tmp_path / "first"))
+    asked: list[str] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, text: asked.append(text) or False)
+    app._open_jobs()
+    page = app.jobs_window
+    page.rows.selection_set("0")
+    page._edit()
+
+    assert asked == [app.t("pack_replace").format(pack="other.zip")], "the question names the pack being dropped"
+    assert app.pack_var.get() == str(tmp_path / "other.zip"), "answering no leaves the opened pack alone"
+    assert [job.out.name for job in app.jobs] == ["first"], "and leaves the job on the list"
+    assert app._editing is None
+
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, _text: True)
+    page._edit()
+
+    assert app.pack_var.get() == str(tmp_path / "pack.zip"), "the job's pack took the window"
+    assert app.jobs == [] and app._editing == 0
+
+
 def test_a_job_added_while_the_window_is_shut_is_on_it_when_it_opens(app: gui.App, tmp_path) -> None:
     _keep_two_jobs(app, tmp_path)
     app._open_jobs()
@@ -6067,4 +6296,5 @@ def test_the_jobs_window_follows_the_language(app: gui.App, tmp_path) -> None:
     page = app.jobs_window
     assert page.window.title() == app.t("jobs_list")
     assert page.all_button.cget("text") == app.t("jobs_all")
+    assert page.edit_button.cget("text") == app.t("jobs_edit")
     assert page.rows.heading("pack", "text") == app.t("jobs_pack")

@@ -416,8 +416,12 @@ def _python(python: str | None = None) -> str | None:
     A Python named in the options is used only when it answers: a path left over
     from an older install would otherwise be handed to `subprocess` and die there,
     which is how an install can stop with no word said about it.
+
+    An environment the app built for one use is not a base for another, so it is
+    dropped here rather than at the install: a page that asks whether an install is
+    possible has to answer with the same Python the install would use.
     """
-    if python and _version(python):
+    if python and _version(python) and not _own(python):
         return python
     for exe in _names():
         version = _version(exe) if exe else None
@@ -431,9 +435,10 @@ def _bounded(python: str | None, maximum: tuple[int, int]) -> str | None:
 
     rembg will not install on 3.14, and a machine whose `python3` is newer still has
     its older installs under their versioned names, so those names are asked too.
-    A named Python that is not one is dropped the same way `_python` drops it.
+    A named Python that is not one, or is an environment the app built for a voice, is
+    dropped the same way `_python` drops it.
     """
-    if python and _version(python):
+    if python and _version(python) and not _own(python):
         return python
     older = [f"python3.{minor}" for minor in range(maximum[1] - 1, MIN_PYTHON[1] - 1, -1)]
     for exe in (*_names(), *(_which(name) for name in older)):
@@ -467,12 +472,17 @@ def _own(exe: str | None) -> bool:
     Each of those is one use's own: one per speech engine, and one for the cover
     models. Handing one to the step that builds or fills another puts two uses in one
     environment, which is what splitting them was for.
+
+    An environment is recognised by its folder. A venv's `bin/python` is a link to the
+    interpreter it was built from, so resolving the interpreter answers with *that* one:
+    a machine Python that several environments were built from would then read as one of
+    them, and the choice the user made would be dropped for the base it already is.
     """
     if not exe:
         return False
-    made = {os.path.realpath(speech_python(settings.cover_env()))}
-    made |= {os.path.realpath(speech_python(settings.speech_env(name))) for name in PACKAGES}
-    return os.path.realpath(exe) in made
+    folder = Path(exe).parent.parent.resolve()
+    made = {settings.cover_env().resolve(), *(settings.speech_env(name).resolve() for name in PACKAGES)}
+    return folder in made
 
 
 def _speak_script(engine: str) -> Path:

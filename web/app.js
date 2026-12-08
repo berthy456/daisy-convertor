@@ -7,10 +7,14 @@ import {
   CARD_PLACES,
   CARD_TITLE_PLACE,
   CROP_FOCUS,
+  ASPECT_STEP,
+  MAX_ASPECT,
   MAX_ZOOM,
   CONTRAST_LIMITS,
   LUMINOSITY_LIMITS,
+  MIN_ASPECT,
   MIN_ZOOM,
+  clampAspect,
   coverBitmap,
   cropRect,
   drawPreview,
@@ -57,6 +61,7 @@ const coverStop = document.getElementById("cover-stop");
 const cutInputs = [...document.querySelectorAll('input[name="cut"]')];
 const cropCanvas = document.getElementById("crop-canvas");
 const cropZoom = document.getElementById("crop-zoom");
+const cropAspect = document.getElementById("crop-aspect");
 const cropContrast = document.getElementById("crop-contrast");
 const cropLuminosity = document.getElementById("crop-luminosity");
 // One box per field, on the line that asks for it: the four a card can carry, and
@@ -77,6 +82,7 @@ const cardsWordsCard = document.getElementById("cards-words");
 const cardsSoundCard = document.getElementById("cards-sound");
 const cardNumberAtSelect = document.getElementById("card-number-at");
 const cardTitleAtSelect = document.getElementById("card-title-at");
+const cardTitleBigBox = document.getElementById("card-title-big");
 const cardLanguageSelect = document.getElementById("card-language");
 const cardAudioSelect = document.getElementById("card-audio");
 const cardSecondsInput = document.getElementById("card-seconds");
@@ -178,6 +184,8 @@ let sendTo = null;
 // sits on the middle of the cover.
 let focus = null;
 let zoom = 1;
+// How much wider or narrower the cover is drawn than the frame's own shape.
+let aspect = 1;
 // How far the cover's lights and shadows are pulled apart, and how high the whole
 // cover sits, before it is drawn.
 let contrast = 1;
@@ -198,6 +206,7 @@ let cards = {
   seconds: CARD_SNIPPET_SECONDS,
   numberAt: CARD_NUMBER_PLACE,
   titleAt: CARD_TITLE_PLACE,
+  titleBig: false,
 };
 // The language the cards are written and spoken in: null leaves it to the book,
 // whose own language is read off the pack as soon as it is opened (`bookLang`).
@@ -400,8 +409,15 @@ function startCardPlaces(stored) {
   cards.numberAt = CARD_PLACES.includes(stored?.numberAt) ? stored.numberAt : CARD_NUMBER_PLACE;
   cards.titleAt = CARD_PLACES.includes(stored?.titleAt) ? stored.titleAt : CARD_TITLE_PLACE;
   if (cards.titleAt === cards.numberAt) cards.titleAt = placeChoices(cards.numberAt)[0];
+  cards.titleBig = stored?.titleBig === true;
+  cardTitleBigBox.checked = cards.titleBig;
   cardNumberAtSelect.addEventListener("change", () => chooseCardPlace("numberAt"));
   cardTitleAtSelect.addEventListener("change", () => chooseCardPlace("titleAt"));
+  cardTitleBigBox.addEventListener("change", () => {
+    cards.titleBig = cardTitleBigBox.checked;
+    remember(STORED_CARDS, JSON.stringify(cards));
+    drawCrop();
+  });
   showCardPlaces();
 }
 
@@ -422,7 +438,10 @@ function fillPlaces(box, choices, chosen) {
 function showCardPlaces() {
   fillPlaces(cardNumberAtSelect, CARD_PLACES, cards.numberAt);
   fillPlaces(cardTitleAtSelect, placeChoices(cards.numberAt), cards.titleAt);
-  cardTitleAtSelect.disabled = !cards.title || !cardsLetter();
+  // A card lettering no title has no title to place, nor to make bigger.
+  const named = cards.title && cardsLetter();
+  cardTitleAtSelect.disabled = !named;
+  cardTitleBigBox.disabled = !named;
 }
 
 function chooseCardPlace(key) {
@@ -555,7 +574,7 @@ function startCaptions() {
 function showCardText() {
   const greyed = !cardsLetter();
   for (const box of Object.values(cardTextBoxes)) box.disabled = greyed;
-  for (const box of [cardNumberAtSelect, cardTitleAtSelect]) box.disabled = greyed;
+  for (const box of [cardNumberAtSelect, cardTitleAtSelect, cardTitleBigBox]) box.disabled = greyed;
   for (const row of [cardsTextRow, cardsPlaceRow]) row.classList.toggle("off", greyed);
   showCardTotal();
   showCardPlaces();
@@ -664,7 +683,7 @@ function currentFocus() {
 }
 
 function cropView() {
-  return { zoom, focus };
+  return { zoom, focus, aspect };
 }
 
 /**
@@ -735,6 +754,7 @@ async function drawCrop() {
     cards.numberAt,
     cards.titleAt,
     luminosity,
+    cards.titleBig,
   );
 }
 
@@ -744,7 +764,7 @@ function moveFocus(from, dx, dy) {
   const width = cropCanvas.width;
   const height = cropCanvas.height;
   const scale = cropCanvas.clientWidth / width || 1;
-  const [, , drawnWidth, drawnHeight] = cropRect(cover, width, height, { focus: from, zoom });
+  const [, , drawnWidth, drawnHeight] = cropRect(cover, width, height, { focus: from, zoom, aspect });
   const out = [...from];
   if (drawnWidth > width) out[0] = clamp(out[0] - dx / scale / (drawnWidth - width), 0, 1);
   if (drawnHeight > height) out[1] = clamp(out[1] - dy / scale / (drawnHeight - height), 0, 1);
@@ -754,6 +774,13 @@ function moveFocus(from, dx, dy) {
 function setZoom(value) {
   zoom = clamp(value, MIN_ZOOM, MAX_ZOOM);
   cropZoom.value = String(zoom);
+  drawCrop();
+}
+
+/** How wide the cover is drawn against the frame: 1 is the frame's own shape. */
+function setAspect(value) {
+  aspect = clampAspect(value);
+  cropAspect.value = String(aspect);
   drawCrop();
 }
 
@@ -778,6 +805,11 @@ function startCrop() {
   cropZoom.min = String(MIN_ZOOM);
   cropZoom.max = String(MAX_ZOOM);
   cropZoom.addEventListener("input", () => setZoom(Number(cropZoom.value)));
+
+  cropAspect.min = String(MIN_ASPECT);
+  cropAspect.max = String(MAX_ASPECT);
+  cropAspect.step = String(ASPECT_STEP);
+  cropAspect.addEventListener("input", () => setAspect(Number(cropAspect.value)));
 
   contrast = Number(saved(STORED_CONTRAST)) || 1;
   contrast = clamp(contrast, CONTRAST_LIMITS[0], CONTRAST_LIMITS[1]);
@@ -855,6 +887,8 @@ function clearCover() {
   focus = null;
   zoom = 1;
   cropZoom.value = "1";
+  aspect = 1;
+  cropAspect.value = "1";
   drawCrop();
 }
 
@@ -1103,6 +1137,7 @@ function settingsKey() {
     format,
     zoom,
     focus,
+    aspect,
     negative,
     contrast,
     luminosity,
@@ -1118,6 +1153,7 @@ function settingsKey() {
     cards.seconds,
     cards.numberAt,
     cards.titleAt,
+    cards.titleBig,
     [...dropped].sort((a, b) => a - b),
   ]);
 }
@@ -1169,6 +1205,7 @@ async function buildPack() {
               carried: coverCarried,
               zoom,
               focus,
+              aspect,
               cut,
               drop: [...dropped],
               player: format,
@@ -1180,6 +1217,7 @@ async function buildPack() {
               luminosity,
               captions: captionsOn(),
               cardTitle: cards.title,
+              cardTitleBig: cards.titleBig,
               cardNumberAt: cards.numberAt,
               cardTitleAt: cards.titleAt,
               t: (key) => t(key),

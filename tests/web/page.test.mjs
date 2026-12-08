@@ -92,9 +92,14 @@ test("the fields that letter a card are greyed for the player that draws the num
     "a card that draws no words has no total to draw",
   );
   assert.ok(
-    js.includes("cardTitleAtSelect.disabled = !cards.title || !cardsLetter()"),
+    js.includes("cardTitleAtSelect.disabled = !named;"),
     "a card that letters no title has no title to place",
   );
+  assert.ok(
+    js.includes("cardTitleBigBox.disabled = !named;"),
+    "nor a title to make bigger",
+  );
+  assert.ok(html.includes('id="card-title-big"'), "the page has no tick for the name's size");
 });
 
 test("the extract length is put away for the pack that plays no extract", () => {

@@ -37,6 +37,7 @@ class Job:
     crop: str = "center"
     zoom: float = 1.0
     focus: tuple[float, float] | None = None
+    aspect: float = 1.0
     cover: Path | None = None
     find_cover: bool = False
     negative: bool = False
@@ -65,6 +66,7 @@ class Job:
             crop=self.crop,
             zoom=self.zoom,
             focus=self.focus,
+            aspect=self.aspect,
             negative=self.negative,
             captions=self.captions,
             cover_scenes=self.cover_scenes,
@@ -83,6 +85,7 @@ class Job:
             "crop": self.crop,
             "zoom": self.zoom,
             "focus": list(self.focus) if self.focus else None,
+            "aspect": self.aspect,
             "cover": str(self.cover) if self.cover else None,
             "find_cover": self.find_cover,
             "negative": self.negative,
@@ -112,6 +115,7 @@ def from_dict(record: dict) -> Job:
         crop=str(record.get("crop", "center")),
         zoom=float(record.get("zoom", 1.0)),
         focus=tuple(float(value) for value in focus) if focus else None,
+        aspect=float(record.get("aspect", 1.0)),
         cover=Path(str(record["cover"])) if record.get("cover") else None,
         find_cover=bool(record.get("find_cover", False)),
         negative=bool(record.get("negative", False)),

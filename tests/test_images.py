@@ -259,6 +259,32 @@ def test_a_title_the_card_has_no_room_for_is_left_off() -> None:
     assert images.card_title("the invisible dog " * 14) == ""
 
 
+def test_a_chapter_name_asked_for_big_is_lettered_twice_as_tall() -> None:
+    """The size option doubles the name's lettering, and a name that no longer fits
+    twice is shrunk to fit rather than left off the card."""
+
+    def lettered(big: bool) -> tuple[list[int], tuple[int, int]]:
+        layer = _layer(
+            images.card_layer_png(
+                "", "", 640, 480, title="THE WOLF", number_at="bottom_right", title_at="top_left", title_big=big
+            )
+        )
+        ink = _ink(layer, (255, 255, 255))
+        return _rows(ink), _span(ink)
+
+    small, small_at = lettered(False)
+    big, big_at = lettered(True)
+    assert len(big) > len(small) * 1.5, "the name stands twice as tall as it did"
+    assert big_at[0] == small_at[0], "and it starts at the line it was placed at"
+    assert big[-1] > small[-1] and big_at[1] > small_at[1], "growing down the card and across it"
+
+    named = " ".join(["chapter one and the wolf"] * 3)
+    assert images.card_title(named, images.IMAGE_SIZE, True) == images.card_title(named, images.IMAGE_SIZE), (
+        "a name the card could letter at the small size is lettered when asked for big too"
+    )
+    assert images.card_title("the invisible dog " * 14, images.IMAGE_SIZE, True) == "", "too long either way"
+
+
 def test_a_title_needs_letters_the_card_can_draw() -> None:
     assert images.card_title("") == ""
     assert images.card_title("the wolf 3") == "THE WOLF 3"
@@ -605,6 +631,87 @@ def test_the_zoom_enlarges_the_picture_the_frame_moves_over(tmp_path: Path) -> N
     assert twice == (one[0] * 2, one[1] * 2)
     _, clamped = images.cover_fit(source, images.PREVIEW_SIZE, 99)
     assert clamped == (one[0] * images.MAX_ZOOM, one[1] * images.MAX_ZOOM), "no zoom past the ceiling"
+
+
+def test_crop_view_carries_the_shape_and_clamps_it() -> None:
+    assert images.crop_view()["aspect"] == 1.0, "1 is the shape the fit chose"
+    assert images.crop_view()["fit"] == "crop"
+    assert images.crop_view("center", 1.0, None, 9)["aspect"] == images.MAX_ASPECT
+    assert images.crop_view("center", 1.0, None, 0)["aspect"] == images.MIN_ASPECT
+    assert images.crop_view("center", 1.0, None, 1.0, "stretch")["fit"] == "stretch"
+
+
+def test_a_picture_that_is_a_player_s_own_screen_is_known_as_one() -> None:
+    """Only a picture that is a screen of its own may be distorted to fit another: a
+    book's photograph is framed rather than stretched, whatever its size."""
+    assert images.screen_fit((640, 480), (320, 212)) == "stretch", "a Telmi ground onto a Flam screen"
+    assert images.screen_fit((320, 212), (640, 480)) == "stretch", "and the other way round"
+    assert images.screen_fit((320, 240), (320, 212)) == "stretch", "a Lunii card onto a Flam screen"
+    assert images.screen_fit((640, 480), (640, 480)) == "crop", "the same screen needs no reshaping"
+    assert images.screen_fit((320, 240), (320, 240)) == "crop"
+    assert images.screen_fit((600, 300), (320, 212)) == "crop", "a photograph is not a screen"
+    assert images.screen_fit((640, 480), (104, 136)) == "crop", "a cover size is not a screen either"
+
+
+@NO_FFMPEG
+def test_stretching_lands_the_picture_exactly_on_the_frame(tmp_path: Path) -> None:
+    source = _tall_cover(tmp_path)
+    frame = images.preview_size("flam", 160)
+    _, cut = images.cover_fit(source, frame)
+    assert cut[1] > frame[1], "a crop fills the frame and runs past it the other way"
+    _, filled = images.cover_fit(source, frame, 1.0, "colour", False, 1.0, 1.0, 1.0, "stretch")
+    assert filled == frame, "a stretch lands on the frame with nothing cut and nothing banded"
+
+
+@NO_FFMPEG
+def test_the_shape_row_widens_the_picture_against_the_frame(tmp_path: Path) -> None:
+    """The row moves one axis only: the height the frame needs stays where the zoom put
+    it, and the sides are what the frame cuts or leaves open."""
+    source = _sided_cover(tmp_path)
+    frame = images.preview_size("telmi", 160)
+    _, one = images.cover_fit(source, frame)
+    _, wide = images.cover_fit(source, frame, 1.0, "colour", False, 1.0, 1.0, 1.5)
+    assert wide[1] == one[1], "the shape row does not touch the height"
+    assert wide[0] > one[0], "above 1 the picture is wider than the frame"
+    _, narrow = images.cover_fit(source, frame, 1.0, "colour", False, 1.0, 1.0, 0.5)
+    assert narrow[1] == one[1] and narrow[0] < one[0], "below 1 the frame's band fills the room at the sides"
+
+
+def _striped(tmp_path: Path, name: str, width: int, height: int) -> Path:
+    """A picture with its own colour in its last twenty rows: whether those rows
+    survived a frame is then one pixel's question."""
+    source = tmp_path / name
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", f"color=blue:s={width}x{height - 20}",
+            "-f", "lavfi", "-i", f"color=red:s={width}x20",
+            "-filter_complex", "vstack=inputs=2", "-frames:v", "1", str(source),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    return source
+
+
+@NO_FFMPEG
+def test_a_card_drawn_from_another_player_s_screen_keeps_its_whole_picture(tmp_path: Path) -> None:
+    """A Flam ground read out of a Telmi pack is 640x480 going onto a 320x212 screen.
+    Cutting it back to that screen takes 14 rows off the top and 14 off the bottom, and
+    a game whose picture is the clue cannot afford that; a photograph keeps the crop."""
+    def card(source: Path, name: str) -> Path:
+        out = tmp_path / name
+        images.write_cover(
+            source, out, [""], [""], "center", "colour", (320, 212), (104, 136), images.crop_view()
+        )
+        return out / "images" / "m0.png"
+
+    scene = card(_striped(tmp_path, "scene.png", 640, 480), "from-scene")
+    assert png_header(scene.read_bytes())[:2] == (320, 212)
+    assert _pixel(scene, 160, 211)[0] > 200, "the last rows of the picture are still on the card"
+
+    photo = card(_striped(tmp_path, "photo.png", 600, 460), "from-photo")
+    assert _pixel(photo, 160, 211)[0] < 60, "a photograph is framed, not distorted"
 
 
 @NO_FFMPEG

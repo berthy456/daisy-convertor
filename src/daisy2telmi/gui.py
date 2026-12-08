@@ -329,20 +329,37 @@ def system_bar_kept() -> bool:
     return sys.platform != "darwin"
 
 
+# The programs each system opens a web address with, in the order they are asked.
+OPENDERS = {"linux": ("xdg-open", "gio"), "darwin": ("open",)}
+
+
 def open_url(url: str) -> bool:
     """Hand a link to the machine's own browser, and answer whether anything took it.
 
     The desktop's opener is asked first: `webbrowser` searches a fixed list of program
     names and answers only True or False, so a button that opens nothing says nothing.
+    The opener is waited for and what it said on its way out is put in the log: an
+    `xdg-open` that starts and then finds no browser on the machine is a failure the
+    window has to say, not a link that worked.
     """
-    opener = {"linux": "xdg-open", "darwin": "open"}.get(sys.platform)
-    if opener is not None:
+    for name in OPENDERS.get(sys.platform, ()):
         try:
-            subprocess.Popen([opener, url], creationflags=NO_WINDOW)
+            started = subprocess.run([name, url], capture_output=True, timeout=15, creationflags=NO_WINDOW)
+        except FileNotFoundError:
+            continue
+        except subprocess.TimeoutExpired:
+            return True  # an opener still attached a quarter-minute on has handed the link over
+        except OSError as exc:
+            log.error("%s: %s", name, exc)
+            continue
+        if started.returncode == 0:
             return True
-        except OSError:
-            pass
-    return webbrowser.open(url)
+        said = started.stderr.decode("utf-8", "replace").strip()
+        log.error("%s: %s", name, said or f"nothing took the link (exit {started.returncode})")
+    if webbrowser.open(url):
+        return True
+    log.error("no browser on this machine took the link: %s", url)
+    return False
 
 
 def is_link(text: str) -> bool:
@@ -382,7 +399,10 @@ BAR_BUTTON_RADIUS = 8
 BAR_GAP = 6
 BAR_HOVER = "#565274"
 BAR_CLOSE_HOVER = "#8f3b34"
-# The block's name is a link: the version it shows beside the name came from this page.
+# How far the pointer has to travel over the bar before the press is a window being
+# pulled rather than a bar being clicked.
+BAR_DRAG = 4
+# The whole bar is a link: the version it shows beside the name came from this page.
 RELEASE_URL = "https://github.com/berthy456/daisy-convertor/releases/latest"
 
 # The mark the pick button carries, at each size the window may ask for, and the wheel
@@ -466,11 +486,15 @@ class TitleBar(tk.Canvas):
         self._title_y = 0
         self._version_y = 0
         self._press: tuple[int, int] | None = None
+        self._press_at: tuple[int, int] | None = None
         self._dragged = False
-        # A canvas item has no cursor of its own, so the words ask the card for one.
-        self.tag_bind("link", "<Enter>", lambda _event: self.configure(cursor="hand2"))
-        self.tag_bind("link", "<Leave>", lambda _event: self.configure(cursor=""))
+        # A canvas item has no cursor of its own, so the bar asks the card for one: the
+        # whole bar is the link to the release, its own buttons the only part that is not.
         self.tag_bind("link", "<ButtonRelease-1>", self._open_release)
+        self.bind("<Enter>", self._bar_cursor)
+        self.bind("<Motion>", self._bar_cursor)
+        self.bind("<Leave>", lambda _event: self.configure(cursor=""))
+        self.headline.bind("<ButtonRelease-1>", self._open_release)
         self.bind("<Configure>", lambda _event: self.redraw())
         self.redraw()
 
@@ -485,10 +509,10 @@ class TitleBar(tk.Canvas):
         self._boxes.clear()
         self._words.clear()
         card = self._rounded(
-            BAR_INSET, BAR_INSET, width - BAR_INSET, height - BAR_INSET, BAR_RADIUS, SUNK
+            BAR_INSET, BAR_INSET, width - BAR_INSET, height - BAR_INSET, BAR_RADIUS, SUNK, "link"
         )
         if self.mark:
-            self.create_image(BAR_INSET + BAR_RADIUS, height // 2, image=self.mark, anchor="w")
+            self.create_image(BAR_INSET + BAR_RADIUS, height // 2, image=self.mark, anchor="w", tags="link")
         left = BAR_INSET + BAR_RADIUS + BAR_MARK + 14
         # The words stop where the controls start, so a description long in its own
         # language wraps inside the card instead of running under its buttons.
@@ -503,7 +527,6 @@ class TitleBar(tk.Canvas):
             text=self.app.t("app_title"),
             fill=INK,
             font=self.name_font,
-            underline=True,
             tags="link",
         )
         title = self.bbox(self._words["title"])
@@ -553,6 +576,9 @@ class TitleBar(tk.Canvas):
             )
             self._glyph(key, x, middle, tag)
             self.tag_bind(tag, "<Button-1>", lambda _event, name=key: self.app.bar_action(name))
+            # The card under these buttons is the release link: a button's own release
+            # stops there, or closing the window would open the release with it.
+            self.tag_bind(tag, "<ButtonRelease-1>", lambda _event: "break")
             self.tag_bind(tag, "<Enter>", lambda _event, name=key: self._hover(name, True))
             self.tag_bind(tag, "<Leave>", lambda _event, name=key: self._hover(name, False))
 
@@ -576,15 +602,27 @@ class TitleBar(tk.Canvas):
     def _press_bar(self, event: tk.Event) -> None:
         root = self.app.root
         self._press = (event.x_root - root.winfo_rootx(), event.y_root - root.winfo_rooty())
+        self._press_at = (event.x_root, event.y_root)
         self._dragged = False
 
     def _drag_bar(self, event: tk.Event) -> None:
         if self._press is None:
             return
-        self._dragged = True
+        # A press that travelled a pixel or two is a hand that shook, not a window being
+        # pulled: the bar is a link too, and swallowing the click on a tremor loses it.
+        if abs(event.x_root - self._press_at[0]) > BAR_DRAG or abs(event.y_root - self._press_at[1]) > BAR_DRAG:
+            self._dragged = True
         x = max(0, event.x_root - self._press[0])
         y = max(0, event.y_root - self._press[1])
         self.app.root.geometry(f"+{x}+{y}")
+
+    def _bar_cursor(self, _event: tk.Event) -> None:
+        """The bar's own buttons want the arrow back; everywhere else it is a link."""
+        top = self.find_withtag("current")
+        button = bool(top) and any(tag.startswith("bar-") for tag in self.gettags(top[0]))
+        want = "" if button else "hand2"
+        if self.cget("cursor") != want:
+            self.configure(cursor=want)
 
     def _open_release(self, _event: tk.Event) -> None:
         # The same press that could start a link also starts a window drag where there is
@@ -592,7 +630,9 @@ class TitleBar(tk.Canvas):
         if self._dragged:
             self._dragged = False
             return
-        open_url(RELEASE_URL)
+        # An opener that finds no browser takes a moment to say so, and the window does
+        # not stand still while it does.
+        threading.Thread(target=open_url, args=(RELEASE_URL,), daemon=True).start()
 
     def _rounded(
         self, x0: int, y0: int, x1: int, y1: int, radius: int, fill: str, tag: str = ""
@@ -1124,16 +1164,18 @@ class App:
         self.cover_audio_original_var = tk.BooleanVar(value=bool(self.options["cover_audio_original"]))
         self.format_var = tk.StringVar(value=self.options["format"])
         # The cover drawn at the frame's ratio: the file it came from, the player it
-        # was drawn for, the zoom it was drawn at, then the picture and its size.
+        # was drawn for, the zoom it was drawn at, the shape it was drawn to, then the
+        # picture and its size.
         self._crop_cover: (
-            tuple[str, str, float, bool, float, float, tuple[bytes, tuple[int, int]]] | None
+            tuple[str, str, float, bool, float, float, float, tuple[bytes, tuple[int, int]]] | None
         ) = None
         self._crop_photo: tk.PhotoImage | None = None
         # The card's lettering over that picture: everything it was drawn from, kept so
         # moving the frame does not redraw the same words.
-        self._crop_osd: tuple[str, str, str, str, tuple[int, int], str, bool] | None = None
+        self._crop_osd: tuple[str, str, str, str, tuple[int, int], str, bool, bool] | None = None
         self._osd_photo: tk.PhotoImage | None = None
         self._crop_zoom_value = 1.0
+        self._crop_aspect_value = 1.0
         self._crop_focus: tuple[float, float] | None = None
         self._crop_drag: tuple[int, int, tuple[float, float]] | None = None
         self._crop_redraw = None
@@ -1351,6 +1393,17 @@ class App:
         self.voice_warning = ttk.Label(audio.head, text="", style="Warn.TLabel")
         self.voice_warning.grid(row=2, column=0, sticky="w", pady=(6, 0))
 
+        # A chapter that keeps its own recording leaves the card nothing to say before it,
+        # so the tick that decides this stands with the box it empties.
+        self.cover_audio_original_box = ttk.Checkbutton(
+            audio.head,
+            text=self.t("cover_audio_original"),
+            variable=self.cover_audio_original_var,
+            command=self._pick_cover_audio_original,
+        )
+        self.cover_audio_original_box.grid(row=3, column=0, sticky="w", pady=(6, 0))
+        self._labels["cover_audio_original"] = self.cover_audio_original_box
+
         self._show_announce()
 
         # Everything else about the audio is two columns folded inside this card - what the
@@ -1412,14 +1465,16 @@ class App:
 
         # Everything that changes what the frame shows stands beside it. Where the frame
         # lands on a tall cover is answered on the picture itself, by dragging it, so
-        # this column only carries the two things a drag cannot do: how far in, and how
-        # far apart the lights and shadows are - and the two words a cover search needs.
+        # this column carries the three things a drag cannot do: how far in, how wide,
+        # and how far apart the lights and shadows are - and the two words a cover search needs.
         side = ttk.Frame(display.head)
         side.grid(row=0, column=1, sticky="n", padx=(12, 0))
         self.crop_side = side
         # A story pack carries its own cover, and a sound of its own for it. Asked to
-        # keep them, the run takes both as the pack carries them: the frame, the zoom and
-        # the two levels below have nothing left to change, so they grey out with the tick.
+        # keep them, the run takes both as the pack carries them. The frame's knobs stay
+        # live under that tick: the picture the pack carries was drawn for another
+        # player's screen, and moving, enlarging and reshaping it onto this one is
+        # exactly what the tick cannot do for you.
         self.original_frame = ttk.Frame(side)
         self.cover_original_box = ttk.Checkbutton(
             self.original_frame,
@@ -1429,14 +1484,6 @@ class App:
         )
         self.cover_original_box.pack(anchor="w")
         self._labels["cover_original"] = self.cover_original_box
-        self.cover_audio_original_box = ttk.Checkbutton(
-            self.original_frame,
-            text=self.t("cover_audio_original"),
-            variable=self.cover_audio_original_var,
-            command=self._pick_cover_audio_original,
-        )
-        self.cover_audio_original_box.pack(anchor="w")
-        self._labels["cover_audio_original"] = self.cover_audio_original_box
         self._label(side, "cover_crop_label").pack(anchor="w", pady=(10, 0))
 
         # How far in is a number worth typing: a cover that has to land on one band is
@@ -1454,6 +1501,21 @@ class App:
         for event in ("<Return>", "<FocusOut>"):
             self.crop_zoom_box.bind(event, lambda _e: self._type_crop_zoom())
         self._show_crop_zoom()
+
+        # How wide the picture stands against the frame: a cover drawn for one player's
+        # screen is reshaped a notch at a time to fit another's, so this row is the two
+        # buttons and the number they reach, with nothing to type in it.
+        aspect = ttk.Frame(side)
+        aspect.pack(anchor="w", pady=(8, 0))
+        self._label(aspect, "crop_aspect").pack(side="left", padx=(0, 6))
+        self.crop_aspect_out = ttk.Button(aspect, text="−", width=3, command=lambda: self._step_crop_aspect(-1))
+        self.crop_aspect_out.pack(side="left")
+        self.crop_aspect_var = tk.StringVar()
+        self.crop_aspect_label = ttk.Label(aspect, textvariable=self.crop_aspect_var, width=5, anchor="center")
+        self.crop_aspect_label.pack(side="left", padx=2)
+        self.crop_aspect_in = ttk.Button(aspect, text="+", width=3, command=lambda: self._step_crop_aspect(1))
+        self.crop_aspect_in.pack(side="left")
+        self._show_crop_aspect()
 
         # Whether the card carries its on-screen lettering at all: switched off, the
         # card and the frame showing it are the plain cover. It stands with the knobs
@@ -1599,6 +1661,17 @@ class App:
         self.card_title_at_box = ttk.Combobox(osd.body, state="readonly", width=18)
         self.card_title_at_box.grid(row=3, column=1, sticky="w", padx=(14, 0))
         self.card_title_at_box.bind("<<ComboboxSelected>>", lambda _e: self._choose_card_at("card_title_at"))
+        # The tick that doubles the name's lettering stands under the box that chooses
+        # the name, so it reads as a second setting of that same line.
+        self.card_title_big_var = tk.BooleanVar(value=bool(self.options["card_title_big"]))
+        self.card_title_big_box = ttk.Checkbutton(
+            osd.body,
+            text=self.t("card_title_big"),
+            variable=self.card_title_big_var,
+            command=self._pick_card_title_big,
+        )
+        self._labels["card_title_big"] = self.card_title_big_box
+        self.card_title_big_box.grid(row=4, column=0, sticky="w", pady=(6, 0))
         self._show_card_text()
         # A part's own words on screen is a thing a big screen does, so this box is
         # only live next to the two formats whose screen can hold a sentence.
@@ -1607,9 +1680,9 @@ class App:
             osd.body, text=self.t("captions"), variable=self.captions_var, command=self._pick_captions
         )
         self._labels["captions"] = self.captions_box
-        self.captions_box.grid(row=4, column=0, sticky="w", pady=(10, 0))
+        self.captions_box.grid(row=5, column=0, sticky="w", pady=(10, 0))
         self._label(osd.body, "captions_warning", style="Warn.TLabel", wraplength=440).grid(
-            row=5, column=0, sticky="w", pady=(2, 0)
+            row=6, column=0, sticky="w", pady=(2, 0)
         )
 
         # Which parts of the book the story is made of. The level the book is cut at
@@ -2202,6 +2275,7 @@ class App:
             self.crop_var.get() or "center",
             self._crop_zoom_value,
             self._crop_focus,
+            self._crop_aspect_value,
             self.negative_var.get(),
             self.captions_wanted(),
             ",".join(str(number) for number in sorted(self.dropped)),
@@ -2220,6 +2294,7 @@ class App:
             announce.show_title,
             announce.number_at,
             announce.title_at,
+            announce.title_big,
             float(self.options["card_contrast"]),
             float(self.options["card_luminosity"]),
             bool(self.options["cover_scenes"]),
@@ -2359,6 +2434,7 @@ class App:
             show_osd=bool(self.options["card_osd"]) and not self._keeping_cover,
             number_at=number_at,
             title_at=title_at,
+            title_big=self._card_title_big(),
             contrast=float(self.options["card_contrast"]),
             luminosity=float(self.options["card_luminosity"]),
             engine=self.options["tts"],
@@ -2406,10 +2482,14 @@ class App:
         parts = [part if len(part) <= room else "…" + part[-room:] for part in picked if part]
         self._paths_line.configure(text=" → ".join(parts))
 
-    def _start_dir(self, current: str = "", at: Path | None = None) -> str:
-        """Where a file list opens: the folder the pack's own pictures were copied to,
-        then the folder the field already names, then the folder the last one ended in,
-        then the one named in the options, then home."""
+    def _start_dir(self, current: str = "", at: Path | None = None, first: tuple[str, ...] = ()) -> str:
+        """Where a file list opens: the option named first, then the folder the pack's own
+        pictures were copied to, then the folder the field already names, then the folder
+        the last one ended in, then the one named in the options, then home."""
+        for name in first:
+            named = self.options.get(name)
+            if named and Path(named).is_dir():
+                return str(named)
         if at is not None and at.is_dir():
             return str(at)
         typed = current.strip()
@@ -2423,13 +2503,13 @@ class App:
                 return str(remembered)
         return str(Path.home())
 
-    def _browse(self, key: str, current: str, pick: str, at: Path | None = None) -> str:
+    def _browse(self, key: str, current: str, pick: str, at: Path | None = None, first: tuple[str, ...] = ()) -> str:
         """Open the app's own file list and wait for it, as Tk's dialogs do.
 
         The folder it was last showing is kept, whether or not something was
         chosen: the next one opens where the user was looking.
         """
-        window = Browser(self, title=self.t(key), folder=Path(self._start_dir(current, at)), pick=pick)
+        window = Browser(self, title=self.t(key), folder=Path(self._start_dir(current, at, first)), pick=pick)
         chosen = window.run()
         self._remember_dir(window.current)
         return chosen
@@ -2440,7 +2520,9 @@ class App:
             settings.save(self.options)
 
     def _pick_pack_file(self) -> None:
-        path = self._browse("browse_zip", self.pack_var.get(), "file")
+        # The Stories folder is asked for before the folder the last file list ended in:
+        # a pack opened from elsewhere once does not move the window's own stories away.
+        path = self._browse("browse_zip", self.pack_var.get(), "file", first=("input_dir",))
         if path:
             self.pack_var.set(path)
             self._find_cover()
@@ -2493,13 +2575,26 @@ class App:
         The next pack gets its own. A box the user typed into or pointed at holds
         their own choice, and is left where they put it.
         """
+        # The keep-original tick writes the pack's own picture into the Image box itself,
+        # so that picture is not the box's "auto" value and would survive into the next
+        # pack: it has to be named here too, or a new pack opens on the last one's cover.
+        kept = str(self._own_pack_cover) if self._own_pack_cover is not None else ""
         self._own_cover = None
         self._picked_cover = None
         self._picture_dir = None
         self._own_scenes = False
         self._own_built = False
         self._own_pack_cover = None
-        for box, name in ((self.cover_var, "_auto_cover"), (self.author_var, "_auto_author"), (self.title_var, "_auto_title")):
+        # The two frame knobs were set against the picture that pack went with, so the next
+        # pack is offered the frame's own shape at no zoom rather than the last book's framing.
+        self._crop_zoom_value = 1.0
+        self._crop_aspect_value = 1.0
+        self._show_crop_zoom()
+        self._show_crop_aspect()
+        if self.cover_var.get() in (self._auto_cover, kept):
+            self._auto_cover = ""
+            self.cover_var.set("")
+        for box, name in ((self.author_var, "_auto_author"), (self.title_var, "_auto_title")):
             if box.get() == getattr(self, name):
                 setattr(self, name, "")
                 box.set("")
@@ -2826,10 +2921,10 @@ class App:
         self.card_title_at_box.set(self.t(f"card_at_{title}"))
         self.card_number_at_box.configure(state="readonly" if lettered else "disabled")
         self._labels["card_at_label"].configure(foreground=INK if lettered else MUTED)
-        # A card lettering no title has no title to place.
-        self.card_title_at_box.state(
-            ["!disabled"] if lettered and self.options["card_title"] else ["disabled"]
-        )
+        # A card lettering no title has no title to place, nor to make bigger.
+        named = lettered and self.options["card_title"]
+        self.card_title_at_box.state(["!disabled"] if named else ["disabled"])
+        self.card_title_big_box.state(["!disabled"] if named else ["disabled"])
 
     def _choose_card_at(self, key: str) -> None:
         box = self.card_number_at_box if key == "card_number_at" else self.card_title_at_box
@@ -2863,6 +2958,11 @@ class App:
         self._show_card_at()
         self._show_crop()
 
+    def _pick_card_title_big(self) -> None:
+        self.options["card_title_big"] = self.card_title_big_var.get()
+        settings.save(self.options)
+        self._show_crop()
+
     def announce_names(self) -> list[str]:
         """Every thing a card can say, by the name this window's language gives it."""
         return [self.t(ANNOUNCE_KEYS[mode]) for mode in self.announce_keys]
@@ -2875,13 +2975,17 @@ class App:
         chosen = self.options["announce"]
         self.announce_box.set(names[self.announce_keys.index(chosen) if chosen in self.announce_keys else 0])
         # A playlist's interlude is always spoken: it has no card to play an opening on.
-        plays = chosen == "snippet" and self.format_var.get() in CARD_FORMATS
+        # A chapter that keeps its own recording leaves the card nothing to say either.
+        keeping = self.cover_audio_original_var.get()
+        plays = chosen == "snippet" and self.format_var.get() in CARD_FORMATS and not keeping
         if plays:
             self.seconds_line.grid()
         else:
             self.seconds_line.grid_remove()
+        self.announce_box.configure(state="disabled" if keeping else "readonly")
+        self._labels["opt_announce"].configure(foreground=INK if not keeping else MUTED)
         # A silent card has nothing to hear.
-        self.announce_try_button.state(["!disabled"] if chosen != "off" else ["disabled"])
+        self.announce_try_button.state(["disabled"] if chosen == "off" or keeping else ["!disabled"])
 
     def _choose_announce(self) -> None:
         self.options["announce"] = self.announce_keys[self.announce_names().index(self.announce_box.get())]
@@ -3186,14 +3290,14 @@ class App:
             self.cover_var.set(str(self._own_pack_cover))
         self._show_crop_knobs()
         self._show_card_text()
-        # The frame is the card's own picture: keeping the cover redraws it uncropped,
-        # and the frame the user moved is put back where the whole picture fits.
-        self._clear_crop()
+        # The frame keeps whatever the user set on it: the picture under it changed, not
+        # the way that picture is to be fitted onto this player's screen.
         self._show_crop()
 
     def _pick_cover_audio_original(self) -> None:
         self.options["cover_audio_original"] = self.cover_audio_original_var.get()
         settings.save(self.options)
+        self._show_announce()
 
     def _show_captions(self) -> None:
         """Only a Telmi or a Flam screen is big enough to read a sentence on."""
@@ -3278,23 +3382,36 @@ class App:
         style = "bw" if self.format_var.get() == "lunii" else "colour"
         # A colour card has nothing to invert, so the preview inverts with the card.
         negative = self.negative_var.get() and style == "bw"
-        # Kept as the pack carries it: the frame shows the picture the run will write.
-        keeping = self.cover_original_var.get()
-        contrast = 1.0 if keeping else float(self.options["card_contrast"])
-        luminosity = 1.0 if keeping else float(self.options["card_luminosity"])
+        contrast = float(self.options["card_contrast"])
+        luminosity = float(self.options["card_luminosity"])
         self.crop_frame.configure(width=size[0], height=size[1], background=images.band_colour(style, negative))
         self._draw_osd(size, style, negative)
         source = self._typed_path(self.cover_var)
         if source is None or not source.is_file():
             self._clear_crop()
             return
-        key = (str(source), self.format_var.get(), self._crop_zoom_value, negative, contrast, luminosity)
-        if self._crop_cover is None or self._crop_cover[:6] != key:
+        key = (
+            str(source),
+            self.format_var.get(),
+            self._crop_zoom_value,
+            negative,
+            contrast,
+            luminosity,
+            self._crop_aspect_value,
+        )
+        if self._crop_cover is None or self._crop_cover[:7] != key:
             try:
                 self._crop_cover = (
                     *key,
                     images.cover_fit(
-                        source, size, self._crop_zoom_value, style, negative, contrast, luminosity
+                        source,
+                        size,
+                        self._crop_zoom_value,
+                        style,
+                        negative,
+                        contrast,
+                        luminosity,
+                        self._crop_aspect_value,
                     ),
                 )
             except images.ImageError as exc:
@@ -3324,7 +3441,10 @@ class App:
         """The title the book's first card will letter on its second line, if it letters one."""
         if self.cut != "chapter" or not self.options["card_title"]:
             return ""
-        return images.card_title(self._part_title or "", size)
+        return images.card_title(self._part_title or "", size, self._card_title_big())
+
+    def _card_title_big(self) -> bool:
+        return bool(self.options["card_title_big"])
 
     def _draw_osd(self, size: tuple[int, int], style: str, negative: bool) -> None:
         """Lay the card's own lettering over the preview, so the words it will carry
@@ -3337,14 +3457,25 @@ class App:
         lettered = self.osd_var.get()
         label = ("1" if style == "bw" else self._card_words(size)) if lettered else ""
         title = "" if style == "bw" or not lettered else self._card_title(size)
-        key = (label, title, number_at, title_at, size, style, negative)
+        big = self._card_title_big()
+        # The name is the same words big or not, so the size has to be in the key: without
+        # it a card already drawn at the small size is kept when the tick is put on.
+        key = (label, title, number_at, title_at, size, style, negative, big)
         if self._crop_osd == key:
             return
         self._crop_osd = key
         self._osd_photo = tk.PhotoImage(
             master=self.root,
             data=images.card_layer_png(
-                label, "", *size, style=style, negative=negative, title=title, number_at=number_at, title_at=title_at
+                label,
+                "",
+                *size,
+                style=style,
+                negative=negative,
+                title=title,
+                number_at=number_at,
+                title_at=title_at,
+                title_big=big,
             ),
         )
         self.crop_frame.itemconfigure(self._osd_item, image=self._osd_photo)
@@ -3353,7 +3484,7 @@ class App:
         """Slide the drawn cover under the frame until the frame sits at its focus."""
         if self._crop_cover is None:
             return
-        png, picture = self._crop_cover[6]
+        png, picture = self._crop_cover[-1]
         frame = images.preview_size(self.format_var.get(), self._crop_width)
         focus = self._crop_focus or images.CROP_FOCUS.get(self._crop_band(), images.CROP_FOCUS["center"])
         self._crop_photo = tk.PhotoImage(master=self.root, data=png)
@@ -3369,8 +3500,6 @@ class App:
         self._crop_cover = None
         self._crop_photo = None
         self._crop_focus = None
-        self._crop_zoom_value = 1.0
-        self._show_crop_zoom()
         self.crop_frame.itemconfigure(self._crop_item, image="")
 
     def _grab_crop(self, event: tk.Event) -> None:
@@ -3394,10 +3523,10 @@ class App:
     def _move_crop(
         self, dx: float, dy: float, start: tuple[float, float] | None = None
     ) -> None:
-        if self._crop_cover is None or self.cover_original_var.get():
+        if self._crop_cover is None:
             return
         frame = images.preview_size(self.format_var.get(), self._crop_width)
-        picture = self._crop_cover[6][1]
+        picture = self._crop_cover[-1][1]
         focus = start or self._current_focus()
         room = (picture[0] - frame[0], picture[1] - frame[1])
         self._crop_focus = (
@@ -3414,8 +3543,7 @@ class App:
         return self._crop_focus or images.CROP_FOCUS.get(self._crop_band(), images.CROP_FOCUS["center"])
 
     def _crop_band(self) -> str:
-        """Keeping the cover leaves no band to choose: the frame is the whole picture."""
-        return "center" if self.cover_original_var.get() else self.crop_var.get() or "center"
+        return self.crop_var.get() or "center"
 
     def _wheel_crop(self, event: tk.Event, factor: float | None = None) -> str:
         """The wheel enlarges the cover, and stops there: the picture stands in sections
@@ -3450,8 +3578,6 @@ class App:
         self._set_crop_zoom(percent / 100)
 
     def _set_crop_zoom(self, value: float) -> None:
-        if self.cover_original_var.get():
-            return
         zoom = images.clamp_zoom(value)
         if abs(zoom - self._crop_zoom_value) < 0.005:
             self._show_crop_zoom()
@@ -3463,6 +3589,22 @@ class App:
         if self._crop_redraw is not None:
             self.root.after_cancel(self._crop_redraw)
         self._crop_redraw = self.root.after(120, self._show_crop)
+
+    def _show_crop_aspect(self) -> None:
+        """The shape as the row writes it: a percentage of the width the fit chose."""
+        self.crop_aspect_var.set(f"{round(self._crop_aspect_value * 100)}%")
+
+    def _step_crop_aspect(self, notches: int) -> None:
+        self._set_crop_aspect(self._crop_aspect_value + notches * images.ASPECT_STEP)
+
+    def _set_crop_aspect(self, value: float) -> None:
+        aspect = images.clamp_aspect(value)
+        if abs(aspect - self._crop_aspect_value) < 0.005:
+            self._show_crop_aspect()
+            return
+        self._crop_aspect_value = aspect
+        self._show_crop_aspect()
+        self._show_crop()
 
     def _show_cover_tools(self) -> None:
         """Only a grey Lunii card is redrawn in three tones, so only for it are the
@@ -3487,25 +3629,25 @@ class App:
         """
         if self._own_pack_cover:
             self.original_frame.pack(anchor="w")
+            self.cover_audio_original_box.grid()
         else:
             self.original_frame.pack_forget()
+            self.cover_audio_original_box.grid_remove()
+        self._show_announce()
         self._show_crop_knobs()
 
     def _show_crop_knobs(self) -> None:
-        """Keeping the cover as the pack carries it leaves the knobs nothing to change.
+        """Keeping the cover decides which picture the cards get, not how it is framed.
 
-        The lettering goes with them: a number stamped over a picture we were asked to
-        leave as it is would undo the keeping, so the tick follows the cover — off while
-        it is kept, back to what the box was told when it is cropped again.
+        The frame's knobs stay live: a picture drawn for one player's screen still has to
+        be moved, enlarged and reshaped onto another's, whatever picture stands under
+        them. The cover models and the lettering are shut with the tick - redrawing a
+        picture, or stamping a number over it, would undo the keeping. The lettering goes
+        back to what the box was told when the cover is cropped again.
         """
         keeping = self.cover_original_var.get()
         state = ["disabled"] if keeping else ["!disabled"]
         for widget in (
-            self.crop_zoom_out,
-            self.crop_zoom_box,
-            self.crop_zoom_in,
-            self.contrast_box,
-            self.luminosity_box,
             self.ai_cover_button,
             self.cover_back_button,
             self.cover_next_button,
@@ -3542,6 +3684,7 @@ class App:
                 self._crop_focus,
                 float(self.options["card_contrast"]),
                 float(self.options["card_luminosity"]),
+                self._crop_aspect_value,
             )
         except images.ImageError as exc:
             self._append(f"ERROR: {exc}")
@@ -3803,9 +3946,7 @@ class App:
         drop = ",".join(str(number) for number in dropped) if dropped else None
         given, found = self._cover_request(cover)
         keeping = self.cover_original_var.get()
-        crop, zoom, focus = (
-            ("center", 1.0, None) if keeping else (self._crop_band(), self._crop_zoom_value, self._crop_focus)
-        )
+        crop, zoom, focus, aspect = self._crop_band(), self._crop_zoom_value, self._crop_focus, self._crop_aspect_value
         self._append(
             "$ "
             + " ".join(
@@ -3822,6 +3963,7 @@ class App:
                     crop=crop,
                     zoom=zoom,
                     focus=focus,
+                    aspect=aspect,
                     negative=self.negative_var.get(),
                     captions=self.captions_wanted(),
                     install=card,
@@ -3848,6 +3990,7 @@ class App:
                 crop,
                 zoom,
                 focus,
+                aspect,
                 self.negative_var.get(),
                 self.captions_wanted(),
                 card,
@@ -3929,6 +4072,7 @@ class App:
                 crop=self.crop_var.get() or "center",
                 zoom=self._crop_zoom_value,
                 focus=self._crop_focus,
+                aspect=self._crop_aspect_value,
                 cover=given,
                 find_cover=found,
                 negative=self.negative_var.get(),
@@ -4058,6 +4202,7 @@ class App:
                 job.crop,
                 job.zoom,
                 job.focus,
+                job.aspect,
                 job.negative,
                 job.captions,
                 card,
@@ -4161,18 +4306,15 @@ class App:
         except tts.TtsError as exc:
             log.error("%s", exc)
             return
-        changed = False
-        if built and not python:
-            # The app built its own Python: the next run has to be told which one.
-            self.options["python"] = str(built)
-            changed = True
+        # The interpreter the app built is not written into the Python option: that box
+        # is the base a person chose for the app to build with, and every engine the app
+        # built lives in an environment the app can find by itself. Recording it there
+        # is what handed the speech environment to the cover install as its base.
         version = tts.package_version(engine, built) if built else None
         if version:
             # The options page names the version it found, and this is the only moment
             # the app knows which one it put there itself.
             self.options["tts_versions"][engine] = version
-            changed = True
-        if changed:
             settings.save(self.options)
 
     def _book_language(self, source: Path, announce: Announce) -> str:
@@ -4205,6 +4347,7 @@ class App:
         crop: str,
         zoom: float = 1.0,
         focus: tuple[float, float] | None = None,
+        aspect: float = 1.0,
         negative: bool = False,
         captions: bool = False,
         card: Path | None = None,
@@ -4235,6 +4378,7 @@ class App:
                         crop,
                         zoom=zoom,
                         focus=focus,
+                        aspect=aspect,
                         negative=negative,
                         captions=captions,
                         install=card,
@@ -4344,6 +4488,9 @@ class App:
             self._auto_cover = path
             self._own_cover = Path(path) if own else None
             self.cover_var.set(path)
+            # The answer arrives on its own thread, after the frame was drawn for the box
+            # as it stood then: the picture the lookup brought back is drawn now.
+            self._show_crop()
             self._append(self.t("cover_found"))
             if asked == "link" and then is not None:
                 # The run that waited for this picture goes on now that it is a file.
@@ -4352,6 +4499,7 @@ class App:
             # A link that gave no picture is not a cover: the box is left empty rather
             # than holding something every later reader of it would have to reject.
             self.cover_var.set("")
+            self._show_crop()
             self._append(self.t("cover_link_failed"))
         else:
             self._append(self.t("cover_none"))
@@ -4973,7 +5121,7 @@ class CardStories:
         """A pack from the disk, written onto the card. A pack for the other machine is refused."""
         if not self._card_ready():
             return
-        path = self.app._browse("stories_send", "", "file")
+        path = self.app._browse("stories_send", "", "file", first=("input_dir",))
         if not path:
             return
         pack = Path(path)
@@ -5189,7 +5337,11 @@ class Options(Settings):
         engine.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(14, 0))
         engine.columnconfigure(1, weight=1)
         self.python_box = ttk.Entry(engine, width=28)
-        self.python_box.insert(0, app.options["python"] or "")
+        # A path an older version wrote here is one of the app's own environments, not a
+        # Python the user chose. It is no base for anything, and leaving it in the box
+        # would have the next install asked for it.
+        saved = app.options["python"] or ""
+        self.python_box.insert(0, "" if tts._own(saved) else saved)
         self._row(engine, "opt_python", 0, self.python_box)
         self.engine_state = ttk.Label(engine, text="")
         self.engine_state.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
@@ -5404,10 +5556,6 @@ class Options(Settings):
             self._show_cover_state()
             return
         if kind == "installed":
-            built = self.app.options.get("python") or ""
-            if built and self.python_box.get().strip() != built:
-                self.python_box.delete(0, "end")
-                self.python_box.insert(0, built)
             self._show_engines()
             return
         if kind != "engine":

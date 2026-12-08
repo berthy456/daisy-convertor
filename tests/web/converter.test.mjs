@@ -17,11 +17,11 @@ const { buildDaisyZip } = await import("../../web/daisy2.js");
 const { buildNodes, normalizeFileName, slugify, storyDirName, storyUuid } = await import("../../web/telmi.js");
 const { mp3Frames, trimFrames } = await import("../../web/mp3.js");
 const { findStoryCover } = await import("../../web/story.js");
-const { cardWords } = await import("../../web/cover.js");
+const { cardWords, screen } = await import("../../web/cover.js");
 const { lettered, scriptHere } = await import("../../web/fonts.js");
 const { chapterWords } = await import("../../web/i18n.js");
 
-const { installCanvasStub } = await import("./canvas-stub.mjs");
+const { DRAWS, installCanvasStub } = await import("./canvas-stub.mjs");
 
 installCanvasStub();
 
@@ -864,6 +864,38 @@ test("a card with no picture of its own is drawn as it was before", async () => 
 
 test("dropping a part leaves every other card on its own picture", async () => {
   assert.deepEqual(await groundsOf(carriedPictures(await gonStory()), { carried: true, drop: [2] }), ["0", "2", "3", "4", "5"]);
+});
+
+/** The size every card was drawn at, with every picture read as `size`. */
+async function cardsAt(size, entries, options = {}) {
+  const decode = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = () => Promise.resolve({ ...size, close: () => {} });
+  DRAWS.length = 0;
+  try {
+    await buildStoryFiles(entries, await silence(), () => {}, { cut: "chapter", ...options });
+  } finally {
+    globalThis.createImageBitmap = decode;
+  }
+  const scene = screen(options.player ?? "telmi")[0];
+  return DRAWS.filter((draw) => draw.args[3] === scene[0]).map((draw) => draw.args.slice(3));
+}
+
+test("a ground drawn for another player's screen fills this one instead of losing its edges", async () => {
+  const carried = carriedPictures(await gonStory());
+
+  assert.deepEqual(
+    await cardsAt({ width: 640, height: 480 }, carried, { carried: true, player: "flam" }),
+    Array.from({ length: 12 }, () => [320, 212]),
+    "a Telmi ground onto a Flam screen is stretched, not cut",
+  );
+  assert.deepEqual(
+    await cardsAt({ width: 640, height: 480 }, carried, { carried: true, player: "lunii" }),
+    Array.from({ length: 12 }, () => [320, 240]),
+    "two screens of the same shape need nothing special",
+  );
+  for (const [, height] of await cardsAt({ width: 600, height: 400 }, carried, { carried: true, player: "flam" })) {
+    assert.ok(height > 212, "a book's photograph is still cut to the frame rather than distorted");
+  }
 });
 
 /** The story the page wrote, each card playing the opening of the part behind it. */

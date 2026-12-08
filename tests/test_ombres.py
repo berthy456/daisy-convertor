@@ -29,9 +29,14 @@ def book(*images: Path | None) -> Book:
 
 @pytest.fixture(autouse=True)
 def data_dir(tmp_path, monkeypatch) -> Path:
-    """Nothing here touches the machine's real data folder."""
+    """Nothing here touches the machine's real data folder or its real settings."""
     monkeypatch.setattr(settings, "data_dir", lambda: tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
     return tmp_path
+
+
+# A machine's own Python: the base an environment of the app's own is built from.
+MACHINE = "/usr/bin/python3"
 
 
 def test_the_values_start_at_the_ones_the_snapshot_was_checked_on() -> None:
@@ -170,24 +175,32 @@ def test_each_cover_tried_from_one_crop_is_kept_under_its_own_name(tmp_path) -> 
 
 def test_the_cover_environment_is_not_built_from_a_speech_one(monkeypatch, tmp_path) -> None:
     """The cover models get an environment of their own. The interpreter the app built
-    for a speech engine, which the window keeps in the options, is not the Python this
-    one is built from."""
+    for a speech engine - which the options still hold after an install - is not the
+    Python this one is built from, and the answer about whether an install is possible
+    is given with the Python the install would actually use."""
     started: list[list[str]] = []
-    speech = tmp_path / "piper"
+    speech = settings.speech_env(tts.PIPER)
+    (speech / "bin").mkdir(parents=True)
+    (speech / "bin" / "python").symlink_to(MACHINE)
 
     def fake_run(argv, **kwargs):
         started.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        return subprocess.CompletedProcess(argv, 0, "3.13\n", "")
 
-    monkeypatch.setattr(tts.settings, "speech_env", lambda engine: speech)
     monkeypatch.setattr(tts.subprocess, "run", fake_run)
     monkeypatch.setattr(tts, "_stream", lambda exe, args, label: started.append([exe, *args]))
-    monkeypatch.setattr(tts, "_bounded", lambda python, maximum: "/usr/bin/python3")
+    monkeypatch.setattr(tts, "_names", lambda: [MACHINE])
     monkeypatch.setattr(ombres, "models", lambda: tmp_path / "models")
+    tts._answers.clear()
 
-    exe = ombres.install(str(speech / "bin/python"))
+    named = str(speech / "bin/python")
+    assert tts._bounded(named, ombres.MAX_PYTHON) == MACHINE, "the speech environment is not a base, the machine's is"
+    assert ombres.has_python(named) is True, "so the page says yes because of the machine, not because of it"
 
-    assert started[0] == ["/usr/bin/python3", "-m", "venv", str(ombres.env())]
+    exe = ombres.install(named)
+
+    built = [argv for argv in started if "venv" in argv]
+    assert built == [[MACHINE, "-m", "venv", str(ombres.env())]], "the environment is built from the machine's Python"
     assert exe == str(ombres.env() / "bin/python")
 
 
@@ -208,6 +221,15 @@ def test_the_command_line_installs_the_cover_tools_without_a_pack(monkeypatch) -
     monkeypatch.setattr(ombres, "install", lambda python=None: asked.append(python) or "python")
     assert main(["--install-cover"]) == 0
     assert asked == [None]
+
+
+def test_the_cover_install_takes_the_run_s_python_as_its_base(monkeypatch) -> None:
+    """One Python is the base of every environment the app builds, so the one named for
+    the speech engines is the base the cover tools are built from too."""
+    asked: list = []
+    monkeypatch.setattr(ombres, "install", lambda python=None: asked.append(python) or "python")
+    assert main(["--install-cover", "--tts-python", "/opt/python"]) == 0
+    assert asked == ["/opt/python"]
 
 
 def test_a_cover_install_that_fails_says_why(monkeypatch, caplog) -> None:

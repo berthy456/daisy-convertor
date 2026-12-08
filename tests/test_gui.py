@@ -144,6 +144,11 @@ def _bar_items(app: gui.App, kind: str) -> list[int]:
     return [item for item in app.bar.find_all() if app.bar.type(item) == kind]
 
 
+def _bar_card(app: gui.App) -> int:
+    """The bar's own card: the polygon the whole bar opens the release with."""
+    return next(item for item in _bar_items(app, "polygon") if "link" in app.bar.gettags(item))
+
+
 def _walk(widget: tk.Widget) -> list[tk.Widget]:
     """Every widget under `widget`, the window itself included."""
     seen, pending = [], [widget]
@@ -209,7 +214,7 @@ def test_the_window_draws_its_own_bar(app: gui.App) -> None:
     kinds = [bar.type(item) for item in bar.find_all()]
     assert kinds.count("polygon") == 1 + len(_controls(app)), "the card and its control boxes"
     assert kinds.count("image") == 1, "the mark"
-    card = next(item for item in _bar_items(app, "polygon") if not bar.gettags(item))
+    card = _bar_card(app)
     assert bar.itemcget(card, "smooth") == "true", "the card is rounded, not squared"
     assert {bar.itemcget(item, "text") for item in _bar_items(app, "text")} == {
         app.t("app_title"),
@@ -236,7 +241,7 @@ def test_the_headline_stands_under_the_name(app: gui.App) -> None:
     assert app._labels["app_headline"] is bar.headline
     title = bar.bbox(bar._words["title"])
     assert bar.headline.winfo_y() > title[3], "the description is the line under the name"
-    card = next(item for item in _bar_items(app, "polygon") if not bar.gettags(item))
+    card = _bar_card(app)
     _, _, _, bottom = bar.bbox(card)
     assert bar.headline.winfo_y() + bar.headline.winfo_height() <= bottom, "and inside the card"
     said = [w for w in _walk(app.root) if isinstance(w, ttk.Label) and w.cget("text") == app.t("app_headline")]
@@ -248,7 +253,7 @@ def test_the_bar_card_holds_its_mark(app: gui.App) -> None:
     a mark spilling past the card's rounded edge reads as a drawing error."""
     app.root.update()
     bar = app.bar
-    card = next(item for item in _bar_items(app, "polygon") if not bar.gettags(item))
+    card = _bar_card(app)
     mark = next(item for item in _bar_items(app, "image"))
     _, top, _, bottom = bar.bbox(mark)
     _, card_top, _, card_bottom = bar.bbox(card)
@@ -278,7 +283,7 @@ def test_the_two_title_lines_stand_level_with_the_mark(app: gui.App) -> None:
     the mark beside them, not crowded under the card's top edge."""
     app.root.update()
     bar = app.bar
-    card = next(item for item in _bar_items(app, "polygon") if not bar.gettags(item))
+    card = _bar_card(app)
     _, card_top, _, card_bottom = bar.bbox(card)
     name = bar.bbox(bar._words["title"])
     above = name[1] - card_top
@@ -288,7 +293,8 @@ def test_the_two_title_lines_stand_level_with_the_mark(app: gui.App) -> None:
 
 
 def test_the_banner_is_a_link_to_the_release_it_versions(app: gui.App, monkeypatch) -> None:
-    """The name and the version beside it are the release page they came from."""
+    """The whole band - the card, the mark, the name and the version - is the release page
+    they came from, and nothing about it is spelled out with a line under the words."""
     opened: list[str] = []
     monkeypatch.setattr(gui, "open_url", opened.append)
     app.root.update()
@@ -297,7 +303,10 @@ def test_the_banner_is_a_link_to_the_release_it_versions(app: gui.App, monkeypat
     name = items[app.t("app_title")]
     version = items[gui.__version__]
     assert "link" in bar.gettags(name) and "link" in bar.gettags(version), "both words are links"
-    assert bar.itemcget(name, "underline"), "the name reads as one"
+    assert "link" in bar.gettags(_bar_card(app)), "the card behind them is one too"
+    assert "link" in bar.gettags(next(item for item in _bar_items(app, "image"))), "and the mark beside them"
+    assert not bar.name_font.actual("underline"), "the name's font draws no line under its letters"
+    assert int(bar.itemcget(name, "underline")) <= 0, "and the words ask for none of their own"
 
     x, y = (int(value) for value in bar.coords(name))
     bar.event_generate("<Enter>", x=x, y=y)
@@ -307,6 +316,31 @@ def test_the_banner_is_a_link_to_the_release_it_versions(app: gui.App, monkeypat
     bar.event_generate("<ButtonRelease-1>", x=x, y=y)
     app.root.update()
     assert opened == [gui.RELEASE_URL]
+
+
+def test_a_button_on_the_band_is_not_the_release_link(app: gui.App, monkeypatch) -> None:
+    """The card under the band's own buttons is the link: a button's release stops there,
+    or closing the window would open the release page with it."""
+    opened: list[str] = []
+    asked: list[str] = []
+    monkeypatch.setattr(gui, "open_url", opened.append)
+    monkeypatch.setattr(gui, "system_bar_kept", lambda: False)
+    monkeypatch.setattr(app, "bar_action", asked.append)
+    app.set_frameless(True)
+    try:
+        app.root.update()
+        bar = app.bar
+        boxes = _bar_boxes(app)
+        assert "close" in boxes, "the frameless window drew its own buttons"
+        x = int(boxes["close"] + gui.BAR_BUTTON / 2)
+        y = bar.winfo_height() // 2
+        bar.event_generate("<ButtonPress-1>", x=x, y=y)
+        bar.event_generate("<ButtonRelease-1>", x=x, y=y)
+        app.root.update()
+        assert asked == ["close"], "the button did its own job"
+        assert opened == [], "and the release page stayed where it was"
+    finally:
+        app.set_frameless(False)
 
 
 def test_holding_the_banner_moves_the_window_instead(app: gui.App, monkeypatch) -> None:
@@ -578,7 +612,7 @@ def test_the_machine_is_picked_under_the_book(app: gui.App) -> None:
 def test_the_output_folder_is_set_with_the_other_options(app: gui.App, tmp_path: Path, monkeypatch) -> None:
     stories = tmp_path / "stories"
     stories.mkdir()
-    monkeypatch.setattr(app, "_browse", lambda *_: str(stories))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(stories))
     page = gui.Options(app)
     _probed(page)
     page._pick_folder(page.output_box)
@@ -870,8 +904,34 @@ def test_the_window_offers_to_keep_a_cover_only_for_a_pack_that_carries_one(
     app: gui.App, tmp_path: Path, monkeypatch
 ) -> None:
     assert app.original_frame.winfo_manager() == "", "nothing was read from any pack yet"
+    app.root.update()
+    assert not app.cover_audio_original_box.winfo_ismapped(), "nor the tick for its sound"
     _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
     assert app.original_frame.winfo_manager() == "pack"
+    app.root.update()
+    assert app.cover_audio_original_box.winfo_ismapped(), "both ticks appear once a pack is known to carry its own"
+
+
+def test_keeping_the_chapter_sounds_greys_out_the_card_audio(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    """A chapter that keeps the recording it was made with leaves the card nothing to say
+    before it: the box that chooses what a card says is greyed with the tick on, and comes
+    back when the tick is taken off."""
+    _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
+    assert "disabled" not in app.announce_box.state(), "the box answers while nothing is kept"
+
+    app.cover_audio_original_var.set(True)
+    app._pick_cover_audio_original()
+    assert "disabled" in app.announce_box.state(), "keeping the sound takes the choice away"
+    assert "disabled" in app.announce_try_button.state(), "and there is nothing left to hear"
+    assert str(app._labels["opt_announce"].cget("foreground")) == gui.MUTED, "the words say so too"
+
+    app.cover_audio_original_var.set(False)
+    app._pick_cover_audio_original()
+    assert "disabled" not in app.announce_box.state(), "taking the tick off gives the choice back"
+    assert "disabled" not in app.announce_try_button.state()
+    assert str(app._labels["opt_announce"].cget("foreground")) == gui.INK
 
 
 def test_keeping_the_cover_asks_the_converter_for_no_picture_at_all(
@@ -908,18 +968,30 @@ def test_keeping_the_cover_puts_the_pack_s_own_picture_back_in_the_box(
     assert app._own_cover == taken
 
 
-def test_keeping_the_cover_leaves_the_crop_knobs_nothing_to_change(
+def test_keeping_the_cover_leaves_the_frame_knobs_live(
     app: gui.App, tmp_path: Path, monkeypatch
 ) -> None:
+    """Keeping the cover says which picture the cards get, not how it is fitted out: the
+    picture a pack carries was drawn for another player's screen, and reshaping it onto
+    this one is exactly what the tick cannot do for you."""
     _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
     app.cover_original_var.set(True)
     app._pick_cover_original()
 
     for widget in (app.crop_zoom_box, app.crop_zoom_in, app.crop_zoom_out, app.contrast_box, app.luminosity_box):
-        assert "disabled" in widget.state()
+        assert "disabled" not in widget.state()
+    for widget in (app.ai_cover_button, app.cover_back_button, app.cover_next_button, app.ai_advanced_button):
+        assert "disabled" in widget.state(), "a redrawn cover is not one the pack carries"
+    assert "disabled" in app.osd_box.state(), "lettering over a kept cover would undo the keeping"
+
+    app._set_crop_zoom(1.5)
+    assert app._crop_zoom_value == 1.5, "the zoom still answers while the cover is kept"
+    app._step_crop_aspect(-1)
+    assert app._crop_aspect_value < 1.0, "the shape still answers while the cover is kept"
+
     app.cover_original_var.set(False)
     app._pick_cover_original()
-    for widget in (app.crop_zoom_box, app.contrast_box):
+    for widget in (app.crop_zoom_box, app.contrast_box, app.osd_box, app.ai_cover_button):
         assert "disabled" not in widget.state()
 
 
@@ -997,8 +1069,17 @@ def test_a_search_link_is_handed_to_the_desktop_s_own_opener(monkeypatch) -> Non
     False, so a machine whose opener answers to another name opens nothing and says
     nothing."""
     started: list[list[str]] = []
+
+    class Opened:
+        returncode = 0
+        stderr = b""
+
+    def run(args, **_flags):
+        started.append(list(args))
+        return Opened()
+
     monkeypatch.setattr(gui.sys, "platform", "linux")
-    monkeypatch.setattr(gui.subprocess, "Popen", lambda args, **flags: started.append(list(args)))
+    monkeypatch.setattr(gui.subprocess, "run", run)
 
     assert gui.open_url("https://duckduckgo.com/?q=x") is True
     assert started == [["xdg-open", "https://duckduckgo.com/?q=x"]]
@@ -1008,14 +1089,31 @@ def test_a_machine_with_no_opener_falls_back_to_webbrowser(monkeypatch) -> None:
     monkeypatch.setattr(gui.sys, "platform", "linux")
 
     def refuse(_args, **_flags):
-        raise OSError("no xdg-open")
+        raise FileNotFoundError("no xdg-open")
 
     opened: list[str] = []
-    monkeypatch.setattr(gui.subprocess, "Popen", refuse)
+    monkeypatch.setattr(gui.subprocess, "run", refuse)
     monkeypatch.setattr(gui.webbrowser, "open", lambda url: opened.append(url) or True)
 
     assert gui.open_url("https://example.org") is True
     assert opened == ["https://example.org"]
+
+
+def test_an_opener_that_finds_no_browser_says_so(monkeypatch, caplog) -> None:
+    """`xdg-open` is on most Linux machines and still opens nothing where no browser is
+    registered for it: the window has to say that, not report a link that opened."""
+
+    class Refused:
+        returncode = 2
+        stderr = b"xdg-open: no method available for opening 'https://example.org'\n"
+
+    monkeypatch.setattr(gui.sys, "platform", "linux")
+    monkeypatch.setattr(gui.subprocess, "run", lambda _args, **_flags: Refused())
+    monkeypatch.setattr(gui.webbrowser, "open", lambda _url: False)
+
+    with caplog.at_level(logging.ERROR):
+        assert gui.open_url("https://example.org") is False
+    assert "no method available" in caplog.text
 
 
 def test_the_search_writes_the_link_it_tried(app: gui.App, monkeypatch) -> None:
@@ -1915,6 +2013,28 @@ def test_a_file_list_opens_in_the_folder_named_in_the_options(app: gui.App, tmp_
     assert app._start_dir() == str(tmp_path)
 
 
+def test_the_pack_list_opens_in_the_stories_folder_whatever_was_opened_last(
+    app: gui.App, tmp_path, monkeypatch
+) -> None:
+    """A pack opened from elsewhere once does not move the window's own stories away:
+    the list that opens a pack asks for the Stories folder before the folder it last ended
+    in, while every other list still opens where the user was last looking."""
+    stories = tmp_path / "stories"
+    stories.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    app.options["input_dir"] = str(stories)
+    app.options["last_dir"] = str(elsewhere)
+
+    assert app._start_dir(first=("input_dir",)) == str(stories), "the pack list opens on the Stories folder"
+    assert app._start_dir() == str(elsewhere), "every other list opens where the last one ended"
+
+    asked: list[tuple[str, ...]] = []
+    monkeypatch.setattr(app, "_browse", lambda *_args, **kwargs: asked.append(kwargs.get("first", ())) or "")
+    app._pick_pack_file()
+    assert asked == [("input_dir",)], "and opening a pack is the one list that asks for it"
+
+
 def test_the_options_page_asks_for_the_folder_it_does_not_have(app: gui.App, tmp_path) -> None:
     """An empty box is a question, so the page asks it instead of describing what it
     does with an empty one."""
@@ -2097,7 +2217,7 @@ def test_an_install_records_the_version_of_the_engine_it_installed(app: gui.App,
     monkeypatch.setattr(gui.settings, "save", lambda options: saved.append(dict(options)))
     app.options["python"] = None
     app._install_answers(gui.tts.PIPER, "fr", "installing piper")
-    assert app.options["python"] == "/opt/venv/bin/python"
+    assert app.options["python"] is None, "the environment the app built is not written into the Python option"
     assert app.options["tts_versions"] == {"piper": "1.4.2"}
     assert saved and saved[-1]["tts_versions"] == {"piper": "1.4.2"}, "the version is written to the settings file"
 
@@ -2117,11 +2237,25 @@ def test_the_options_page_installs_the_engine_its_button_names(app: gui.App, mon
 
     for _ in range(300):
         page.grid.update()
-        if installed and page.python_box.get() == "/opt/venv/bin/python":
+        if installed:
             break
         time.sleep(0.01)
     assert installed == [gui.tts.CHATTERBOX]
-    assert page.python_box.get() == "/opt/venv/bin/python", "the Python the app built is written back"
+    assert page.python_box.get() == "", "the box keeps the person's own answer: an environment the app built is not one"
+    page.top.destroy()
+
+
+def test_the_options_page_does_not_offer_its_own_environment_as_a_python(
+    app: gui.App, tmp_path, monkeypatch
+) -> None:
+    """A path an older version wrote into the Python option is one of the app's own
+    environments. It is no base for the next install, and leaving it in the box asks the
+    cover tools to be built from a voice's environment."""
+    monkeypatch.setattr(gui.settings, "data_dir", lambda: tmp_path)
+    app.options["python"] = str(gui.settings.cover_env() / "bin/python")
+    page = gui.Options(app)
+    _probed(page)
+    assert page.python_box.get() == "", "the app's own environment is not shown as a Python to build with"
     page.top.destroy()
 
 
@@ -2345,17 +2479,21 @@ def test_picking_an_engine_the_machine_lacks_asks_to_install_it(app: gui.App, mo
     assert installed[0][2], "the language in use is named, so its voice downloads first"
 
 
-def test_an_install_with_no_python_named_records_the_one_the_app_built(app: gui.App, monkeypatch) -> None:
+def test_an_install_leaves_the_python_option_to_the_person(app: gui.App, monkeypatch) -> None:
+    """The interpreter an install built is not written into the Python option. That value
+    is the base of every environment the app builds - the cover tools' among them - and
+    an environment the app made for one voice is not a base for another."""
     monkeypatch.setattr(gui.tts, "available", lambda name, python=None: False)
     monkeypatch.setattr(gui.tts, "install_engine", lambda engine, python=None, lang=None: "/opt/venv/bin/python")
+    monkeypatch.setattr(gui.tts, "package_version", lambda name, python=None: "1.4.2")
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, text: True)
     app.options["tts"] = "auto"
     app.options["python"] = None
     app.speech.engine_box.set(app.engine_name(gui.tts.PIPER))
     app.speech._choose_engine()
 
-    _settled_window(app, lambda: app.options.get("python"), "the install never reported its Python")
-    assert app.options["python"] == "/opt/venv/bin/python"
+    _settled_window(app, lambda: app.options.get("tts_versions"), "the install never reported anything")
+    assert app.options["python"] is None, "the app's own environment is not recorded as a base"
 
 
 def test_declining_the_install_leaves_the_engine_chosen(app: gui.App, monkeypatch) -> None:
@@ -3999,7 +4137,7 @@ def test_the_ticked_stories_are_the_ones_saved(app: gui.App, monkeypatch, tmp_pa
     page = _stories_window(app, monkeypatch, tmp_path, machine)
     written: list[str] = []
     monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
 
     page._toggle(1)
     assert page.rows.item(page.rows.get_children()[1], "values")[0] == "☐"
@@ -4017,7 +4155,7 @@ def test_saving_no_story_says_so(app: gui.App, monkeypatch, tmp_path, machine: s
     page = _stories_window(app, monkeypatch, tmp_path, machine)
     written: list[str] = []
     monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
 
     page._toggle(0)
     page._toggle(1)
@@ -4033,7 +4171,7 @@ def test_backing_up_the_whole_card_is_asked_first(app: gui.App, monkeypatch, tmp
     asked: list[tuple[str, str]] = []
     written: list[str] = []
     monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: asked.append((title, body)) or False)
 
     page._backup_all()
@@ -4061,7 +4199,7 @@ def test_a_story_that_cannot_be_read_does_not_stop_the_others(
         return Path("p.pk")
 
     monkeypatch.setattr(module, "backup", half)
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: True)
     page._backup_all()
     _settled(app, page.send_button)
@@ -4080,7 +4218,7 @@ def test_a_pack_written_for_the_other_machine_is_refused(
     pack = _card_pack(tmp_path / f"story.{other}.pk", other)
     sent: list[Path] = []
     monkeypatch.setattr(module, "install", lambda p, _device, _card: sent.append(p) or Path("SENT"))
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(pack))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(pack))
 
     page._send()
     assert sent == [], "the card was never written to"
@@ -4098,7 +4236,7 @@ def test_a_pack_the_card_can_take_goes_onto_it(
     sent: list[tuple[Path, object, Path]] = []
     monkeypatch.setattr(module, "install", lambda p, device, card: sent.append((p, device, card)) or Path("SENT"))
     monkeypatch.setattr(module, "read_mdf" if machine == "flam" else "read_md", lambda _path: "KEYS")
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(pack))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(pack))
 
     page._send()
     _settled(app, page.send_button)
@@ -4114,7 +4252,7 @@ def test_a_card_pulled_out_while_the_window_is_open_is_said_so(
     module = gui.CARD_DEVICES[machine]
     page = _stories_window(app, monkeypatch, tmp_path, machine)
     monkeypatch.setattr(module, "find_mounts", lambda: [])
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / "backup"))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
     page._save()
     assert not page.rows.get_children(), "the list was read again and found nothing"
     assert f"ERROR: {app.t(f'{machine}_not_mounted')}" in app.log_view.get("1.0", "end")
@@ -4334,14 +4472,16 @@ def test_the_card_s_words_are_greyed_for_the_card_that_draws_the_number_alone(ap
 
 
 def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
-    """The choice is made on the picture, so what changes it sits next to it: the two
-    things a drag cannot do, how far in and how far apart the greys are."""
+    """The choice is made on the picture, so what changes it sits next to it: the three
+    things a drag cannot do, how far in, how wide, and how far apart the greys are."""
     app.root.update()
     frame, side = app.crop_frame, app.crop_side
     gap = side.winfo_x() - (frame.winfo_x() + frame.winfo_width())
     assert 0 <= gap <= 24, "the knobs stand next to the frame, not in the next column over"
     assert side.winfo_y() == frame.winfo_y(), "the top of the frame is where they start"
     assert app.crop_zoom_in.master.master is side, "the zoom stands on it"
+    assert app.crop_aspect_in.master.master is side, "and the shape row on its own line under it"
+    assert app.crop_aspect_in.winfo_rooty() > app.crop_zoom_in.winfo_rooty()
     assert app.contrast_box.master.master.master is side, "and the contrast too"
     assert app.luminosity_box.master.master is app.contrast_box.master.master, (
         "the luminosity stands on the same line as the contrast"
@@ -4353,6 +4493,8 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
     assert beside == {
         app.crop_zoom_out,
         app.crop_zoom_in,
+        app.crop_aspect_out,
+        app.crop_aspect_in,
         app.osd_box,
         app.cover_search_button,
         app.negative_box,
@@ -4361,10 +4503,12 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
         app.cover_next_button,
         app.ai_advanced_button,
         app.cover_original_box,
-        app.cover_audio_original_box,
-    }, "the two keep-the-original ticks, the two zoom steps, the OSD tick, the search the two " \
-       "words feed, the inversion and the cover tools stand there"
+    }, "the keep-the-pictures tick, the two zoom steps, the two shape steps, the OSD tick, " \
+       "the search the two words feed, the inversion and the cover tools stand there"
     assert app.cover_search_button.master.master is side, "the words and their button stand on the same column"
+    assert app.cover_audio_original_box.master is app.audio_card.head, (
+        "the keep-the-sounds tick moved to the card whose answer it empties"
+    )
 
 
 def test_the_window_asks_about_the_audio_the_screen_and_the_parts_in_three_cards(app: gui.App) -> None:
@@ -4712,6 +4856,42 @@ def test_the_card_is_lettered_on_two_lines(app: gui.App) -> None:
     app._choose_card_title()
     assert app.options["card_total"] is False
     assert app.options["card_title"] is False
+
+
+def test_the_chapter_name_can_be_lettered_twice_as_big(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    """The tick beside the Display text boxes doubles the name, on the card and on the
+    preview, and it is only live while the card letters a name at all."""
+    assert app.card_title_big_box.master is app.osd_card.body, "it stands with the boxes it sizes"
+    assert not app.card_title_big_var.get(), "a card letters its name at the size of its own words by default"
+
+    app.card_title_box.set(app.card_title_names()[0])
+    app._choose_card_title()
+    assert app.card_title_big_box.instate(["disabled"]), "a card lettering no name has no name to enlarge"
+    app.card_title_box.set(app.card_title_names()[1])
+    app._choose_card_title()
+    assert not app.card_title_big_box.instate(["disabled"]), "and the tick answers once there is one"
+
+    monkeypatch.setattr(
+        app,
+        "_cover_lookup",
+        lambda *args: app.events.put(("pack", args[1], 23, "L'Aiguille creuse", "fr")),
+    )
+    (tmp_path / "aiguille.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "aiguille.zip"))
+    app._find_cover()
+    app._drain()
+
+    size = (int(app.crop_frame.cget("width")), int(app.crop_frame.cget("height")))
+    assert app._crop_osd[7] is False, "the preview was drawn at the small lettering"
+
+    app.card_title_big_var.set(True)
+    app._pick_card_title_big()
+    assert app.options["card_title_big"] is True
+    assert app.announce().title_big is True, "and the run is asked for it too"
+    assert app._crop_osd[7] is True, "the preview was redrawn at the bigger lettering"
+    assert app._crop_osd[1] == images.card_title("L'Aiguille creuse", size, True)
 
 
 def test_the_card_can_be_lettered_by_its_number_alone(app: gui.App) -> None:
@@ -5188,6 +5368,48 @@ def test_a_pack_that_is_already_a_story_keeps_what_it_carries(
     assert app.announce().show_osd is False
 
 
+def _drawn_story_folder(root: Path, colour: str) -> StoryPack:
+    """The same story, with pictures a window can draw: one colour per pack, so the cover
+    of one pack is visibly not the cover of the next."""
+    story = root / "story"
+    (story / "images").mkdir(parents=True)
+    cover = story / "cover.png"
+    for picture in (cover, *(story / "images" / f"m{k}.png" for k in range(3))):
+        images.Image.new("RGB", (640, 480), colour).save(picture)
+    return StoryPack(root=story, layout="telmi", cover=cover)
+
+
+def test_opening_a_second_pack_draws_the_cover_that_pack_carries(
+    app: gui.App, three_chapters, tmp_path, monkeypatch
+) -> None:
+    """The preview shows the cover of the pack that was opened. The picture the frame held
+    before belongs to the pack that went away, and is not left on screen for the next one."""
+    def open_this(root: Path, colour: str, name: str) -> None:
+        """Pick a pack the way the window does: drop what the last pack's lookup filled in,
+        then read this one here instead of on the lookup's own thread."""
+        story = _drawn_story_folder(root, colour)
+        monkeypatch.setattr(gui, "open_pack", lambda _path: contextlib.nullcontext(story))
+        app.pack_var.set(str(root / name))
+        app._drop_lookup()
+        app._cover_asked = "pack"
+        app._cover_lookup(root / name, app._cover_job, app._cover_dest(app._cover_job), False)
+        app._drain()
+
+    open_this(tmp_path / "first", "#c0392b", "one.zip")
+    own = app._own_pack_cover
+    assert own is not None, "the cover the pack carries was found"
+    assert app.cover_var.get() == str(own), "and it is the one in the Image box"
+    assert app._crop_cover is not None and app._crop_cover[0] == str(own), "drawn from it"
+    drawn = app._crop_cover[7][0]
+
+    open_this(tmp_path / "second", "#2980b9", "two.zip")
+
+    assert app._own_pack_cover == own, "both packs' copies land on the same name"
+    assert app.cover_var.get() == str(own), "so the Image box reads the same either way"
+    assert app._crop_cover is not None and app._crop_cover[0] == str(own)
+    assert app._crop_cover[7][0] != drawn, "yet the frame was redrawn with the cover this pack carries"
+
+
 def test_a_pack_that_carries_nothing_of_its_own_is_asked_to_make_it(
     app: gui.App, three_chapters, tmp_path
 ) -> None:
@@ -5214,6 +5436,40 @@ def test_the_zoom_and_a_moved_frame_reach_the_conversion(app: gui.App, monkeypat
     app._drain()
     assert seen[0][1]["zoom"] == 2.0
     assert seen[0][1]["focus"] == (0.2, 0.8)
+
+
+def test_the_shape_row_steps_the_cover_wider_and_narrower(app: gui.App, monkeypatch, tmp_path) -> None:
+    """The two buttons reshape the cover against the frame a notch at a time, stop at their
+    two ends, and the number they reach is the one the run is asked for."""
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append(kwargs) or 0)
+    monkeypatch.setattr(gui.settings, "save", lambda options: None)
+
+    app.root.update()
+    assert app.crop_aspect_in.winfo_ismapped(), "the row is on the line that never folds away"
+    assert app.crop_aspect_var.get() == "100%", "it starts on the frame's own shape"
+
+    app.crop_aspect_in.invoke()
+    assert app._crop_aspect_value == pytest.approx(1 + images.ASPECT_STEP), "one notch wider"
+    assert app.crop_aspect_var.get() == "105%", "and the label reads that notch"
+    app.crop_aspect_out.invoke()
+    assert app._crop_aspect_value == pytest.approx(1.0), "the same notch back off it"
+
+    for _ in range(40):
+        app.crop_aspect_in.invoke()
+    assert app._crop_aspect_value == images.MAX_ASPECT, "the row stops at its ceiling"
+    assert app.crop_aspect_var.get() == "200%"
+    for _ in range(60):
+        app.crop_aspect_out.invoke()
+    assert app._crop_aspect_value == images.MIN_ASPECT, "and at its floor"
+    assert app.crop_aspect_var.get() == "50%"
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app._start()
+    app._drain()
+    assert seen[0]["aspect"] == images.MIN_ASPECT, "the number reached is the one the run uses"
 
 
 def test_a_pack_the_window_cannot_open_is_reported(app: gui.App, monkeypatch) -> None:
@@ -5774,13 +6030,13 @@ def test_a_kept_job_runs_with_the_cover_choices_it_was_kept_with(app: gui.App, t
 
 def test_the_jobs_list_is_written_to_a_file_and_read_back(app: gui.App, tmp_path, monkeypatch) -> None:
     _keep_two_jobs(app, tmp_path)
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path))
     app._save_jobs()
     assert (tmp_path / jobs.FILE).is_file()
     assert f"Wrote 2 job(s) to {tmp_path / jobs.FILE}" in app.log_view.get("1.0", "end")
 
     app.jobs = []
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(tmp_path / jobs.FILE))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / jobs.FILE))
     app._import_jobs()
     assert [job.out.name for job in app.jobs] == ["first", "second"]
 
@@ -5797,7 +6053,7 @@ def test_an_empty_jobs_list_is_said_so_before_a_folder_is_asked_for(app: gui.App
 def test_a_file_that_is_not_a_job_list_is_written_in_red(app: gui.App, tmp_path, monkeypatch) -> None:
     broken = tmp_path / jobs.FILE
     broken.write_text("nope", encoding="utf-8")
-    monkeypatch.setattr(app, "_browse", lambda *_args: str(broken))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(broken))
     app._import_jobs()
     assert "ERROR:" in app.log_view.get("1.0", "end")
     assert not app.jobs

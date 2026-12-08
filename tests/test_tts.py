@@ -268,6 +268,26 @@ def test_a_python_the_user_named_is_still_the_one_engines_install_into(tmp_path,
     assert not any("venv" in argv for argv in started), "and no environment of the app's own is built"
 
 
+def test_an_environment_is_known_by_its_folder_not_by_the_python_it_links_to(tmp_path, monkeypatch) -> None:
+    """A venv's `bin/python` is a link to the interpreter it was built from. Telling the
+    app's own environments apart by that resolved interpreter refuses the base as well -
+    the one Python several of them were built from, and the one the options name."""
+    base = tmp_path / "machine" / "python3.13"
+    env = tmp_path / "piper"
+    (env / "bin").mkdir(parents=True)
+    (env / "bin" / "python").symlink_to(base)
+    monkeypatch.setattr(tts.settings, "speech_env", lambda engine: env)
+    monkeypatch.setattr(tts.settings, "cover_env", lambda: tmp_path / "ombres")
+    monkeypatch.setattr(tts, "_names", lambda: [])
+    tts._answers[str(base)] = (3, 13)
+
+    assert tts._own(str(env / "bin" / "python")) is True, "the environment's own interpreter is one of the app's"
+    assert tts._own(str(base)) is False, "the Python it was built from is not"
+    assert tts._python(str(env / "bin" / "python")) is None, "so it is no base for another environment"
+    assert tts._python(str(base)) == str(base), "and the base is still one"
+    assert tts._bounded(str(base), (3, 14)) == str(base), "at the newest Python the cover tools run on, too"
+
+
 def test_a_torch_engine_gets_its_torch_from_the_cpu_index_first(monkeypatch) -> None:
     """On Linux the PyPI torch drags the CUDA libraries and triton with it: over a
     gigabyte, on a machine that is going to speak on the CPU."""
@@ -1175,6 +1195,19 @@ def test_the_card_word_flag_overrides_the_saved_choice(monkeypatch, tmp_path) ->
     assert saved.show_word is False, "the saved choice is used when no flag is given"
     assert worded.show_word is True
     assert bare.show_word is False
+
+
+def test_the_card_title_big_flag_overrides_the_saved_choice(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    settings.save({**settings.DEFAULTS, "card_title_big": True})
+
+    saved = cli.announce_options(cli._parse_args(["pack.zip", "out"]))
+    small = cli.announce_options(cli._parse_args(["pack.zip", "out", "--no-card-title-big"]))
+    assert saved.title_big is True, "the saved choice is used when no flag is given"
+    assert small.title_big is False
+
+    assert "--card-title-big" in cli._announce_flags(saved), "the run says what it changed"
+    assert "--card-title-big" not in cli._announce_flags(small)
 
 
 def test_keeping_the_cover_takes_the_lettering_off_too(monkeypatch, tmp_path) -> None:

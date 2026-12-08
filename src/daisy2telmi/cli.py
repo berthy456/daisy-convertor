@@ -184,6 +184,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "bottom one; what the window's drag leaves, in place of --cover-crop",
     )
     parser.add_argument(
+        "--cover-aspect",
+        type=float,
+        default=1.0,
+        metavar="FACTOR",
+        help=f"widen or narrow the picture against the frame by FACTOR ({images.MIN_ASPECT} to "
+        f"{images.MAX_ASPECT}): 1 is the shape the fit chose, less than 1 leaves the frame's "
+        "band at the sides, more than 1 pushes the picture past them. The window's Aspect "
+        "ratio row steps it by one notch at a time",
+    )
+    parser.add_argument(
         "--ai-cover",
         action="store_true",
         help="redraw the cover with the shadow-and-light models before the cards are drawn: "
@@ -203,9 +213,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--cover-original",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="keep the cover a story pack carries exactly as that pack carries it: no "
-        "crop, no zoom, no contrast or luminosity, and no search for another picture. "
-        "Only a story this tool wrote carries a cover of its own",
+        help="keep the pictures a story pack carries as that pack carries them: no search "
+        "for another picture, and nothing drawn over them. The crop, the zoom, the shape "
+        "and the two greys still apply, to every picture of the pack. Only a story this "
+        "tool wrote carries pictures of its own",
     )
     parser.add_argument(
         "--cover-audio-original",
@@ -291,6 +302,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=None,
         help="draw the part's own name on a second line of each chapter card, as in 'THE WOLF' "
         "(--no-card-title for the number alone)",
+    )
+    speech.add_argument(
+        "--card-title-big",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="letter the part's name on a chapter card at twice the size of the card's opening words "
+        "(--no-card-title-big for that size)",
     )
     speech.add_argument(
         "--card-osd",
@@ -563,6 +581,7 @@ def announce_options(args: argparse.Namespace) -> Announce:
         show_total=saved["card_total"] if args.card_total is None else args.card_total,
         show_word=saved["card_word"] if args.card_word is None else args.card_word,
         show_title=saved["card_title"] if args.card_title is None else args.card_title,
+        title_big=saved["card_title_big"] if args.card_title_big is None else args.card_title_big,
         show_osd=osd,
         number_at=args.card_number_at or saved["card_number_at"],
         title_at=args.card_title_at or saved["card_title_at"],
@@ -747,6 +766,7 @@ def command_line(
     crop: str = "center",
     zoom: float = 1.0,
     focus: tuple[float, float] | None = None,
+    aspect: float = 1.0,
     merge: Path | None = None,
     negative: bool = False,
     captions: bool = False,
@@ -775,6 +795,8 @@ def command_line(
         words += ["--cover-zoom", _factor(zoom)]
     if focus is not None:
         words += ["--cover-focus", _factor(focus[0]), _factor(focus[1])]
+    if aspect != 1.0:
+        words += ["--cover-aspect", _factor(aspect)]
     if cut != "chapter":
         words += ["--cut", cut]
     if captions:
@@ -818,6 +840,7 @@ def _announce_flags(got: Announce) -> list[str]:
         ("card-total", got.show_total, plain.show_total),
         ("card-word", got.show_word, plain.show_word),
         ("card-title", got.show_title, plain.show_title),
+        ("card-title-big", got.title_big, plain.title_big),
         ("card-osd", got.show_osd, plain.show_osd),
     ):
         if value != default:
@@ -865,6 +888,7 @@ def convert(
     find_cover: bool = False,
     zoom: float = 1.0,
     focus: tuple[float, float] | None = None,
+    aspect: float = 1.0,
     merge: Path | None = None,
     negative: bool = False,
     captions: bool = False,
@@ -977,7 +1001,7 @@ def convert(
                 )
                 return 2
             if cover_original:
-                log.info("cover: kept as the pack carries it, uncropped and untouched")
+                log.info("cover: the picture the pack carries, framed as this run was asked to frame it")
             if drop:
                 book = chapters.drop_chapters(book, chapters.parse_selection(drop))
                 log.info("dropped %s: converting %d chapter(s)", drop, len(book.chapters))
@@ -1007,7 +1031,7 @@ def convert(
                 )
                 return 2
             target.mkdir(parents=True, exist_ok=True)
-            view = images.crop_view(crop, zoom, focus)
+            view = images.crop_view(crop, zoom, focus, aspect)
             # The redrawn pictures are inputs to this run, not part of the story folder,
             # so they live in the same scratch folder the looked-up cover is kept in.
             work = Path(scratch)
@@ -1026,6 +1050,7 @@ def convert(
                     focus,
                     announce.contrast,
                     announce.luminosity,
+                    aspect,
                 )
                 cover = ombres.make_cover(work / "cropped.png", ombres.drawn(cover), cover_params)
                 log.info("cover: redrawn by the %s models as %s", ombres.LABEL, cover.name)
@@ -1071,7 +1096,6 @@ def convert(
                             view=view,
                             negative=negative,
                             pictures=pictures,
-                            keep_cover=cover_original,
                             keep_cover_audio=cover_audio_original,
                         )
                         archive = write_studio_zip(target, image_dir=grey)
@@ -1089,7 +1113,6 @@ def convert(
                         view=view,
                         captions=captions,
                         pictures=pictures,
-                        keep_cover=cover_original,
                         keep_cover_audio=cover_audio_original,
                     )
                     if fmt == "lunii-pk":
@@ -1219,10 +1242,15 @@ def report_mounts(machine: str) -> int:
     return 0 if found else 1
 
 
-def install_cover() -> int:
-    """Build the cover tools, the way the window's Options page does, and say where they landed."""
+def install_cover(python: str | None = None) -> int:
+    """Build the cover tools, the way the window's Options page does, and say where they landed.
+
+    The run's Python option is the base of every environment the app builds, so it is the
+    base here too. One the app built for a speech engine is not one, and is dropped before
+    the cover environment is made from it.
+    """
     try:
-        ombres.install()
+        ombres.install(python or settings.load()["python"])
     except ombres.CoverError as exc:
         log.error("%s", exc)
         return 2
@@ -1304,6 +1332,7 @@ def run_jobs(path: Path) -> int:
             find_cover=job.find_cover,
             zoom=job.zoom,
             focus=job.focus,
+            aspect=job.aspect,
             negative=job.negative,
             captions=job.captions,
             cover_scenes=job.cover_scenes,
@@ -1340,7 +1369,7 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, f"{machine}_mounts"):
             return report_mounts(machine)
     if args.install_cover:
-        return install_cover()
+        return install_cover(args.tts_python)
     for machine in CARDS:
         asked = getattr(args, f"backup_{machine}", None)
         if asked is not None:
@@ -1365,6 +1394,7 @@ def main(argv: list[str] | None = None) -> int:
         args.find_cover,
         args.cover_zoom,
         focus=args.cover_focus,
+        aspect=args.cover_aspect,
         merge=args.merlin_merge,
         negative=card_negative(args),
         captions=captions(args),

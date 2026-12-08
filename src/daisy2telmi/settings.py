@@ -41,10 +41,12 @@ DEFAULTS: dict = {
     # story waits at its chapters whatever was asked for here.
     "pause_after": "chapter",
     # How long a card that plays the part's own opening plays it for.
-    "card_seconds": 3.6,
+    "card_seconds": 3.5,
     "card_total": True,
     "card_word": True,
     "card_title": True,
+    # Whether the part's name is lettered at twice the size of the card's opening words.
+    "card_title_big": False,
     # Whether the cards carry their on-screen lettering at all. Off, a card is the
     # plain cover, and so is the preview that shows it.
     "card_osd": True,

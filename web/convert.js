@@ -9,6 +9,7 @@ import {
   coverBitmap,
   coverPng,
   screen,
+  screenFit,
 } from "./cover.js";
 import { extractBook, normalizePath } from "./daisy.js";
 import { concatSegments, mp3Duration } from "./mp3.js";
@@ -23,7 +24,7 @@ const utf8 = (value) => new TextEncoder().encode(value);
 
 // A part cut below chapter level has no title that says which part it is, so its
 // card plays the sound it opens with instead of a spoken number.
-export const CARD_SNIPPET_SECONDS = 3.6;
+export const CARD_SNIPPET_SECONDS = 3.5;
 
 // The formats whose screen is big enough to read a sentence on. A Lunii's is not,
 // and a Merlin card has no screen at all.
@@ -102,6 +103,8 @@ export function firstSeconds(segments, bytesOf, seconds) {
  * options.crop: "top", "center" or "bottom" — the band of the cover to keep.
  * options.focus: [x, y] in 0..1, where the frame sits over the cover; it replaces
  *   the band once the user has moved it. options.zoom: 1..MAX_ZOOM.
+ * options.aspect: MIN_ASPECT..MAX_ASPECT — how much wider or narrower the cover is
+ *   drawn than the frame's own shape.
  * options.style: "colour", or "bw" for a plain Lunii's sixteen greys.
  * options.negative: with "bw", swap light and dark, as an old film's negative reads.
  * options.contrast: how far the cover's lights and shadows are pulled apart.
@@ -176,7 +179,18 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     if (!decoded.has(entry.name)) decoded.set(entry.name, await coverBitmap(entry));
     return decoded.get(entry.name);
   };
-  const view = { crop: options.crop ?? "center", zoom: options.zoom ?? 1, focus: options.focus ?? null };
+  const view = {
+    crop: options.crop ?? "center",
+    zoom: options.zoom ?? 1,
+    focus: options.focus ?? null,
+    aspect: options.aspect ?? 1,
+  };
+  /** `view`, with the shape the picture's own screen asks for. */
+  const framed = (picture, size) => {
+    if (!picture) return view;
+    const fit = screenFit([picture.width, picture.height], size);
+    return fit === (view.fit ?? "crop") ? view : { ...view, fit };
+  };
   const style = options.style ?? "colour";
   // The negative belongs to the greys of a Lunii behind its plastic window; a
   // colour card has nothing to invert.
@@ -199,6 +213,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     options.cardNumberAt ?? CARD_NUMBER_PLACE,
     options.cardTitleAt ?? CARD_TITLE_PLACE,
   );
+  const titleBig = Boolean(options.cardTitleBig);
   const words = options.chapterWords ?? [];
   const titles = book.chapters.map((chapter) => partTitle(chapter.title, words));
   const autoplay = Boolean(options.autoplay);
@@ -221,6 +236,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   for (const [k, chapter] of book.chapters.entries()) {
     const audio = concatSegments(chapter.segments.map(bytesOf));
     files.push({ name: `${dirName}/audios/s${k}.mp3`, data: audio });
+    const groundPicture = (await ground(k)) ?? cover;
     files.push({
       name: `${dirName}/images/m${k}.png`,
       data: await cardPng(
@@ -231,8 +247,8 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
             : cardLabel(cardAt.get(k) + 1, shown.length, cut === "chapter")
           : "",
         chapter.text,
-        (await ground(k)) ?? cover,
-        view,
+        groundPicture,
+        framed(groundPicture, scene),
         ...scene,
         style,
         negative,
@@ -241,6 +257,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
         numberAt,
         titleAt,
         luminosity,
+        titleBig,
       ),
     });
 
@@ -257,8 +274,8 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
         data: await cardPng(
           "",
           "",
-          await ground(k),
-          view,
+          groundPicture,
+          framed(groundPicture, scene),
           ...scene,
           style,
           negative,
@@ -323,13 +340,13 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   files.push({
     name: `${dirName}/title.png`,
     data: cover
-      ? await coverPng(cover, ...scene, view, style, negative, contrast, luminosity)
+      ? await coverPng(cover, ...scene, framed(cover, scene), style, negative, contrast, luminosity)
       : await placeholderPng(...scene, style, negative),
   });
   files.push({
     name: `${dirName}/cover.png`,
     data: cover
-      ? await coverPng(cover, ...coverSize, view, style, negative, contrast, luminosity)
+      ? await coverPng(cover, ...coverSize, framed(cover, coverSize), style, negative, contrast, luminosity)
       : await placeholderPng(...coverSize, style, negative),
   });
   step(say("prog_title_images"));

@@ -130,6 +130,10 @@
                 <input id="crop-zoom" type="range" min="0" max="4" step="0.05" value="1" />
               </label>
               <label class="crop-zoom">
+                <span data-i18n="crop_aspect"></span>
+                <input id="crop-aspect" type="range" min="0.5" max="2" step="0.05" value="1" />
+              </label>
+              <label class="crop-zoom">
                 <span data-i18n="contrast"></span>
                 <input id="crop-contrast" type="range" min="0.5" max="1.5" step="0.05" value="1" />
               </label>
@@ -198,6 +202,11 @@
                 <select id="card-title-at"></select>
               </label>
             </div>
+            <!-- The chapter name can be lettered twice as big as the card's own words. -->
+            <label class="crop" id="card-title-big-row">
+              <input id="card-title-big" type="checkbox" />
+              <span data-i18n="card_title_big"></span>
+            </label>
           </div>
           <div class="group" id="cards-sound">
             <h3 data-i18n="cards_sound_title"></h3>
@@ -222,7 +231,7 @@
               <button id="card-audio-test" type="button" disabled data-i18n="card_audio_test"></button>
               <label class="cards-seconds" id="card-seconds-line">
                 <span data-i18n="card_extract_first"></span>
-                <input id="card-seconds" type="number" min="0.5" max="30" step="0.1" value="3.60" />
+                <input id="card-seconds" type="number" min="0.5" max="30" step="0.1" value="3.50" />
                 <span data-i18n="card_extract_of"></span>
               </label>
             </div>

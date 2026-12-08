@@ -23,7 +23,7 @@ from .textfiles import book_text, synced_text
 
 log = logging.getLogger(__name__)
 
-CARD_SNIPPET_SECONDS = 3.6
+CARD_SNIPPET_SECONDS = 3.5
 # A book cut to the sentence level has hundreds of parts; Telmi-Sync shows this
 # list, so it stops short rather than filling the story's description.
 LISTED_PARTS = 30
@@ -116,6 +116,8 @@ class Announce:
     # Where the two lettered lines sit on the card: two of images.CARD_PLACES.
     number_at: str = images.CARD_NUMBER_PLACE
     title_at: str = images.CARD_TITLE_PLACE
+    # Whether the part's name is lettered at twice the size of the card's opening words.
+    title_big: bool = False
     # How far apart the cover's lights and shadows are drawn: a teller's screen shows
     # far fewer greys than the one a cover was picked out on.
     contrast: float = 1.0
@@ -705,7 +707,6 @@ def build_story(
     negative: bool = False,
     captions: bool = False,
     pictures: Sequence[Path | None] = (),
-    keep_cover: bool = False,
     keep_cover_audio: bool = False,
 ) -> StoryReport:
     """Render every chapter to `audios/` and write the story's JSON files and images.
@@ -729,10 +730,10 @@ def build_story(
     is then drawn over its own part's picture, at `player`'s size. `cover` still
     outranks it, and a part with no picture of its own takes the cover's.
 
-    `keep_cover` draws `cover` as the pack that carries it carries it: the frame is
-    the whole picture, centred, at the player's size, with no contrast or luminosity
-    pulled out of it. `keep_cover_audio` writes the sound the pack carries for its
-    cover into title.mp3 as that pack carries it, copied rather than re-encoded.
+    `keep_cover_audio` writes the sound the pack carries for its cover into title.mp3
+    as that pack carries it, copied rather than re-encoded. Which picture is kept is
+    decided before this function is reached; the frame, the zoom and the two levels are
+    the user's, whatever picture was chosen for the cards.
     """
     if not book.chapters:
         raise StoryError("the pack contains no chapter with audio or text")
@@ -872,6 +873,7 @@ def build_story(
         announce.number_at if announce is not None else images.CARD_NUMBER_PLACE,
         announce.title_at if announce is not None else images.CARD_TITLE_PLACE,
     )
+    title_big = bool(announce.title_big) if announce is not None else False
     scene_size = images.screen(player)[0]
     labels = [
         images.card_label(
@@ -887,7 +889,7 @@ def build_story(
         for k in range(count)
     ]
     # A title is a line of its own, and only where the card can letter it.
-    lettered = [images.card_title(title, scene_size) if show_title else "" for title in titles]
+    lettered = [images.card_title(title, scene_size, title_big) if show_title else "" for title in titles]
     texts = [chapter.text for chapter in book.chapters]
     # A part whose words the font cannot write gets no caption picture: its audio
     # plays over its own card, as it does when no caption was asked for.
@@ -898,11 +900,6 @@ def build_story(
     own = sum(1 for picture in grounds if picture is not None)
     contrast = announce.contrast if announce is not None else 1.0
     luminosity = announce.luminosity if announce is not None else 1.0
-    if keep_cover:
-        # Nothing is taken out of the picture and nothing is pushed up in it: the frame
-        # is the whole cover, centred, at the size the player that carries it uses.
-        crop, view, contrast, luminosity = "center", None, 1.0, 1.0
-
     def draw(target: Path, style: str) -> bool:
         """The title image, the cover and every card, at one player's sizes.
 
@@ -943,7 +940,8 @@ def build_story(
                     lettered,
                     number_at,
                     title_at,
-                    grounds,
+                    title_big=title_big,
+                    grounds=grounds,
                 )
                 return True
             except images.ImageError as exc:
@@ -963,6 +961,7 @@ def build_story(
                     title=lettered[index],
                     number_at=number_at,
                     title_at=title_at,
+                    title_big=title_big,
                 )
             )
         (target / images.TITLE_IMAGE).write_bytes(

@@ -210,7 +210,7 @@ def test_a_hidden_part_is_spoken_but_never_lettered_on_a_card(tmp_path, monkeypa
 
     seen: dict[str, list] = {}
 
-    def draw(source, out_dir, labels, texts, *args):
+    def draw(source, out_dir, labels, texts, *args, **named):
         seen["labels"] = list(labels)
         (out_dir / "images").mkdir(parents=True, exist_ok=True)
         for index in range(len(labels)):
@@ -287,7 +287,7 @@ def test_a_part_that_brought_its_own_picture_plays_over_it(tmp_path, monkeypatch
     from daisy2telmi import audio, images
     from daisy2telmi.extractor import AudioSegment
 
-    def draw(source, out_dir, labels, texts, *args):
+    def draw(source, out_dir, labels, texts, *args, **named):
         (out_dir / "images").mkdir(parents=True, exist_ok=True)
         for index, ground in enumerate(args[-1]):
             (out_dir / "images" / f"m{index}.png").write_bytes(b"card")
@@ -332,7 +332,7 @@ def test_a_part_with_neither_audio_nor_words_gets_no_mp3(tmp_path, monkeypatch) 
         dest.write_bytes(b"x")
         return "cut"
 
-    def draw(source, out_dir, labels, texts, *args):
+    def draw(source, out_dir, labels, texts, *args, **named):
         (out_dir / "images").mkdir(parents=True, exist_ok=True)
         for index, ground in enumerate(args[-1]):
             (out_dir / "images" / f"m{index}.png").write_bytes(b"card")
@@ -881,12 +881,14 @@ def test_keeping_a_cover_sound_the_pack_does_not_carry_says_so(tmp_path, monkeyp
     assert report.title_source == "generated silence"
 
 
-def test_keeping_the_cover_draws_it_as_the_pack_carries_it(tmp_path, monkeypatch) -> None:
+def test_keeping_the_cover_leaves_the_framing_to_the_user(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio, images
 
     seen: list = []
 
-    def write_cover(cover, target, cards, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest):
+    def write_cover(
+        cover, target, cards, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest, **named
+    ):
         seen.append((crop, view, contrast, luminosity))
 
     monkeypatch.setattr(images, "write_cover", write_cover)
@@ -899,10 +901,36 @@ def test_keeping_the_cover_draws_it_as_the_pack_carries_it(tmp_path, monkeypatch
         view={"zoom": 1.5, "focus": [0.2, 0.9]},
     )
     announce = Announce(mode="off", contrast=1.4, luminosity=0.7)
-    build_story(book, tmp_path / "kept", announce, **asked, keep_cover=True)
+    build_story(book, tmp_path / "kept", announce, **asked, keep_cover_audio=True)
     build_story(book, tmp_path / "framed", announce, **asked)
 
-    assert seen == [("center", None, 1.0, 1.0), ("top", {"zoom": 1.5, "focus": [0.2, 0.9]}, 1.4, 0.7)]
+    assert seen == [("top", {"zoom": 1.5, "focus": [0.2, 0.9]}, 1.4, 0.7)] * 2, (
+        "keeping the picture the pack carries does not reframe it"
+    )
+
+
+def test_a_bigger_chapter_name_reaches_the_covers_that_letter_it(tmp_path, monkeypatch) -> None:
+    """The tick that doubles the chapter name is carried into the pictures a story is
+    built with, not only into the window's preview."""
+    from daisy2telmi import audio, images
+
+    seen: list = []
+
+    def write_cover(
+        cover, target, cards, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest, **named
+    ):
+        seen.append(named["title_big"])
+
+    monkeypatch.setattr(images, "write_cover", write_cover)
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    book = make_book(chapters=(Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),),),))
+    cover = tmp_path / "cover.png"
+    cover.write_bytes(b"x")
+
+    build_story(book, tmp_path / "small", Announce(mode="off", show_title=True), cover=cover)
+    build_story(book, tmp_path / "big", Announce(mode="off", show_title=True, title_big=True), cover=cover)
+
+    assert seen == [False, True], "each cover is lettered at the size its story asked for"
 
 
 def test_the_description_lists_only_the_first_parts() -> None:

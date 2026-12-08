@@ -480,18 +480,54 @@ def test_the_card_luminosity_comes_from_the_flag_or_from_the_saved_slider(tmp_pa
 
 @requires_pack
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_keeping_the_cover_leaves_the_picture_the_story_carries_alone(story: Path, tmp_path: Path) -> None:
+def test_keeping_the_cover_leaves_the_framing_to_the_run(story: Path, tmp_path: Path) -> None:
+    """Keeping the cover chooses which picture the cards are drawn from, not how it is
+    fitted out: the picture a pack carries was drawn for that pack's own screen."""
+
     def run(name: str, *flag: str) -> Path:
         out = tmp_path / name
         assert main([str(story), str(out), *flag]) == 0
         return _story(out)
 
     kept = run("kept", "--cover-original", "--cover-crop", "top", "--cover-zoom", "1.5")
-    plain = run("plain")
     framed = run("framed", "--cover-crop", "top", "--cover-zoom", "1.5")
+    plain = run("plain", "--cover-original")
 
-    assert (kept / images.TITLE_IMAGE).read_bytes() == (plain / images.TITLE_IMAGE).read_bytes()
-    assert (kept / images.TITLE_IMAGE).read_bytes() != (framed / images.TITLE_IMAGE).read_bytes()
+    assert (kept / images.TITLE_IMAGE).read_bytes() == (framed / images.TITLE_IMAGE).read_bytes(), (
+        "the crop and the zoom reach the picture the pack carries as they reach any other"
+    )
+    assert (kept / images.TITLE_IMAGE).read_bytes() != (plain / images.TITLE_IMAGE).read_bytes(), (
+        "keeping the cover does not keep the frame it was drawn for"
+    )
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_the_shape_flag_moves_the_cover_against_the_card(tmp_path, monkeypatch) -> None:
+    """A cover whose shades change across its width: a wider picture cuts different sides
+    of it away, a narrower one leaves the band visible at the sides."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    cover = tmp_path / "ramp.png"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "nullsrc=s=300x300,geq=lum='64+127*X/W':cb=128:cr=128",
+            "-frames:v", "1", str(cover),
+        ],
+        check=True,
+    )
+
+    def card(name: str, *flag: str) -> bytes:
+        out = tmp_path / name
+        assert main([str(PACK), str(out), "--cover", str(cover), *flag]) == 0
+        return (_story(out) / images.TITLE_IMAGE).read_bytes()
+
+    one = card("one")
+    assert card("wide", "--cover-aspect", "1.5") != one, "the picture grows wider than the frame"
+    assert card("narrow", "--cover-aspect", "0.5") != one, "the band fills the room left at the sides"
+    assert card("past", "--cover-aspect", "9") == card("ceiling", "--cover-aspect", "2"), (
+        "the drawing stops at the row's ceiling"
+    )
 
 
 @requires_pack

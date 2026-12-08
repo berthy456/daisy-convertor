@@ -71,6 +71,40 @@ test("the slider stops at its two ends", async () => {
   assert.equal((await drawn({ zoom: 99 }))[3], 2560, "and past four times the frame the cover stops growing");
 });
 
+test("the shape row widens the cover against the frame", async () => {
+  // 640x480 from 1000x1500 scales by 0.64; the shape row multiplies that sideways only.
+  const wide = await drawn({ aspect: 1.5 });
+  assert.equal(wide[3], 960, "half again as wide as the frame");
+  assert.equal(wide[4], 960, "and no taller than a plain crop makes it");
+  assert.equal(wide[1], -160, "centred, so the frame cuts 160 px off each side");
+
+  const narrow = await drawn({ aspect: 0.5 });
+  assert.equal(narrow[3], 320, "half as wide as the frame");
+  assert.equal(narrow[1], 160, "so the cover starts inside the frame's left edge");
+});
+
+test("the shape row stops at its two ends", async () => {
+  assert.equal((await drawn({ aspect: 9 }))[3], 1280, "twice the frame's width is as wide as it goes");
+  assert.equal((await drawn({ aspect: 0.1 }))[3], 320, "and half as wide is as narrow as it goes");
+});
+
+test("a picture that is another player's own screen is stretched onto this one", async () => {
+  const { screenFit } = await import("../../web/cover.js");
+  assert.equal(screenFit([640, 480], [320, 212]), "stretch", "a Telmi ground onto a Flam screen");
+  assert.equal(screenFit([640, 480], [320, 240]), "crop", "two screens of the same shape need nothing");
+  assert.equal(screenFit([1000, 1500], [320, 212]), "crop", "a book's photograph keeps the frame's crop");
+
+  DRAWS.length = 0;
+  FILLS.length = 0;
+  await coverPng({ width: 640, height: 480, close: () => {} }, 320, 212, { fit: "stretch" });
+  assert.deepEqual(DRAWS[0].args.slice(1), [0, 0, 320, 212], "the picture lands exactly on the frame");
+  assert.equal(FILLS.length, 0, "and nothing of the screen is left to fill");
+
+  DRAWS.length = 0;
+  await coverPng({ width: 640, height: 480, close: () => {} }, 320, 212, {});
+  assert.equal(DRAWS[0].args[4], 240, "a plain crop cuts 28 px off its height instead");
+});
+
 test("a colour card carries the whole cover, on the same band", async () => {
   const { cardPng } = await import("../../web/cover.js");
   DRAWS.length = 0;
@@ -145,6 +179,21 @@ test("a title the card has no room for is left off", async () => {
   TEXTS.length = 0;
   await cardPng("Chapter 1/6", "", null, {}, 640, 480, "colour", false, "the invisible dog ".repeat(14));
   assert.equal(TEXTS.length, 1, "the card keeps its number alone");
+});
+
+test("a chapter name asked for big is lettered twice as tall", async () => {
+  const { cardPng } = await import("../../web/cover.js");
+  const { fontSize } = await import("./canvas-stub.mjs");
+  TEXTS.length = 0;
+  await cardPng("1/6", "", null, {}, 640, 480, "colour", false, "THE WOLF", 1, "bottom_right", "top_left", 1, true);
+  const [, big] = TEXTS;
+  assert.equal(fontSize(big[5]), 56, "the name stands twice the size of the card's own words");
+
+  TEXTS.length = 0;
+  await cardPng("1/6", "", null, {}, 640, 480, "colour", false, "THE WOLF", 1, "bottom_right", "top_left", 1, false);
+  const [, small] = TEXTS;
+  assert.equal(fontSize(small[5]), 28, "and at its own size when nobody asked for it big");
+  assert.equal(big[1], small[1], "the name stands where it was placed either way");
 });
 
 test("the two card lines take two different places", async () => {

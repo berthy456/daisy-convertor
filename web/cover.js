@@ -74,6 +74,23 @@ export function screen(player) {
   return SCREENS[player];
 }
 
+// The scene size of every player, so a picture can be recognised as one of them.
+const SCENE_SIZES = new Set(Object.values(SCREENS).map(([scene]) => scene.join("x")));
+
+/**
+ * How a picture of `source` size lands on a screen of `target` size.
+ *
+ * A picture that is one player's own screen, going to a player whose screen has a
+ * different shape, is stretched to fill it: a 640x480 Telmi ground onto a 320x212 Flam
+ * screen loses 11,7 % of its height to a centre-crop, and a game whose picture is the
+ * clue cannot afford that. A picture that is not a screen's own - a book's photograph -
+ * keeps the frame's crop, because distorting a photograph is worse than framing it.
+ */
+export function screenFit(source, target) {
+  if (!SCENE_SIZES.has(source.join("x")) || !SCENE_SIZES.has(target.join("x"))) return "crop";
+  return source[0] * target[1] === source[1] * target[0] ? "crop" : "stretch";
+}
+
 /** The margin and the height the cover keeps to itself: a smaller screen shrinks both. */
 function layout(width) {
   const step = width / IMAGE_SIZE[0];
@@ -347,6 +364,11 @@ export const CROP_MODES = ["top", "center", "bottom"];
 export const CROP_FOCUS = { top: [0.5, 0], center: [0.5, 0.5], bottom: [0.5, 1] };
 export const MIN_ZOOM = 0;
 export const MAX_ZOOM = 4;
+export const MIN_ASPECT = 0.5;
+export const MAX_ASPECT = 2;
+export const ASPECT_STEP = 0.05;
+
+export const clampAspect = (value) => Math.min(Math.max(MIN_ASPECT, value), MAX_ASPECT);
 
 /**
  * The part of the cover the frame shows: {crop} for a preset, or {focus, zoom}
@@ -356,15 +378,29 @@ export const MAX_ZOOM = 4;
  * the cover grows further and the frame crops it. Between 0 and 1 the scale moves
  * geometrically from the fit to the fill, so the slider's ends land on the two
  * things a listener can see.
+ *
+ * `fit` is what zoom 1 reaches. `crop` reaches it with one scale for both axes, the
+ * larger of the two the frame needs, and the frame cuts back what hangs over.
+ * `stretch` reaches it with the scale each axis needs, so the picture lands exactly on
+ * the frame and nothing is cut.
+ *
+ * `aspect` multiplies the horizontal scale only: above 1 the cover is wider than the
+ * frame and the frame cuts its sides away, below 1 it is narrower and the frame's
+ * band fills the room left at the sides.
  */
 export function cropRect(cover, width, height, view = {}) {
   const focus = view.focus ?? CROP_FOCUS[view.crop ?? "center"];
   const zoom = Math.min(Math.max(MIN_ZOOM, view.zoom ?? 1), MAX_ZOOM);
-  const fit = Math.min(width / cover.width, height / cover.height);
+  const whole = Math.min(width / cover.width, height / cover.height);
   const fill = Math.max(width / cover.width, height / cover.height);
-  const scale = fit * (fill / fit) ** Math.min(Math.max(zoom, 0), 1) * Math.max(1, zoom);
-  const drawnWidth = cover.width * scale;
-  const drawnHeight = cover.height * scale;
+  const fills = view.fit === "stretch" ? [width / cover.width, height / cover.height] : [fill, fill];
+  const step = Math.min(Math.max(zoom, 0), 1);
+  const grow = Math.max(1, zoom);
+  // Past zoom 1 the geometric step is already taken, so the frame's own scale is used
+  // outright: going there by `whole * (each / whole)` leaves a 320 px frame 3e-14 short.
+  const scales = fills.map((each) => (zoom >= 1 ? each : whole * (each / whole) ** step) * grow);
+  const drawnWidth = cover.width * scales[0] * clampAspect(view.aspect ?? 1);
+  const drawnHeight = cover.height * scales[1];
   return [(width - drawnWidth) * focus[0], (height - drawnHeight) * focus[1], drawnWidth, drawnHeight];
 }
 
@@ -403,6 +439,7 @@ export function drawPreview(
   numberAt = CARD_NUMBER_PLACE,
   titleAt = CARD_TITLE_PLACE,
   luminosity = 1,
+  titleBig = false,
 ) {
   // The frame is painted over each time it is drawn, so the room the cover leaves
   // takes the band and a cover with transparency has something of its own to sit on.
@@ -413,7 +450,9 @@ export function drawPreview(
     applyContrast(ctx, width, height, contrast);
     applyLuminosity(ctx, width, height, luminosity);
   }
-  if (label || title) cardLettering(ctx, label, width, height, style, numberAt, title, titleAt);
+  if (label || title) {
+    cardLettering(ctx, label, width, height, style, numberAt, title, titleAt, titleBig);
+  }
   if (style === "bw") toGreys(ctx, width, height, negative);
 }
 
@@ -471,16 +510,19 @@ function numberSize(ctx, label, width, height) {
 /**
  * The size a chapter title is drawn at, or 0 when the card has no room for it.
  *
- * A title is lettered at the size of the card's opening words and shrunk to fit the
- * room its band leaves it; under half that size it stops being readable and is left off.
+ * A title is lettered at the size of the card's opening words - twice that when it
+ * was asked for big - and shrunk to fit the room its band leaves it. What is never
+ * crossed is half the size of the opening words, big asked for or not: under that
+ * the title stops being readable and is left off.
  */
-function titleSize(ctx, title, room, height) {
-  const base = Math.max(1, Math.round(height / CARD_WORD_SIZE));
+function titleSize(ctx, title, room, height, big = false) {
+  const words = Math.max(1, Math.round(height / CARD_WORD_SIZE));
+  const base = big ? words * 2 : words;
   ctx.font = letter(base, title, true);
   const wide = ctx.measureText(title).width;
   if (wide <= room) return base;
   const size = Math.floor((base * room) / wide);
-  return size * 2 >= base ? size : 0;
+  return size * 2 >= words ? size : 0;
 }
 
 /**
@@ -501,6 +543,7 @@ export function cardLettering(
   numberAt = CARD_NUMBER_PLACE,
   title = "",
   titleAt = CARD_TITLE_PLACE,
+  titleBig = false,
 ) {
   const { margin } = layout(width);
   const room = width - 2 * margin;
@@ -568,7 +611,7 @@ export function cardLettering(
     span = bandRoom(titlePlace, numberPlace, drawn, width, margin);
     left = span[1] - span[0];
   }
-  const size = titleSize(ctx, title, left, height);
+  const size = titleSize(ctx, title, left, height, titleBig);
   if (size) ink(title, titlePlace, size, span);
 }
 
@@ -599,6 +642,7 @@ export async function cardPng(
   numberAt = CARD_NUMBER_PLACE,
   titleAt = CARD_TITLE_PLACE,
   luminosity = 1,
+  titleBig = false,
 ) {
   await prepare([label, title, text]);
   const canvas = surface(width, height);
@@ -632,7 +676,7 @@ export async function cardPng(
   const lines = cardWords(ctx, text, room);
   const wordsTop = margin + coverTop + margin;
 
-  cardLettering(ctx, label, width, height, style, numberAt, title, titleAt);
+  cardLettering(ctx, label, width, height, style, numberAt, title, titleAt, titleBig);
 
   ctx.font = letter(size, text);
   ctx.textAlign = "left";

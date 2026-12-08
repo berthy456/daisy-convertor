@@ -52,6 +52,25 @@ def screen(player: str) -> tuple[tuple[int, int], tuple[int, int]]:
     return SCREENS[player]
 
 
+# The scene size of every player, so a picture can be recognised as one of them.
+SCENE_SIZES = frozenset(scene for scene, _ in SCREENS.values())
+
+
+def screen_fit(source: tuple[int, int], target: tuple[int, int]) -> str:
+    """How a picture of `source` size lands on a screen of `target` size.
+
+    A picture that is one player's own screen, going to a player whose screen has a
+    different shape, is stretched to fill it: a 640x480 Telmi ground onto a 320x212
+    Flam screen loses 11,7 % of its height to a centre-crop, and a game whose picture
+    is the clue cannot afford that. A picture that is not a screen's own - a book's
+    photograph - keeps the frame's crop, because distorting a photograph is worse than
+    framing it.
+    """
+    if source not in SCENE_SIZES or target not in SCENE_SIZES:
+        return "crop"
+    return "crop" if source[0] * target[1] == source[1] * target[0] else "stretch"
+
+
 BACKGROUND = (26, 30, 42)
 BAND = (78, 92, 122)
 
@@ -281,18 +300,23 @@ def _band_room(place: str, held_by: str, held_width: int, width: int, margin: in
     return (margin, half - margin) if left else (width - half + margin, width - margin)
 
 
-def _title_size(title: str, room: int, height: int) -> int:
+def _title_size(title: str, room: int, height: int, big: bool = False) -> int:
     """The size a chapter title is drawn at, or 0 when the card has no room for it.
 
-    A title is lettered at the size of the card's opening words and shrunk to fit the
-    room its band leaves it; under half that size it stops being readable and is left off.
+    A title is lettered at the size of the card's opening words - twice that when it
+    was asked for big - and shrunk to fit the room its band leaves it. What is never
+    crossed is half the size of the opening words, big asked for or not: under that
+    the title stops being readable and is left off. A title big enough to be asked
+    for at all therefore always survives the doubling, because twice the room it
+    needs is what it already had.
     """
-    base = max(1, round(height / CARD_WORD_SIZE))
+    words = max(1, round(height / CARD_WORD_SIZE))
+    base = words * 2 if big else words
     wide = _typeface(base, _script(title)).getlength(title)
     if wide <= room:
         return base
     size = int(base * room / wide)
-    return size if size * 2 >= base else 0
+    return size if size * 2 >= words else 0
 
 
 def _lettering(
@@ -305,6 +329,7 @@ def _lettering(
     title: str = "",
     number_at: str = CARD_NUMBER_PLACE,
     title_at: str = CARD_TITLE_PLACE,
+    title_big: bool = False,
 ) -> Image.Image:
     """One card's lettering on a transparent canvas: its number, its title, and the words it opens with.
 
@@ -347,7 +372,7 @@ def _lettering(
             held = _typeface(number_size, _script(label)).getlength(label)
             span = _band_room(title_at, number_at, held, width, margin)
             room = span[1] - span[0]
-        size = _title_size(title, room, height)
+        size = _title_size(title, room, height, title_big)
         if size:
             line(title, title_at, size, span)
     font = _card_typeface(height, _script(text))
@@ -393,9 +418,12 @@ def card_png(
     title: str = "",
     number_at: str = CARD_NUMBER_PLACE,
     title_at: str = CARD_TITLE_PLACE,
+    title_big: bool = False,
 ) -> bytes:
     """A card on its own: the part number, and the words it opens with when we can draw them."""
-    lettering = _lettering(label, text, width, height, style, negative, title, number_at, title_at)
+    lettering = _lettering(
+        label, text, width, height, style, negative, title, number_at, title_at, title_big
+    )
     if style == "bw":
         lettering = _hard_lettering(lettering)
     canvas = Image.new("RGB", (width, height), _rgb(_palette(style, negative)["background"]))
@@ -413,9 +441,12 @@ def card_layer(
     title: str = "",
     number_at: str = CARD_NUMBER_PLACE,
     title_at: str = CARD_TITLE_PLACE,
+    title_big: bool = False,
 ) -> Image.Image:
     """The same lettering on a transparent canvas, to lay over a cropped cover."""
-    lettering = _lettering(label, text, width, height, style, negative, title, number_at, title_at)
+    lettering = _lettering(
+        label, text, width, height, style, negative, title, number_at, title_at, title_big
+    )
     return _hard_lettering(lettering) if style == "bw" else lettering
 
 
@@ -429,10 +460,13 @@ def card_layer_png(
     title: str = "",
     number_at: str = CARD_NUMBER_PLACE,
     title_at: str = CARD_TITLE_PLACE,
+    title_big: bool = False,
 ) -> bytes:
     """`card_layer`, written as the PNG a preview or another process can read."""
     return _photo_png(
-        card_layer(label, text, width, height, style, negative, title, number_at, title_at)
+        card_layer(
+            label, text, width, height, style, negative, title, number_at, title_at, title_big
+        )
     )
 
 
@@ -665,18 +699,19 @@ def card_label(
     return label if _letterable(_script(label), label) == label else shown
 
 
-def card_title(title: str, screen: tuple[int, int] = IMAGE_SIZE) -> str:
+def card_title(title: str, screen: tuple[int, int] = IMAGE_SIZE, big: bool = False) -> str:
     """The chapter's own name as a card letters it, or nothing when it cannot.
 
     A title is a line of its own, placed where it was asked to be: it is left off
     when the card's typeface has no letters for it, or when it would have to be
-    shrunk past the size a card's words are readable at.
+    shrunk past the size a card's words are readable at. Asking for it big only
+    makes the lettering larger, never the title impossible.
     """
     named = " ".join(title.split()).upper()
     if not named or _letterable(_script(named), named) != named:
         return ""
     margin = _layout(screen[0])[0]
-    return named if _title_size(named, screen[0] - 2 * margin, screen[1]) else ""
+    return named if _title_size(named, screen[0] - 2 * margin, screen[1], big) else ""
 
 
 def _run(args: list[str], description: str) -> None:
@@ -701,9 +736,27 @@ CROP_FOCUS = {"top": (0.5, 0.0), "center": (0.5, 0.5), "bottom": (0.5, 1.0)}
 MIN_ZOOM = 0.0
 MAX_ZOOM = 4.0
 
+# `crop` enlarges the picture until it covers the frame and cuts it back to the frame,
+# which is what a photograph wants. `stretch` scales width and height apart so the
+# picture lands exactly on the frame: nothing is cut off the edges and no band is
+# added, and the shape gives a little instead. A picture drawn for another player's
+# screen is the one that needs it - see `FIT_MODES` and `screen_fit`.
+FIT_MODES = ("crop", "stretch")
+
+# The aspect multiplies the horizontal scale of both modes: 1 leaves the fit the mode
+# chose, above 1 the picture is wider than the frame and the frame cuts the sides,
+# below 1 it is narrower and the frame's band fills the room at the sides.
+MIN_ASPECT = 0.5
+MAX_ASPECT = 2.0
+ASPECT_STEP = 0.05
+
 
 def clamp_zoom(value: float) -> float:
     return min(max(MIN_ZOOM, float(value)), MAX_ZOOM)
+
+
+def clamp_aspect(value: float) -> float:
+    return min(max(MIN_ASPECT, float(value)), MAX_ASPECT)
 
 
 def clamp_focus(value: float) -> float:
@@ -755,21 +808,31 @@ def _grey_chain(negative: bool = False) -> str:
     )
 
 
-def crop_view(mode: str = "center", zoom: float = 1.0, focus: Sequence[float] | None = None) -> dict:
-    """The one picture of the crop: a band, a place, an enlargement.
+def crop_view(
+    mode: str = "center",
+    zoom: float = 1.0,
+    focus: Sequence[float] | None = None,
+    aspect: float = 1.0,
+    fit: str = "crop",
+) -> dict:
+    """The one picture of the crop: a band, a place, an enlargement, a shape.
 
     `focus` overrides the band as soon as the frame is moved, which is what the
     web page's drag does; `zoom` enlarges the cover under a frame that stays put,
-    and goes below 1 to show the whole cover with bands.
+    and goes below 1 to show the whole cover with bands; `fit` says whether the
+    frame's fill is reached by one scale or by two; `aspect` tilts the horizontal
+    one against the vertical.
     """
     return {
         "crop": mode,
         "zoom": clamp_zoom(zoom),
         "focus": [clamp_focus(v) for v in focus] if focus else None,
+        "aspect": clamp_aspect(aspect),
+        "fit": fit,
     }
 
 
-def _scale_chain(width: int, height: int, zoom: float = 1.0) -> str:
+def _scale_chain(width: int, height: int, zoom: float = 1.0, aspect: float = 1.0, fit: str = "crop") -> str:
     """Scale the cover for `size`.
 
     Zoom 0 fits the whole cover inside the frame, zoom 1 fills the frame, and past
@@ -777,17 +840,34 @@ def _scale_chain(width: int, height: int, zoom: float = 1.0) -> str:
     moves geometrically from the fit to the fill, so the slider's ends land on the
     two things a listener can see.
 
+    `fit` is what zoom 1 reaches. `crop` reaches it with one scale for both axes,
+    the larger of the two the frame needs, and the frame cuts back what hangs over.
+    `stretch` reaches it with the scale each axis needs, so the picture lands exactly
+    on the frame and nothing is cut.
+
+    `aspect` multiplies the horizontal scale only: above 1 the picture is wider than
+    the frame and the frame cuts its sides away, below 1 it is narrower and the frame's
+    band fills the room left at the sides.
+
     `ceil` to an even number so the scaled cover always reaches the frame, which
     `crop` cannot place outside itself. The quotes matter: the filter graph would
     read max()'s comma as the end of the scale filter.
     """
-    fit = f"min({width}/iw,{height}/ih)"
-    fill = f"max({width}/iw,{height}/ih)"
+    whole = f"min({width}/iw,{height}/ih)"
     zoom = clamp_zoom(zoom)
     # The geometric step from the fit to the fill is only taken up to zoom 1; past it
     # the cover simply grows by the zoom again.
-    factor = f"({fit})*(pow(({fill})/({fit}),min({zoom},1))*max(1,{zoom}))"
-    return f"scale=w='ceil(iw*{factor}/2)*2':h='ceil(ih*{factor}/2)*2'"
+    grow = f"max(1,{zoom})"
+    step = f"min({zoom},1)"
+    if fit == "stretch":
+        fills = (f"{width}/iw", f"{height}/ih")
+    else:
+        fill = f"max({width}/iw,{height}/ih)"
+        fills = (fill, fill)
+    tilt = f"*{clamp_aspect(aspect)}" if clamp_aspect(aspect) != 1.0 else ""
+    factors = [f"({whole})*(pow(({fill})/({whole}),{step}))*{grow}" for fill in fills]
+    factors[0] += tilt
+    return f"scale=w='ceil(iw*{factors[0]}/2)*2':h='ceil(ih*{factors[1]}/2)*2'"
 
 
 def _contrast(value: float) -> str:
@@ -812,13 +892,14 @@ def _crop(
     luminosity: float = 1.0,
 ) -> None:
     width, height = size
-    zoom = clamp_zoom((view or {}).get("zoom", 1.0))
-    focus = (view or {}).get("focus") or CROP_FOCUS[mode]
+    seen = view or {}
+    zoom = clamp_zoom(seen.get("zoom", 1.0))
+    focus = seen.get("focus") or CROP_FOCUS[mode]
     # A cover smaller than the frame leaves room around it, which takes the card's
     # own band colour rather than black: it belongs to the card, not to the photo.
     # The frame sits at `focus` of the room the enlarged cover leaves around it.
     chain = (
-        f"{_scale_chain(width, height, zoom)},"
+        f"{_scale_chain(width, height, zoom, seen.get('aspect', 1.0), seen.get('fit', 'crop'))},"
         f"pad='max(iw,{width})':'max(ih,{height})':(ow-iw)/2:(oh-ih)/2:color={_hex(band)},"
         f"crop={width}:{height}:(iw-{width})*{focus[0]}:(ih-{height})*{focus[1]}"
         f"{_contrast(contrast)}{_luminosity(luminosity)}"
@@ -838,6 +919,8 @@ def crop_picture(
     focus: Sequence[float] | None = None,
     contrast: float = 1.0,
     luminosity: float = 1.0,
+    aspect: float = 1.0,
+    fit: str = "crop",
 ) -> Path:
     """Write the part of `source` the crop frame keeps, at `size`.
 
@@ -851,7 +934,7 @@ def crop_picture(
         size,
         dest,
         crop,
-        crop_view(crop, zoom, focus),
+        crop_view(crop, zoom, focus, aspect, fit),
         contrast=contrast,
         luminosity=luminosity,
     )
@@ -885,6 +968,8 @@ def cover_fit(
     negative: bool = False,
     contrast: float = 1.0,
     luminosity: float = 1.0,
+    aspect: float = 1.0,
+    fit: str = "crop",
 ) -> tuple[bytes, tuple[int, int]]:
     """The cover scaled to fill `size` and enlarged by `zoom`, and the picture's size.
 
@@ -896,7 +981,11 @@ def cover_fit(
     cover already flattened, so what the frame shows is what that card will carry.
     """
     ffmpeg = require_ffmpeg()
-    chain = _scale_chain(*size, clamp_zoom(zoom)) + _contrast(contrast) + _luminosity(luminosity)
+    chain = (
+        _scale_chain(*size, clamp_zoom(zoom), clamp_aspect(aspect), fit)
+        + _contrast(contrast)
+        + _luminosity(luminosity)
+    )
     if style == "bw":
         chain += f",{_grey_chain(negative)}"
     with tempfile.TemporaryDirectory(prefix="daisy2telmi-") as tmp:
@@ -922,6 +1011,19 @@ def cover_fit(
 def _png_size(png: bytes) -> tuple[int, int]:
     """The width and height a PNG holds: its header sits at a fixed offset."""
     return struct.unpack(">II", png[16:24])
+
+
+def _picture_size(path: Path) -> tuple[int, int]:
+    """The width and height a picture file was drawn at, without reading the picture.
+
+    A picture that will not decode is said as an image failure: the run falls back to
+    drawing without it rather than dying on a header it never got to read.
+    """
+    try:
+        with Image.open(path) as picture:
+            return picture.size
+    except OSError as exc:
+        raise ImageError(f"could not read {path.name}: {exc}") from exc
 
 
 def _lif_png(source: Path, scratch: Path, name: str) -> Path:
@@ -953,6 +1055,7 @@ def write_cover(
     titles: Sequence[str] = (),
     number_at: str = CARD_NUMBER_PLACE,
     title_at: str = CARD_TITLE_PLACE,
+    title_big: bool = False,
     grounds: Sequence[Path | None] = (),
 ) -> None:
     """`title.png`, `cover.png`, `images/play.png` and one card per part, all from `source`.
@@ -993,8 +1096,21 @@ def write_cover(
         square = scratch / "square.png"
         card_base = scratch / "card.png"
         front = _lif_png(front, scratch, "front")
-        _crop(ffmpeg, front, scene, base, crop, view, band, contrast, luminosity)
-        _crop(ffmpeg, front, cover_size, square, crop, view, band, contrast, luminosity)
+
+        def framed(path: Path, size: tuple[int, int]) -> dict | None:
+            """`view`, with the shape the picture's own screen asks for.
+
+            A picture that is one player's scene, drawn onto another player's, is
+            stretched to fill it rather than cut back to it; every other picture keeps
+            the frame the user set.
+            """
+            if view is None:
+                return None
+            fit = screen_fit(_picture_size(path), size)
+            return view if fit == view.get("fit", "crop") else {**view, "fit": fit}
+
+        _crop(ffmpeg, front, scene, base, crop, framed(front, scene), band, contrast, luminosity)
+        _crop(ffmpeg, front, cover_size, square, crop, framed(front, cover_size), band, contrast, luminosity)
         # The whole cover behind the lettering. A grey card is flattened with the
         # lettering, once: flattening twice would push every grey up a level.
         shutil.copyfile(base, card_base)
@@ -1017,18 +1133,9 @@ def write_cover(
             if own[index] is not None:
                 ground = cut.get(own[index])
                 if ground is None:
+                    picture = _lif_png(own[index], scratch, f"lif{len(cut)}")
                     ground = scratch / f"ground{len(cut)}.png"
-                    _crop(
-                        ffmpeg,
-                        _lif_png(own[index], scratch, f"lif{len(cut)}"),
-                        scene,
-                        ground,
-                        crop,
-                        view,
-                        band,
-                        contrast,
-                        luminosity,
-                    )
+                    _crop(ffmpeg, picture, scene, ground, crop, framed(picture, scene), band, contrast, luminosity)
                     cut[own[index]] = ground
             Image.alpha_composite(
                 ground_of(ground),
@@ -1040,6 +1147,7 @@ def write_cover(
                     title=named[index],
                     number_at=number_at,
                     title_at=title_at,
+                    title_big=title_big,
                 ),
             ).convert("RGB").save(images / f"m{index}.png", "PNG", optimize=True)
             if own[index] is not None:

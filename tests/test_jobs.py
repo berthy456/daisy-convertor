@@ -31,6 +31,7 @@ def test_a_job_survives_the_file_it_was_written_to(tmp_path) -> None:
             crop="top",
             zoom=1.4,
             focus=(0.3, 0.7),
+            aspect=1.15,
             cover=tmp_path / "cover.jpg",
             negative=True,
             captions=True,
@@ -46,6 +47,14 @@ def test_a_job_survives_the_file_it_was_written_to(tmp_path) -> None:
     ]
     jobs.save(kept, tmp_path / jobs.FILE)
     assert jobs.load(tmp_path / jobs.FILE) == kept
+
+
+def test_the_shape_a_job_was_set_to_reaches_its_command_line(tmp_path) -> None:
+    """A job that never touched the shape row asks for nothing: the flag belongs to the
+    row, it is not a default carried on every line."""
+    assert "--cover-aspect" not in _job(tmp_path / "a").words()
+    words = _job(tmp_path / "a", aspect=0.75).words()
+    assert words[words.index("--cover-aspect") + 1] == "0.75"
 
 
 def test_a_cover_found_by_the_window_is_asked_for_again(tmp_path) -> None:

@@ -9,7 +9,7 @@ State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the fiftee
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1144 pass + 3 skip without the GUI file on this Mac (303 s), 353 pass + 3 skip for the GUI file in the `gate` container (62 s) |
+| Python tests | 1147 pass + 3 skip without the GUI file on this Mac (303 s), 353 pass + 3 skip for the GUI file in the `gate` container (62 s) |
 | Browser tests | 368: 367 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
@@ -66,7 +66,7 @@ Done. The two-line fix is `f164722`, `windows-exe` is green in run 47507982535, 
 
 ### Still open inside #405
 
-- The **Advanced** popup has never been opened on real Windows Tk. `ttk.Scale` has no `resolution` option — it used to raise `TclError: unknown option "-resolution"` — and `CoverAdvanced._snapped()` snaps onto the step instead. The Windows GUI probe in the job is `-k "bar_mark or app_icon"`; widening it to the CoverAdvanced tests (`tests/test_gui.py:3465-3545`) is the way to prove it there. The Linux half is already run in `gate`.
+- The **Advanced** popup has never been opened on real Windows Tk. `ttk.Scale` has no `resolution` option — it used to raise `TclError: unknown option "-resolution"` — and `CoverAdvanced._snapped()` snaps onto the step instead. The Windows probe now runs `-k "bar_mark or app_icon or advanced or slider"`: six tests, 1.0 s in `gate`, of which the bar one is the only skip there. The next run says what Windows answers.
 - On the Debian box: `--install-cover` exits 0 in 1.9 s and names `~/.local/share/daisy2telmi/ombres/bin/python`; `--format lunii --ai-cover` and `--cover-scenes` both ran there. An unexplained `covers/cropped.png` (296 930 B, 12:38) sits in the covers folder — not investigated.
 
 ## 2. The inventory: what it is, where it travels, what proves it
@@ -429,6 +429,7 @@ Open in other repositories, none open in `daisy-convertor`:
 | `194077c` | `web/card.js` writes the card itself — the same `.mdf` keys, key file, ciphered heads, `bt` cut and story list as `flam_device.install` and `lunii_device.install`; the archive list gains **Send to the Flam** and **Send to the Lunii**, and a browser that cannot be asked for a folder says so and downloads the pack instead. `tests/web/card.test.mjs`, `aes.test.mjs` and `tea.test.mjs` hold it to the same vectors as the Python card tests |
 | `5e11a4c` | the README and the manual stop saying a browser cannot write onto a card; the two limits that remain (no disk usage, no rename) are written down, the parity exceptions lose the two sends and gain **Send to the Merlin**, and the Lunii `bt` line is corrected to the card's own `.md` key |
 | `64862e9` | a story pack read back in keeps the parts that say nothing — a picture, an inventory change, a wheel — and the choices that lead to them; such a part gets no MP3 and its stage names no `audio`, and the MP3 playlist and the two DAISY packs skip it, having nothing to put on a track |
+| `8a56821` | one copy of the three typefaces: `web/fonts/` is written by `tools/make_web_fonts.py` from `src/daisy2telmi/assets/` and is no longer tracked, the `test` and `web` jobs run the script, and `tests/test_make_web_fonts.py` holds the two sides to the same three names — 9,5 MB untracked |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 

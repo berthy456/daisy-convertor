@@ -315,7 +315,13 @@ The same `crop` frames the cover and every part's own picture (`write_cover` cro
 
 `/Users/admin/daisy-samples/flam-checks/Calico_Jack_after_64862e9.flam.9A36CCCD.plain.pk` (92 825 052 B) is the rebuilt Calico pack, beside the 6 December one that went onto the card (83 707 145 B): 9,1 MB larger, because the 119 parts it used to drop now carry their picture. `/tmp/calico-count/tools/images.py` (scratch) counts it against the source pack: 416 source stages, 247 of them naming a picture, none naming a file that is not there; 789 pack stages, 395 scenes and 394 cards; no scene and no card without an `image`, no `image` naming a file the pack does not hold, no scene on `empty.lif`; 240 scenes show their own picture file and 155 show their card, which is the 247 source pictures minus the ones that sit on stages a part is not. Of the 119 parts with no sound, 67 carry a picture.
 
-The card is not mounted on the Debian box (`/media/<user>/` holds no card), and its address is stored nowhere by design, so the corrected pack has not been sent. Once it is mounted, the CLI converts onto the card — an input pack, an output folder and `--install-flam` are all three required (`cli.py:540`): `PYTHONPATH=$HOME/daisy-src/src python3 -m daisy2telmi.cli <pack> <out> --format flam-pk --install-flam /media/<user>/FLAM`. The window does the same with **Send to the Flam**, and its **Stories list** window's **Send a story** takes a pack already built.
+The CLI converts onto the card — an input pack, an output folder and `--install-flam` are all three required (`cli.py:540`): `PYTHONPATH=$HOME/daisy-src/src python3 -m daisy2telmi.cli <pack> <out> --format flam-pk --install-flam /media/<user>/FLAM`. The window does the same with **Send to the Flam**, and its **Stories list** window's **Send a story** takes a pack already built.
+
+On 2026-12-09 the card was mounted at `/media/<user>/FLAM` and the Calico story was rebuilt at `0c326ad` from its **original Telmi pack** (`~/daisy/Telmi Interactive_07_…zip`, 191 802 144 B) on the box: `~/calico-head/full/Le_tr_sor_de_Calico_Jack.flam.9A36CCCD.plain.pk` (87 748 586 B, 1288 entries, 395 scenes, 240 of them drawn over the story's own picture, 34 inventory items and their 34 pictures kept, `--announce off`). `flam_device.install` wrote it into the card's own folder `9a36cccd-…`, which went from 83 590 557 B to 87 613 451 B; the card lists 62 stories, and the story is read back under the title its ciphered `info` carries (`Le trésor de Calico Jack`), which is what the **Stories list** shows. A Lunii card holds no title at all, so its list shows the folder name (`lunii_device.Story.name`).
+
+### A story read back off a card gets a new id when it is converted again (task #56)
+
+`flam_pk.py:645` writes `uuid.bin` as the md5 of `metadata.json`'s `uuid`. The card's folder name *is* that digest, and `flam_device.unpack` writes it back as `uuid.bin`, so a read-back pack's metadata holds a digest rather than the uuid it came from, and converting it hashes it a second time: the 7 December read-back (`9a36cccd-…`) came out as `765c7c7f…`, which `install` would have written as a second story beside the first. Converting from the original Telmi pack (`f171a39f-…` → md5 `9a36cccd-…`) lands on the card's own folder, which is what the 9 December install did.
 
 ## 6. Test the story: what a launch costs (task #24)
 
@@ -477,7 +483,7 @@ Open in other repositories, none open in `daisy-convertor`:
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 
-Not proven on a real card: the Merlin export and its install are written from the record layout read off `merlinator` and `pinpin`, and from nothing else. `web/card.js` is proven against a card held in memory and the Python suites' own cipher vectors; no browser has yet written onto a card, because the Debian laptop enumerates no USB mass storage.
+Not proven on a real card: the Merlin export and its install are written from the record layout read off `merlinator` and `pinpin`, and from nothing else. `web/card.js` is proven against a card held in memory and the Python suites' own cipher vectors; no browser has yet written onto a card. The laptop does enumerate USB mass storage now — a Flam shows as `sda1`, `vfat`, label `FLAM` — but no Merlin card has been plugged in.
 
 ## Rules this project runs on
 

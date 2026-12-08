@@ -184,6 +184,8 @@ Only a Telmi or a Flam screen is big enough to read a sentence on — a Lunii's 
 
 The desktop letters the words with the three typefaces bundled in `src/daisy2telmi/assets` under the SIL Open Font Licence: Arimo for the Latin, Greek and Cyrillic letters, Noto Sans Arabic for Arabic, and Noto Sans SC for Chinese and Japanese. Each line is lettered with the first of the three that has a glyph for every character of it, so a line mixing Han characters with Latin ones is written whole by the one that carries both. They have lower case as well as upper, and the accents the Latin-script languages write with. A script none of the three carries — Hangul, Hebrew, Thai — gets no caption pictures; the web page letters those with the browser's own font.
 
+The page needs the same three files at a URL of its own. `tools/make_web_fonts.py` writes them into `web/fonts/` from `src/daisy2telmi/assets/`; that folder is not tracked a second time, and the `web` job runs the script before it tests the page and before it publishes it.
+
 ### Lunii `.plain.pk`
 
 The graph is flattened into fixed-size records instead of a `story.json`; the media is renamed to the eight hex characters the card reads. Stored, not deflated.

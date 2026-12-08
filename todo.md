@@ -124,6 +124,7 @@ The inventory is the Telmi story's list of items the player collects, and the op
 ```
 cd ~/daisy
 .venv/bin/python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_gui.py
+.venv/bin/python tools/make_web_fonts.py     # once after a fresh clone: writes web/fonts/
 node --test tests/web/*.test.mjs
 
 docker start gate
@@ -179,6 +180,7 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 | `make_deb.py` | builds the `.deb` with the standard library only, so the package can be produced and verified on any OS |
 | `make_web_voices.py` | regenerates `web/voices/`: the card phrases in every language. A browser tab can play speech but cannot capture it to a file, so the page ships clips instead of synthesising |
 | `make_web_flam_runtime.py` | copies the Flam story runtime into `web/flam_runtime/`, which the page fetches when it writes a `.plain.pk` |
+| `make_web_fonts.py` | copies the three typefaces into `web/fonts/`, which the page lettering its cards fetches; the only one of the generated `web/` folders that is not tracked |
 | `make_web_flam_fixture.py` | writes the story folder and the Flam pack the web tests compare against — the browser suite and the Python suite are held to the same bytes |
 | `check_exe_icon.py` | reads a built Windows exe's icon out of its PE resources and fails when a size the shell reads is missing |
 | `check_glibc.py` | fails when a bundled library needs a newer glibc than the release floor |
@@ -357,9 +359,11 @@ Written 2026-12-06, locally, not pushed.
 
 ### One copy of the Chinese font (#8)
 
-Every file in `web/fonts/` is a byte-identical copy of one in `src/daisy2telmi/assets/` — `Arimo.ttf`, `NotoSansArabic.ttf`, `NotoSansSC-Regular.otf` (8 331 336 B) and their three `*-OFL.txt`: 9,5 MB tracked twice. The web page reads its copy through `web/fonts.js`, the app reads its own through `images.py:440` and bundles it. Deferred past the 1.8.5 test release on purpose, so a broken `@font-face` or a missing bundled asset could not land in the build being tested.
+`Arimo.ttf`, `NotoSansArabic.ttf`, `NotoSansSC-Regular.otf` (8 331 336 B) and their three `*-OFL.txt` sat byte-identical in both `web/fonts/` and `src/daisy2telmi/assets/`: 9,5 MB tracked twice.
 
-The two copies serve two distributions, so deduping means moving the file to one folder and pointing the other side at it: the `web` job uploads `path: web` as it is (`.github/workflows/build.yml:417-419`), so either the job copies the font from `src/daisy2telmi/assets/` before `actions/upload-pages-artifact`, or the app's spec bundles it from `web/fonts/`.
+`src/daisy2telmi/assets/` is the one copy — `images.py:456` reads it and `build_binary.py` bundles it. `tools/make_web_fonts.py` writes `web/fonts/`, which `web/fonts.js` fetches, and `.gitignore` keeps it out of the repo. The `web` job runs the script before `node --test` and before `actions/upload-pages-artifact`, so the deployed page carries the three files and a job that cannot write them publishes nothing. `tests/test_make_web_fonts.py` holds the two sides to the same three names.
+
+A fresh clone has no `web/fonts/` until the script runs: the browser tests fail with `ENOENT ... web/fonts/Arimo.ttf`. That is the gate doing its job — the same step is what puts the files into the Pages artifact.
 
 ## 8. Decide what happens to `gon-ruby-mp3.zip` (#407)
 

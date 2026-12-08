@@ -12,3 +12,5 @@ Telmi Interactive*
 flam-samples/
 *.plain.pk
 _00_*/
+# Written by tools/make_web_fonts.py from src/daisy2telmi/assets.
+web/fonts/

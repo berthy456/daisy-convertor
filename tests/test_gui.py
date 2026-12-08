@@ -1085,6 +1085,49 @@ def test_a_search_link_is_handed_to_the_desktop_s_own_opener(monkeypatch) -> Non
     assert started == [["xdg-open", "https://duckduckgo.com/?q=x"]]
 
 
+def test_the_gnome_opener_is_asked_with_the_command_that_opens(monkeypatch) -> None:
+    """`gio` is a tool with commands, not an opener: asked on its own it answers with its
+    usage and exits, so the address has to be handed to its `open` command."""
+    started: list[list[str]] = []
+
+    class Opened:
+        returncode = 0
+        stderr = b""
+
+    def run(args, **_flags):
+        words = list(args)
+        started.append(words)
+        if words[0] == "xdg-open":
+            raise FileNotFoundError("no xdg-open")
+        return Opened()
+
+    monkeypatch.setattr(gui.sys, "platform", "linux")
+    monkeypatch.setattr(gui.subprocess, "run", run)
+
+    assert gui.open_url("https://example.com") is True
+    assert started == [["xdg-open", "https://example.com"], ["gio", "open", "https://example.com"]]
+
+
+def test_an_opener_that_started_but_took_nothing_is_said(monkeypatch, caplog) -> None:
+    """`xdg-open` stands on a Debian machine that has no browser configured for it: it
+    starts, finds no way out and says so on its way back. A link that opened nothing must
+    not answer as one that did."""
+
+    class Opened:
+        returncode = 1
+        stderr = b"xdg-open: no method available for 'https://example.com'"
+
+    monkeypatch.setattr(gui.sys, "platform", "linux")
+    monkeypatch.setattr(gui.subprocess, "run", lambda *_args, **_flags: Opened())
+    monkeypatch.setattr(gui.webbrowser, "open", lambda _url: False)
+
+    with caplog.at_level(logging.ERROR):
+        assert gui.open_url("https://example.com") is False
+
+    assert "no method available" in caplog.text, "what the opener said is written where the user is looking"
+    assert "https://example.com" in caplog.text, "and the address is kept so it can be typed somewhere"
+
+
 def test_a_machine_with_no_opener_falls_back_to_webbrowser(monkeypatch) -> None:
     monkeypatch.setattr(gui.sys, "platform", "linux")
 

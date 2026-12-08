@@ -330,7 +330,9 @@ def system_bar_kept() -> bool:
 
 
 # The programs each system opens a web address with, in the order they are asked.
-OPENDERS = {"linux": ("xdg-open", "gio"), "darwin": ("open",)}
+# `gio` is not an opener on its own: it is the GNOME tool, and the address is opened by
+# its `open` command, so the words it needs are written with it.
+OPENDERS = {"linux": (("xdg-open",), ("gio", "open")), "darwin": (("open",),)}
 
 
 def open_url(url: str) -> bool:
@@ -342,20 +344,20 @@ def open_url(url: str) -> bool:
     `xdg-open` that starts and then finds no browser on the machine is a failure the
     window has to say, not a link that worked.
     """
-    for name in OPENDERS.get(sys.platform, ()):
+    for words in OPENDERS.get(sys.platform, ()):
         try:
-            started = subprocess.run([name, url], capture_output=True, timeout=15, creationflags=NO_WINDOW)
+            started = subprocess.run([*words, url], capture_output=True, timeout=15, creationflags=NO_WINDOW)
         except FileNotFoundError:
             continue
         except subprocess.TimeoutExpired:
             return True  # an opener still attached a quarter-minute on has handed the link over
         except OSError as exc:
-            log.error("%s: %s", name, exc)
+            log.error("%s: %s", words[0], exc)
             continue
         if started.returncode == 0:
             return True
         said = started.stderr.decode("utf-8", "replace").strip()
-        log.error("%s: %s", name, said or f"nothing took the link (exit {started.returncode})")
+        log.error("%s: %s", words[0], said or f"nothing took the link (exit {started.returncode})")
     if webbrowser.open(url):
         return True
     log.error("no browser on this machine took the link: %s", url)

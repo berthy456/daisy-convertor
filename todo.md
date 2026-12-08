@@ -273,7 +273,9 @@ Still open, and written in the manual's Known limitations: a Flam or Lunii pack 
 
 `/tmp/flamtest/tools/make_story.py` and `build.py` (scratch, not in the repo) write eight rooms in French, one per node kind — autoplay, wheel, real question, direct jump, inventory — with a spoken instruction at each step, so a failure names the node kind that failed. `/Users/admin/daisy-samples/flam-checks/` holds the `.plain.pk` and its zips.
 
-The card is not mounted on the Debian box (`/media/<user>/` holds no card), so the corrected pack has not been sent.
+`/Users/admin/daisy-samples/flam-checks/Calico_Jack_after_64862e9.flam.9A36CCCD.plain.pk` (92 825 052 B) is the rebuilt Calico pack, beside the 6 December one that went onto the card (83 707 145 B): 9,1 MB larger, because the 119 parts it used to drop now carry their picture.
+
+The card is not mounted on the Debian box (`/media/<user>/` holds no card), and its address is stored nowhere by design, so the corrected pack has not been sent. Once it is mounted, the CLI converts onto the card — an input pack, an output folder and `--install-flam` are all three required (`cli.py:540`): `PYTHONPATH=$HOME/daisy-src/src python3 -m daisy2telmi.cli <pack> <out> --format flam-pk --install-flam /media/<user>/FLAM`. The window does the same with **Send to the Flam**, and its **Stories list** window's **Send a story** takes a pack already built.
 
 ## 6. Test the story: what a launch costs (task #24)
 

@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; everything since it is local, waiting for the user's card test before it is pushed.
+State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the fifteen commits since it are local, waiting for the user's card test before they are pushed.
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; everything
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1135 pass + 3 skip without the GUI file on this Mac (303 s), 353 pass + 3 skip for the GUI file in the `gate` container (60 s) |
+| Python tests | 1144 pass + 3 skip without the GUI file on this Mac (303 s), 353 pass + 3 skip for the GUI file in the `gate` container (62 s) |
 | Browser tests | 368: 367 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
@@ -135,7 +135,7 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 - The CLI is `.venv/bin/python -m daisy2telmi.cli <input> <output> --format telmi`; `.venv/bin/daisy-convertor` is not created by the local install, and the output folder is a positional, not a flag.
 - The `gate` container's Xvfb is often a defunct process; a stale `/tmp/.X99-lock` then makes its `pgrep Xvfb` guard skip starting a server and every GUI test skips. Clear both files first.
 - `gate`'s PID 1 is `sleep 7200`: the container stops two hours after it starts, and `docker exec` on a stopped container answers "is not running" — that is a container to restart, not a test failure.
-- The 8 Python skips in `gate` are all a sample that is not on the machine, never skipped code: 3 in `tests/test_published_pack.py:21`, `:26`, `:34` (`_00_La reine des pirates_fffffd-19d14f92f57`, gitignored and deleted from disk), 2 in `tests/test_lunii_pk.py:159`, `:164` (a published Lunii pack that is not here), 3 in `tests/test_web_converter.py:44`, `:80`, `:122` (`gate` has no node). The 1 browser skip is in the same family.
+- The 8 Python skips in `gate` are all a sample that is not on the machine, never skipped code: 3 in `tests/test_published_pack.py:21`, `:26`, `:34` (`_00_La reine des pirates_fffffd-19d14f92f57`, gitignored and deleted from disk), 2 in `tests/test_lunii_pk.py:177`, `:182` (a published Lunii pack that is not here), 3 in `tests/test_web_converter.py:44`, `:80`, `:122` (`gate` has no node). The 1 browser skip is in the same family.
 - Timings worth knowing: the whole Python suite in `gate` 360 s, the same suite without `tests/test_gui.py` 232 s on this Mac, browser ≈ 10 s. `tests/test_ombres.py` alone is 16 tests in ≈ 1 s, so it is cheap to run on its own while iterating.
 
 ## 4. How the work is done
@@ -240,6 +240,7 @@ Reported off the user's own card on the 8-room guided test story and on the conv
 | `dbf90d7` | an autoplayed part carries its autoplay into the pack |
 | `e88753f` | a move naming one part goes straight to that part, instead of becoming the chapter menu with that part preselected |
 | `c09e52e` | the pack begins on the part its start names, and the gauge counts every part the pack reads aloud |
+| `64862e9` | `story_reader` keeps the parts that carry neither audio nor words, and the branches that lead to them; such a part gets no MP3 and its stage names no `audio`, and the MP3 playlist and the two DAISY writers skip it |
 
 `totalChapters` named 3 chapters for a story that visits 6 spoken stages and reached 100 % halfway. It now names every stage the pack reads aloud, which is what the runtime adds to the visited chapters.
 
@@ -253,9 +254,18 @@ Reported off the user's own card on the 8-room guided test story and on the conv
 
 ### What the pack's own numbers say
 
-- 118 of the 394 stages walked through the Calico pack carry no audio and are dropped by `story_reader.read_story`'s `if segments or part.lines:`.
-- 63 choices in the source reach the Book as 38.
-- 22 walked stages are unreachable from `startAction`.
+Before `64862e9`, reading the Calico pack back in dropped 119 of its 395 parts — every one that carries a picture, an inventory change or a wheel to scroll through and says nothing — and 63 choices reached the Book as 38. The rebuilt pack:
+
+| | |
+| :--- | :--- |
+| read back | 395 parts, 119 of them silent, 63 offering a choice, 291 item changes over 34 inventory items |
+| the pack's files | 276 scene MP3s beside `silent.mp3` and `title.mp3`, 697 `img/*.lif` |
+| dangling references | none: no part points at a sound or a picture the pack does not hold |
+| the emulator | `emulator.read_story` walks all 789 stages of the pack's graph with no missing file |
+
+`/tmp/calico-count/tools/after.py` (scratch, not in the repo) prints those numbers.
+
+Still open, and written in the manual's Known limitations: a Flam or Lunii pack read back in reports no picture of its own, because its `img/` names each picture after the stage that shows it — which is how the reader tells a converter's card from an illustration. A story moved off a Flam onto another format is drawn again from the cover.
 
 ### The test story
 
@@ -412,6 +422,9 @@ Open in other repositories, none open in `daisy-convertor`:
 | `8d1c31c` | `backup` reads a Flam story back decrypted and drops the `key` file, so the pack carries no serial: it converts onward with no card in sight and `install` re-keys it for whatever card takes it back. `--backup-flam MOUNT DEST` runs it over the card |
 | `2c86e80` | the same backwards for a Lunii: each head deciphered with the shared key, `bt` left out, the pack named after the folder the card lists it under. `--backup-lunii MOUNT DEST`, plus `stories()`, `free_space()` and `is_pack()` for both cards |
 | `74235a7` | a **Stories list** button beside the two format boxes, drawn only while Flam or Lunii is the format: a tick per story with its name, uuid and size, the space left on the card under them, **Save packs**, **Backup the Flam** / **Backup the Lunii** asking once, and **Send a story** taking a pack off the disk and refusing one that does not hold that card's required files |
+| `194077c` | `web/card.js` writes the card itself — the same `.mdf` keys, key file, ciphered heads, `bt` cut and story list as `flam_device.install` and `lunii_device.install`; the archive list gains **Send to the Flam** and **Send to the Lunii**, and a browser that cannot be asked for a folder says so and downloads the pack instead. `tests/web/card.test.mjs`, `aes.test.mjs` and `tea.test.mjs` hold it to the same vectors as the Python card tests |
+| `5e11a4c` | the README and the manual stop saying a browser cannot write onto a card; the two limits that remain (no disk usage, no rename) are written down, the parity exceptions lose the two sends and gain **Send to the Merlin**, and the Lunii `bt` line is corrected to the card's own `.md` key |
+| `64862e9` | a story pack read back in keeps the parts that say nothing — a picture, an inventory change, a wheel — and the choices that lead to them; such a part gets no MP3 and its stage names no `audio`, and the MP3 playlist and the two DAISY packs skip it, having nothing to put on a track |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 

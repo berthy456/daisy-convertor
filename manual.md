@@ -47,6 +47,7 @@ No arguments opens the GUI, and `-v` alone opens it with its log frame carrying 
 | `--backup-lunii MOUNT DEST` | the folder a mounted Lunii is seen as, and the folder the packs are written to | reads every story the card's `.pi` lists back from its `.content/<8 hex>` folder and writes each one to DEST as a `.plain.pk`, without the `bt` the card carries. Exits 0 when at least one story was written, 1 when none was |
 | `--install-merlin MOUNT` | the folder a mounted Merlin card is seen as | with `--format merlin` only: the story's `.mp3` and `.jpg` go at the card's root and its records join the card's own `playlist.bin`, under the card's own root. With any other format it exits 2. Two `--install-…` flags together exit 2 |
 | `--merlin-mounts` | | lists each folder this machine has a disk mounted under and says whether a Merlin card's `playlist.bin` sits at its root, then stops. Exits 0 when a Merlin card was found, 1 when it was not |
+| `--jobs FILE` | a `jobs.json` the window's **Jobs** list wrote | instead of a pack, runs the jobs in FILE one after the other, each with the settings it was kept with; a job that fails is said so and the batch goes on. Exits 2 when the file cannot be read, 1 when at least one job failed |
 | `--version` | | |
 
 Before converting:
@@ -68,9 +69,13 @@ Cover:
 | `--cover-crop` | `top` `center` `bottom` | `center` |
 | `--cover-zoom FACTOR` | 0–4 | 0 shows the whole picture and fills the frame's empty room with the card's own second colour, 1 fills the frame, more than 1 enlarges it past the frame so it can move sideways |
 | `--cover-focus X Y` | two fractions | where the frame sits in the room the enlarged picture leaves around it: `0.5 0.5` is the middle, `0` the left or top edge, `1` the right or bottom one. What the window's drag leaves, in place of `--cover-crop`; values outside 0–1 are brought back |
+| `--cover-aspect FACTOR` | 0.5–2 | widens or narrows the picture against the frame: 1 is the shape the fit chose, less leaves the frame's band at the sides, more pushes the picture past them. The **Display** card's Aspect ratio row steps it by 0.05 at a time |
 | `--ai-cover` | | redraws the cover with the shadow-and-light models before the cards are drawn: the cropped picture is what they are given, and what they answer with is what the cards are drawn over. Needs the cover tools, installed from the window's **Options** page, and `--format lunii`; with any other format it exits 2 |
 | `--cover-scenes` / `--no-cover-scenes` | | redraws every picture a story pack carries for its parts, not only its cover. Does nothing for a book converted from scratch: its cards all reuse the cover, which was just redrawn. The **Advanced** page's tick writes the same choice into the settings, which a run with no flag reads |
+| `--cover-original` / `--no-cover-original` | | keeps the pictures a story pack carries as that pack carries them: no search for another picture, and nothing drawn over them. The crop, the zoom, the shape and the two greys still apply, to every picture of the pack. Only a story this tool wrote carries pictures of its own. The **Display** card's tick writes the same choice into the settings, which a run with no flag reads |
+| `--cover-audio-original` / `--no-cover-audio-original` | | keeps the sound a story pack carries for its cover as it carries it: `title.mp3` is that file copied, never re-spoken nor replaced by silence. The **Audio** card's tick writes the same choice into the settings, which a run with no flag reads |
 | `--cover-param NAME=VALUE` | `blur` `paint_blend` `keep_ratio` `clothes_at` `white_value` `gray_value` `dark_value` `dark_below` `outline` `supersample` `contrast_boost` `shine_at`, and `paint=yes/no` | one fine-tuning value of the cover models, as the window's **Advanced** page sets it; repeat the flag for each one. Each name takes the range its own slider has. A name the models do not know, or a value outside its range, exits 2 |
+| `--install-cover` | | instead of a pack, builds the cover tools in the app's own folder — the pinned packages and the two models — and says which interpreter now holds them. The base is the run's `--tts-python`, or the Python the settings hold, which is the base of every environment the app builds |
 
 Chapter card speech:
 
@@ -79,7 +84,10 @@ Chapter card speech:
 | `--announce` | `off` `number` `number_of` `title` `number_title` `title_number` `chapter` `prompt` `snippet` | what the card says; `prompt` is the default. A pattern needing a name falls back to `chapter` when the parts carry no synced text. `snippet` plays the part's own opening instead of any words |
 | `--card-seconds` | 0.5–30 | 3.0. How many seconds of the part a card plays: with `--announce snippet`, and with any `--cut` below chapter |
 | `--card-total` / `--no-card-total` | | whether the drawn card counts the parts: `4/12` or `4` |
+| `--card-word` / `--no-card-word` | | writes the word for the part beside its number on each chapter card, as in `CHAPTER 4`; `--no-card-word` letters the number alone |
 | `--card-title` / `--no-card-title` | | draws the part's own name on a second line of each chapter card, as in `THE WOLF`; `--no-card-title` letters the number alone |
+| `--card-title-big` / `--no-card-title-big` | | letters the part's name at twice the size of the card's opening words; `--no-card-title-big` letters it at that size. A name too long for the band is still shrunk to fit it. The **Display** card's tick, beside the **Display text** choices, writes the same choice into the settings, which a run with no flag reads |
+| `--card-osd` / `--no-card-osd` | | draws the on-screen lettering on the chapter cards at all; `--no-card-osd` leaves the cover plain, number included |
 | `--card-number-at` | `top_left` `top_centre` `top_right` `centre_left` `centre` `centre_right` `bottom_left` `bottom_centre` `bottom_right` | where the card's number line is drawn: three bands down the card (top, centre, bottom) times three across it (left, centre, right); `top_right` |
 | `--card-title-at` | the same nine places | where the card's title line is drawn; `top_left`. A pair putting both lines at one place moves the title to the next free place |
 | `--card-negative` / `--no-card-negative` | | draws the black-and-white Lunii cards light-for-dark. Only those cards have a negative |
@@ -124,6 +132,21 @@ Each archive carries the format it holds in its name. The two `.pk` archives kee
 For the story formats the Telmi story folder is always written as well; the archive is made from it. The `mp3`, `daisy2` and `daisy3` packs have no story folder: what the tool writes is the archive.
 
 A story that lists its own items keeps them where a player can show them: the Telmi folder and the Flam pack. A Lunii card has no inventory, so `lunii` and `lunii-pk` write no items, no operations on them and none of their pictures, and say how many were left out.
+
+### The audio each player accepts
+
+| Format | What the player takes | What this tool writes |
+| :--- | :--- | :--- |
+| `telmi` | MP3, 44100 Hz, mono or stereo, 64–192 kbps, taken as it is only where a pack already in Telmi format is imported: `ConvertFolderTelmi.js` copies each file. The player itself resamples whatever it is given — `mpg123_format(handle, 44100, 2, …)` | 44100 Hz mono CBR 128 kbps, except a part whose clips are whole MP3s at one rate, which is joined frame by frame |
+| `lunii`, `lunii-pk` | MP3 at 44100 Hz or higher, mono | the source bytes when the source is already MP3 at 44100 Hz or higher and mono; otherwise 44100 Hz mono CBR 128 kbps |
+| `flam`, `flam-pk` | any MP3. The launcher reaches each second through the `.mp3map` beside the sound, whose byte offsets and durations are counted in samples at 88200 Hz whatever rate the sound was written at | the source bytes, with a `.mp3map` built from the file's own frame headers |
+| `merlin` | 44.1 kHz stereo 128 kb/s, no ID3 tag | always re-encoded to 44100 Hz, stereo, CBR 128 kbps |
+| `mp3` | any MP3 a plain player reads | the same rule as the story folder: joined whole where the clips allow it, otherwise 44100 Hz mono CBR 128 kbps |
+| `daisy2`, `daisy3` | the pack's own rate | joined whole where the clips allow it — the 22050 Hz mono 56 kbps reference pack stays that; a trimmed or spoken clip is written at 44100 Hz mono CBR 128 kbps |
+
+Two sounds are always written new, whatever the format: a chapter that carries no audio and is spoken, and any clip trimmed out of a longer one, which is what `--card-seconds` cuts.
+
+`--cover-audio-original` copies the pack's own cover sound into `title.mp3` instead of re-speaking it. From there it follows the same rule as every other sound of the pack: unchanged for a Telmi, a Flam or a DAISY pack, unchanged for a Lunii when it is already MP3 at 44100 Hz or higher and mono, re-encoded for a Merlin.
 
 ### Telmi story folder
 
@@ -500,7 +523,7 @@ All 26 source MP3s are consumed; none are dropped.
 6. The final chapter's `ok` is `null`. The published sample pack does this; Telmi-Sync's own audio-list importer instead wraps around to the first chapter. Null is chosen so the story ends.
 7. Stage keys are `m0..mN` (cards) and `s0..sN` (chapters), matching Telmi-Sync's audio-list importer.
 8. `uuid` is `uuid5` seeded from `dc:identifier`, so re-converting the same pack gives the same story id. Telmi-Sync generates its own ids as `<prefix>-<hex timestamp>`; any slug-safe value under 36 characters is accepted.
-9. Every chapter is re-encoded to 44100 Hz, mono, CBR 128 kbps, even when the source is already compliant.
+9. Whole MP3 clips at one rate are joined frame by frame, with no re-encode. Anything trimmed, and anything that is not MP3 or is a mix of codecs, is written at 44100 Hz, mono, CBR 128 kbps. Each pack then applies its own rule on top — see *The audio each player accepts*.
 10. `age` is 0 and `category` is empty: DAISY 2.02 carries no audience-age field, and both feed the folder name.
 11. Every top-level outline entry with audio becomes a chapter, including entries such as *Table des matières* or *Fin du livre*. Nothing is dropped on a title guess.
 

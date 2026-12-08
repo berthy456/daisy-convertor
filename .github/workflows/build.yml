@@ -49,11 +49,13 @@ jobs:
           pip install -e .[dev]
       # The mark at the left of the bar is the one part of the window Windows draws
       # itself, which no Linux or macOS run can see: this asks Windows what it holds.
+      # The cover's advanced page is asked here too, because its sliders are the other
+      # widgets whose Tk differs between the three systems.
       # A runner's own log cannot be read from outside GitHub, so a failure writes
       # what the probe answered into the run's annotations.
-      - name: Check the bar's icon
+      - name: Check the window on Windows Tk
         run: |
-          $seen = python -m pytest tests/test_gui.py -q -k "bar_mark or app_icon" 2>&1
+          $seen = python -m pytest tests/test_gui.py -q -k "bar_mark or app_icon or advanced or slider" 2>&1
           if ($LASTEXITCODE) { ($seen | Select-Object -Last 25) -join "%0A" | ForEach-Object { Write-Host "::error::$_" } }
           exit $LASTEXITCODE
       - name: Download a static ffmpeg

@@ -261,14 +261,16 @@ Before `64862e9`, reading the Calico pack back in dropped 119 of its 395 parts �
 
 | | |
 | :--- | :--- |
-| read back | 395 parts, 119 of them silent, 63 offering a choice, 291 item changes over 34 inventory items |
+| read back | 395 parts, 119 of them silent, 63 offering a choice, 291 item changes over 34 inventory items, 240 carrying a picture |
 | the pack's files | 276 scene MP3s beside `silent.mp3` and `title.mp3`, 697 `img/*.lif` |
 | dangling references | none: no part points at a sound or a picture the pack does not hold |
 | the emulator | `emulator.read_story` walks all 789 stages of the pack's graph with no missing file |
 
 `/tmp/calico-count/tools/after.py` (scratch, not in the repo) prints those numbers.
 
-Still open, and written in the manual's Known limitations: a Flam or Lunii pack read back in reports no picture of its own, because its `img/` names each picture after the stage that shows it — which is how the reader tells a converter's card from an illustration. A story moved off a Flam onto another format is drawn again from the cover.
+Closed by `#36`: a Flam or Lunii pack read back in now reports each part's own picture — the unlettered ground `img/sK.lif` that the card `img/mK.lif` was lettered over. Calico reads back **240 of its 395 parts with a picture**, exactly the 240 its source pack carries; the epreuve reads back 9 of its 10. A part that shows the card it was read from still reports none, which is right: handing it `mK.lif` would letter it a second time. `/Users/admin/daisy-samples/flam-checks/epreuve-cards_before_fix.png` is the epreuve reconverted before the fix — ten cards cut from the cover, all alike; `epreuve-cards_after_fix.png` is the same run after it — the nine rooms' own colours, each under its own lettering.
+
+What the fix costs is written in the manual's Known limitations: a ground a Flam drew at 320x212 is enlarged to a 640x480 Telmi screen when the story goes on from there.
 
 ### The test story
 
@@ -440,6 +442,7 @@ Open in other repositories, none open in `daisy-convertor`:
 | `194077c` | `web/card.js` writes the card itself — the same `.mdf` keys, key file, ciphered heads, `bt` cut and story list as `flam_device.install` and `lunii_device.install`; the archive list gains **Send to the Flam** and **Send to the Lunii**, and a browser that cannot be asked for a folder says so and downloads the pack instead. `tests/web/card.test.mjs`, `aes.test.mjs` and `tea.test.mjs` hold it to the same vectors as the Python card tests |
 | `5e11a4c` | the README and the manual stop saying a browser cannot write onto a card; the two limits that remain (no disk usage, no rename) are written down, the parity exceptions lose the two sends and gain **Send to the Merlin**, and the Lunii `bt` line is corrected to the card's own `.md` key |
 | `64862e9` | a story pack read back in keeps the parts that say nothing — a picture, an inventory change, a wheel — and the choices that lead to them; such a part gets no MP3 and its stage names no `audio`, and the MP3 playlist and the two DAISY packs skip it, having nothing to put on a track |
+| #36 | a pack this tool wrote keeps each part's own picture when it is converted again: `story_reader._stage_picture` no longer drops a scene stage's `sK` picture as a converter's card, so Calico reads back 240 pictures of 395 parts (its source pack's own 240) and a Flam story reconverted to Telmi draws its cards over the story's own pictures instead of over the cover; `web/story.js` mirrors it |
 | `8a56821` | one copy of the three typefaces: `web/fonts/` is written by `tools/make_web_fonts.py` from `src/daisy2telmi/assets/` and is no longer tracked, the `test` and `web` jobs run the script, and `tests/test_make_web_fonts.py` holds the two sides to the same three names — 9,5 MB untracked |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.

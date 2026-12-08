@@ -422,12 +422,22 @@ def test_a_part_picture_the_pack_carries_reads_back_with_it(tmp_path: Path) -> N
     assert book.chapters[0].image.parent.name == "images"
 
 
-def test_a_picture_the_converter_wrote_is_not_read_back_as_a_part_picture(tmp_path: Path) -> None:
+def test_a_part_keeps_the_ground_the_converter_drew_under_its_card(tmp_path: Path) -> None:
     nodes = json.loads(json.dumps(NODES))
     nodes["stages"]["s0"]["image"] = "s0.png"
     book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
 
-    # `s0.png` is the stage `s0`'s own picture: the words this tool lettered on a card.
+    # `s0.png` is the picture the card `m0.png` was lettered over: the part's own, and
+    # the only copy of it a pack this tool wrote carries.
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == ["s0.png", None]
+
+
+def test_the_lettered_card_a_part_plays_over_is_not_read_back_as_its_picture(tmp_path: Path) -> None:
+    nodes = json.loads(json.dumps(NODES))
+    nodes["stages"]["s0"]["image"] = "m0.png"
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes)))
+
+    # `m0.png` is the card, lettering and all: handing it to the part would letter it twice.
     assert [chapter.image for chapter in book.chapters] == [None, None]
 
 

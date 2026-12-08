@@ -776,6 +776,24 @@ test("a part of a story this page wrote carries no picture of its own", async ()
   assert.deepEqual(book.chapters.map(pictureOf), [null, null, null, null, null, null]);
 });
 
+/** The story the page wrote, with one part showing the ground the page drew for it. */
+function groundPicture(story) {
+  const files = new Map(story.files.map((file) => [file.name, file]));
+  const nodes = structuredClone(story.nodes);
+  nodes.stages.s0.image = "s0.png";
+  const ground = `${story.dirName}/images/s0.png`;
+  files.set(ground, { name: ground, data: utf8("x") });
+  const graph = `${story.dirName}/nodes.json`;
+  files.set(graph, { name: graph, data: utf8(JSON.stringify(nodes)) });
+  return [...files.values()];
+}
+
+test("a part keeps the ground the page drew under its card", async () => {
+  const book = extractBook(groundPicture(await gonStory()), "chapter");
+
+  assert.equal(pictureOf(book.chapters[0]), "s0.png");
+});
+
 test("the picture on a story's own cover is not given to every part", () => {
   assert.deepEqual(extractBook(studioEntries(), "chapter").chapters.map(pictureOf), [null, null]);
 });

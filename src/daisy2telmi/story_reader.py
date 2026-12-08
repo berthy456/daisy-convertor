@@ -143,20 +143,21 @@ def _stage_autoplay(stage: dict) -> bool:
 
 
 def _stage_picture(root: Path, folder: str, key: str, stage: dict, drawn: bool) -> Path | None:
-    """The picture a stage carries of its own, or None when a converter drew it.
+    """The picture a stage carries of its own, or None when it shows a card instead.
 
-    A stage a converter wrote has a picture that converter wrote: a card's crop, a
-    sentence's words on the card's ground, or the card a part with no picture of its
-    own plays over, not an illustration the pack brought with it. Those layouts keep
-    the name — `s0.png` for the stage `s0`, `m0.png` for its card — except the STUdio
-    archive, which renames every asset and keeps the stage's own name beside it.
-    `drawn` says whether this graph is one of them.
+    A part with a picture of its own shows it unlettered — `s0.png` for the stage `s0`,
+    the ground the card `m0.png` was lettered over — and that file is the only copy of
+    the picture a pack this tool wrote keeps, so it reads back as the part's own. A part
+    with no picture of its own shows the card it was read from, lettering and all:
+    handing that to the part would letter it a second time. The STUdio archive renames
+    every asset and keeps the stage's own name beside it, which is what names a ground
+    this tool wrote. `drawn` says whether this graph is one of them.
     """
     given = stage.get("image")
     if not isinstance(given, str):
         return None
     name = _text(stage.get("name"))
-    written = {key, f"m{key[1:]}"} if key.startswith("s") else {key}
+    written = {f"m{key[1:]}"} if key.startswith("s") else {key}
     if (drawn and _STAGE_NAME.match(key) and Path(given).stem in written) or given.lower() == images.PLAY_IMAGE or (
         name is not None and _STAGE_NAME.match(name)
     ):

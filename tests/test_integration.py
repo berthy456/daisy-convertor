@@ -834,6 +834,45 @@ def test_a_story_pack_converted_for_the_flam_keeps_its_inventory(tmp_path, story
     assert "keeping the story's 1 inventory item(s)" in caplog.text
 
 
+GROUND_COLOURS = [(220, 30, 30), (30, 200, 60), (40, 70, 220), (235, 215, 40), (215, 45, 200), (35, 200, 210)]
+
+
+def _own_pictures(source: Path) -> list[str]:
+    """Give each part of a story folder a picture of its own, one colour each."""
+    nodes = json.loads((source / "nodes.json").read_text(encoding="utf-8"))
+    parts = [key for key, stage in nodes["stages"].items() if re.fullmatch(r"s\d+", key) and stage.get("audio")]
+    for index, key in enumerate(parts):
+        Image.new("RGB", images.screen("telmi")[0], GROUND_COLOURS[index % len(GROUND_COLOURS)]).save(
+            source / "images" / f"{key}.png"
+        )
+        nodes["stages"][key]["image"] = f"{key}.png"
+    (source / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+    return parts
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_flam_pack_converted_again_keeps_the_picture_of_each_part(tmp_path, story, monkeypatch, caplog) -> None:
+    """Converting a pack this tool wrote a second time: each part keeps its own picture."""
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    source = tmp_path / "source"
+    shutil.copytree(story, source)
+    parts = _own_pictures(source)
+
+    flam = tmp_path / "flam"
+    assert main([str(source), str(flam), "--format", "flam-pk"]) == 0
+    pack = next(flam.glob("*.plain.pk"))
+
+    again = tmp_path / "again"
+    assert main([str(pack), str(again), "--format", "telmi"]) == 0
+
+    rebuilt = _story(again)
+    grounds = [_average(rebuilt / "images" / f"s{k}.png") for k in range(len(parts))]
+    assert len(set(grounds)) == len(parts), grounds
+    assert f"{len(parts)} of them over the story's own picture" in caplog.text
+
+
 def test_flam_mounts_names_each_disk_and_says_which_is_a_flam(tmp_path, monkeypatch, caplog) -> None:
     caplog.set_level(logging.INFO)
     card = _flam(tmp_path)

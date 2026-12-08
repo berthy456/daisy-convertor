@@ -573,6 +573,17 @@ def test_the_cards_the_converter_drew_are_not_read_back_as_the_pack_s_own(tmp_pa
     assert [chapter.image for chapter in book.chapters] == [None] * CHAPTERS
 
 
+def test_a_part_keeps_the_ground_the_pack_wrote_for_it(tmp_path, story) -> None:
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["s0"]["image"] = "s0.png"
+    _rewrite(story, "nodes.json", nodes)
+    (story / "images" / "s0.png").write_bytes(images.placeholder_png(320, 212))
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        book = story_reader.read_story(pack)
+
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == ["s0.lif", None, None]
+
+
 def test_a_card_picture_the_pack_carries_comes_back_as_a_lif(tmp_path, story) -> None:
     nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
     nodes["stages"]["m0"]["image"] = "gon.png"

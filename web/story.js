@@ -425,20 +425,21 @@ function drawnCards(nodes) {
 const stemOf = (path) => path.split("/").pop().replace(/\.[^.]*$/u, "");
 
 /**
- * The picture a stage carries of its own, or null when this tool drew it.
+ * The picture a stage carries of its own, or null when it shows a card instead.
  *
- * A stage this tool wrote has a picture this tool wrote: a card's crop, a sentence's
- * words on the card's ground, or the card a part with no picture of its own plays
- * over, not an illustration the pack brought with it. Its layouts keep the name —
- * `s0.png` for the stage `s0`, `m0.png` for its card — except the STUdio archive,
- * which renames every asset and keeps the stage's own name beside it. `drawn` says
- * whether this graph is one of them.
+ * A part with a picture of its own shows it unlettered — `s0.png` for the stage `s0`,
+ * the ground the card `m0.png` was lettered over — and that file is the only copy of
+ * the picture a pack this tool wrote keeps, so it reads back as the part's own. A part
+ * with no picture of its own shows the card it was read from, lettering and all:
+ * handing that to the part would letter it a second time. The STUdio archive renames
+ * every asset and keeps the stage's own name beside it, which is what names a ground
+ * this tool wrote. `drawn` says whether this graph is one of them.
  */
 function stagePicture(reader, folder, key, stage, drawn) {
   const given = kept(stage.image);
   if (!given) return null;
   const name = kept(stage.name);
-  const written = STAGE_NAME.test(key) && key.startsWith("s") ? [key, `m${key.slice(1)}`] : [key];
+  const written = STAGE_NAME.test(key) && key.startsWith("s") ? [`m${key.slice(1)}`] : [key];
   if (
     (drawn && STAGE_NAME.test(key) && written.includes(stemOf(given))) ||
     given.toLowerCase() === PLAY_IMAGE ||

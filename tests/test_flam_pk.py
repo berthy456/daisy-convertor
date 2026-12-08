@@ -234,9 +234,30 @@ def test_the_chapters_are_counted_along_the_longest_run(tmp_path, story) -> None
     """The gauge counts every part the pack reads aloud, the card announcing it included.
 
     The launcher adds one chapter for each stage it enters with audio, whatever led
-    the player there, so a story of three parts read over three cards is six.
+    the player there, so a story of three parts read over three cards is six — unless
+    the card carries the role that says it is only the part's title.
     """
     assert "totalChapters = 6" in _graph(flam_pk.write_pack(story))
+
+
+def test_a_card_marked_a_spoken_title_is_not_a_chapter(tmp_path, story) -> None:
+    """The card announcing a part is not a chapter of its own.
+
+    `role = "title"` is the launcher's own marker: it reads the card and shows it, and
+    leaves it out of the gauge and out of the chapter menu. A story of three parts read
+    over three such cards counts three.
+    """
+    _rewrite(
+        story,
+        "nodes.json",
+        build_nodes(
+            [f"s{k}" for k in range(CHAPTERS)], [f"c{k}.mp3" for k in range(CHAPTERS)], card_role="title"
+        ),
+    )
+    graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
+    assert graph["totalChapters"] == CHAPTERS
+    assert [graph["stages"][f"m{k}"].get("role") for k in range(CHAPTERS)] == ["title"] * CHAPTERS
+    assert all("role" not in graph["stages"][f"s{k}"] for k in range(CHAPTERS))
 
 
 def test_the_pack_begins_on_one_chapter_and_keeps_its_menu(tmp_path, story) -> None:

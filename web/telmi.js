@@ -132,6 +132,11 @@ function nextMove(k, targets, count, actions) {
  * for the chapter that keeps one, the number of that hidden part: HOME leads to it
  * directly, its OK press leads back to the chapter, and its own HOME leads to the
  * chapter menu.
+ *
+ * `cardRole` marks every card with a role the player reads. The Flam export marks them
+ * "title": its launcher plays and shows such a stage as the announced title of the part
+ * behind it, and leaves it out of its chapter book, so the gauge and the chapter menu
+ * hold the story's parts rather than twice as many entries.
  */
 export function buildNodes(
   chapterNames,
@@ -144,6 +149,7 @@ export function buildNodes(
   chapterNext = null,
   chapterHidden = null,
   chapterBack = null,
+  cardRole = null,
 ) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
@@ -188,13 +194,15 @@ export function buildNodes(
       actions[`s${k}`] = [{ stage: `s${k}` }];
       return;
     }
-    stages[`m${k}`] = {
+    const card = {
       image: `m${k}.png`,
       audio: cardAudio[k] ?? null,
       ok: { action: `s${k}`, index: 0 },
       home: null,
       control: { ok: true, home: true, autoplay: Boolean(runs[k]) && !branches.has(k) },
     };
+    if (cardRole) card.role = cardRole;
+    stages[`m${k}`] = card;
     const target = back[k];
     const stage = {
       image: chapterImages[k] ?? null,

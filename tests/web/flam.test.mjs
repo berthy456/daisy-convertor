@@ -21,6 +21,7 @@ const { buildFlamPk, flamRuntime, md5, packName, replacedText } = await import("
 const { readZip } = await import("../../web/zip.js");
 const { decode } = await import("../../web/lif.js");
 const { formatOf, readStory, walk } = await import("../../web/emulator.js");
+const { parse } = await import("../../web/lua.js");
 
 const utf8 = (text) => new TextEncoder().encode(text);
 const fixture = (name) => readFileSync(new URL(name, FIXTURE));
@@ -89,7 +90,25 @@ test("the story graph is one Lua table the launcher returns", () => {
   assert.ok(text.startsWith("-- written by daisy2telmi, do not edit by hand\nreturn {\n"));
   assert.ok(text.includes('title = "Wesh la fée"'), "the title did not reach the graph");
   assert.ok(text.includes('name = "pièce dorée"'), "the inventory item did not reach the graph");
-  assert.ok(text.includes("totalChapters = 4"), "the longest run was not counted");
+  assert.ok(text.includes("totalChapters = 3"), "the longest run was not counted");
+});
+
+test("the pack begins on the chapter it starts on, and keeps its menu", () => {
+  const graph = parse(Buffer.from(written.get("script/nodes.lua")).toString("utf8"));
+  assert.deepEqual(graph.actions[graph.start.action], [{ stage: "m0" }]);
+  assert.deepEqual(graph.actions.m, [{ stage: "m0" }, { stage: "m1" }, { stage: "m2" }]);
+});
+
+test("the cards announcing the parts are marked their titles", () => {
+  const graph = parse(Buffer.from(written.get("script/nodes.lua")).toString("utf8"));
+  assert.deepEqual(
+    ["m0", "m1", "m2"].map((name) => graph.stages[name].role),
+    ["title", "title", "title"],
+  );
+  assert.ok(
+    ["s0", "s1", "s2"].every((name) => graph.stages[name].role === undefined),
+    "a part was marked a title beside its card",
+  );
 });
 
 test("the silent sound and its seek table are the launcher's own", () => {

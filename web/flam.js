@@ -302,6 +302,22 @@ function chapters(stages, actions) {
   return Object.keys(stages).map((name) => Boolean(playable.get(name) && stages[name].audio && stages[name].role !== "title"));
 }
 
+/** The action the launcher begins on, holding only the stage Telmi starts on.
+ *
+ *  The launcher shows an action holding several stages as a wheel it waits on, where
+ *  Telmi's own player enters the option the start names. A story that begins on its
+ *  chapter menu would otherwise open on a wheel of every chapter and read its first
+ *  announcement twice. */
+function opening(actions, start) {
+  const index = intValue(start.index ?? 0, "startAction.index");
+  const entries = actions[start.action] ?? [];
+  if (entries.length < 2 || index < 0 || index >= entries.length) return { action: start.action, index };
+  let name = start.action;
+  while (actions[name] !== undefined) name = `${name}_`;
+  actions[name] = [entries[index]];
+  return { action: name, index: 0 };
+}
+
 /** The most chapters one run of the story can reach, conditions ignored.
  *
  *  Each stage links to the action of its OK press, and of its home press when the
@@ -602,10 +618,11 @@ export async function buildFlamPk(story, { runtime }) {
     files.set("sounds/title.mp3", titleSound);
   }
 
+  const begin = opening(actions, start);
   const graph = {
     meta: { title, subtitle },
-    totalChapters: Math.max(totalChapters(stages, actions, start.action), 1),
-    start: { action: start.action, index: intValue(start.index ?? 0, "startAction.index") },
+    totalChapters: Math.max(totalChapters(stages, actions, begin.action), 1),
+    start: begin,
     title: Object.keys(titleCard).length ? titleCard : null,
     inventory: inventory.length ? inventory : null,
     stages,

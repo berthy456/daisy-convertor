@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
-from daisy2telmi import audio, cli, covers, flam_device, images, lunii_device, merlin, settings, story_reader, tea
+from daisy2telmi import audio, cli, covers, flam_device, images, lunii_device, lua_table, merlin, settings, story_reader, tea
 from daisy2telmi.cli import CARD_FORMATS, main
 from daisy2telmi.detector import StoryPack, open_pack
 from daisy2telmi.extractor import ItemOp, extract
@@ -871,6 +871,32 @@ def test_a_flam_pack_converted_again_keeps_the_picture_of_each_part(tmp_path, st
     grounds = [_average(rebuilt / "images" / f"s{k}.png") for k in range(len(parts))]
     assert len(set(grounds)) == len(parts), grounds
     assert f"{len(parts)} of them over the story's own picture" in caplog.text
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_flam_pack_counts_its_parts_not_the_cards_announcing_them(tmp_path, story, monkeypatch) -> None:
+    """The Flam's gauge and chapter menu hold the story's parts, not twice as many entries."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    source = tmp_path / "source"
+    shutil.copytree(story, source)
+    nodes = json.loads((source / "nodes.json").read_text(encoding="utf-8"))
+    cards = sorted(key for key in nodes["stages"] if re.fullmatch(r"m\d+", key))
+    for key in cards:
+        nodes["stages"][key]["audio"] = f"s{key[1:]}.mp3"
+    (source / "nodes.json").write_text(json.dumps(nodes, ensure_ascii=False), encoding="utf-8")
+
+    out = tmp_path / "flam"
+    assert main([str(source), str(out), "--format", "flam-pk"]) == 0
+    pack = next(out.glob("*.plain.pk"))
+    with zipfile.ZipFile(pack) as archive:
+        graph = lua_table.parse(archive.read("script/nodes.lua").decode("utf-8"))
+
+    parts = sorted(key for key in graph["stages"] if re.fullmatch(r"s\d+", key))
+    assert [graph["stages"][key].get("role") for key in cards] == ["title"] * len(cards)
+    assert all("role" not in graph["stages"][key] for key in parts)
+    spoken = [key for key in parts if graph["stages"][key].get("audio")]
+    assert graph["totalChapters"] == len(spoken), graph["totalChapters"]
 
 
 def test_flam_mounts_names_each_disk_and_says_which_is_a_flam(tmp_path, monkeypatch, caplog) -> None:

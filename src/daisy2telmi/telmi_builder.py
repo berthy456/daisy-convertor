@@ -59,6 +59,10 @@ class StoryReport:
 # not, and a Merlin card has none at all.
 CAPTION_PLAYERS = ("telmi", "flam", "flam-pk")
 
+# The machine whose launcher keeps a chapter book: it counts every stage it reads
+# aloud, so the cards announcing the parts have to be marked as titles.
+FLAM_PLAYERS = ("flam", "flam-pk")
+
 
 # What a card can say about the part it introduces. The title patterns need a
 # pack whose parts carry synced text; where they do not, they fall back to
@@ -407,6 +411,7 @@ def build_nodes(
     chapter_hidden: Sequence[bool] | None = None,
     chapter_back: Sequence[int | None] | None = None,
     chapter_audio: Sequence[str | None] | None = None,
+    card_role: str | None = None,
 ) -> dict:
     """Chapter-menu `nodes.json`, mirroring Telmi-Sync's own audio-list generator.
 
@@ -448,6 +453,12 @@ def build_nodes(
     `chapter_audio` is the sound each chapter stage plays, or nothing for the stage no
     audio was written for: a part that carries only its picture, an inventory change or
     a choice to scroll through is a stage of the story too, and plays its card alone.
+
+    `card_role` marks every card with a role the player reads. The Flam export marks them
+    "title": its launcher plays and shows such a stage as the announced title of the part
+    behind it, and leaves it out of its chapter book, so the gauge and the chapter menu
+    hold the story's parts rather than twice as many entries. A Telmi pack has no use for
+    a role and gets none.
     """
     if not chapter_names:
         raise StoryError("no chapters to build a story from")
@@ -514,13 +525,16 @@ def build_nodes(
             stages[f"s{k}"] = stage
             actions[f"s{k}"] = [{"stage": f"s{k}"}]
             continue
-        stages[f"m{k}"] = {
+        card: dict = {
             "image": f"m{k}.png",
             "audio": card_audio[k],
             "ok": {"action": f"s{k}", "index": 0},
             "home": None,
             "control": {"ok": True, "home": True, "autoplay": card_autoplay[k] and k not in chosen},
         }
+        if card_role is not None:
+            card["role"] = card_role
+        stages[f"m{k}"] = card
         back = chapter_back[k]
         stage = {
             "image": chapter_images[k],
@@ -1013,6 +1027,7 @@ def build_story(
                 [chapter.hidden for chapter in book.chapters],
                 [chapter.back for chapter in book.chapters],
                 scene_audio,
+                card_role="title" if player in FLAM_PLAYERS else None,
             ),
             ensure_ascii=False,
             indent=2,

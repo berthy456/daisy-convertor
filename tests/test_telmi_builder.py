@@ -107,6 +107,41 @@ def test_a_card_shows_its_image_and_waits_for_ok() -> None:
     }
 
 
+CARDS = ["c0.mp3", "c1.mp3", "c2.mp3"]
+
+
+def test_a_telmi_card_carries_no_role() -> None:
+    """`role` is a field of the Flam runtime's own graph; a Telmi pack has no use for it."""
+    assert "role" not in build_nodes(SAMPLE, CARDS)["stages"]["m1"]
+
+
+def test_a_flam_card_is_marked_a_spoken_title() -> None:
+    """The Flam gauge counts every stage it reads aloud, so a card that only announces the
+    part it leads into would be counted beside that part.
+
+    `role = "title"` is the runtime's marker for an announced title: the card is still read
+    and still shown, and is left out of the chapter count. The part behind it keeps no role,
+    so it stays the chapter the gauge counts and the chapter menu lists.
+    """
+    nodes = build_nodes(SAMPLE, CARDS, card_role="title")
+    assert nodes["stages"]["m1"] == {
+        "image": "m1.png",
+        "audio": "c1.mp3",
+        "ok": {"action": "s1", "index": 0},
+        "home": None,
+        "control": {"ok": True, "home": True, "autoplay": False},
+        "role": "title",
+    }
+    assert "role" not in nodes["stages"]["s1"]
+    assert validate_nodes(nodes) == []
+
+
+def test_a_part_hidden_behind_a_chapter_is_not_a_title() -> None:
+    """A hidden part has no card announcing it, so it carries no announcement either."""
+    nodes = build_nodes(SAMPLE, CARDS, card_role="title", **HINT)
+    assert "role" not in nodes["stages"]["s2"]
+
+
 def test_a_chapter_returns_to_the_next_card() -> None:
     """A chapter runs on by itself and waits for no button, which is what lets
     either player put it on its bedtime playlist: Telmi OS reads these same two

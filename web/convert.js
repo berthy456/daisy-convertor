@@ -29,6 +29,10 @@ export const CARD_SNIPPET_SECONDS = 3.6;
 // and a Merlin card has no screen at all.
 export const CAPTION_FORMATS = ["telmi", "flam", "flam-pk"];
 
+// The launcher that keeps a chapter book, counting every stage it reads aloud: its
+// cards have to carry the role that says they only announce the part behind them.
+export const FLAM_FORMATS = ["flam", "flam-pk"];
+
 export const PAUSE_LEVELS = ["sentence", "paragraph", "chapter", "never"];
 
 /**
@@ -343,6 +347,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     book.chapters.map((chapter) => chapter.next ?? null),
     book.chapters.map((chapter) => Boolean(chapter.hidden)),
     book.chapters.map((chapter) => chapter.back ?? null),
+    FLAM_FORMATS.includes(options.player ?? "telmi") ? "title" : null,
   );
   const notes = buildNotes(book);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });

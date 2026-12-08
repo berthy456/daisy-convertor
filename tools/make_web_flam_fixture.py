@@ -2,10 +2,11 @@
 
     .venv/bin/python tools/make_web_flam_fixture.py
 
-`tests/web/fixtures/flam/story/` is a converted Telmi folder. `pack.json` beside it is
-what `flam_pk.write_pack` wrote out of it: the entry names in the order the launcher
-reads them, the pack's name, and the bytes of every entry the page can write without
-drawing a picture of its own. The pictures the page draws on its own canvas are named,
+`tests/web/fixtures/flam/story/` is the story folder a Flam conversion writes.
+`pack.json` beside it is what `flam_pk.write_pack` wrote out of it: the entry names in
+the order the launcher reads them, the pack's name, and the bytes of every entry the
+page can write without drawing a picture of its own. The pictures the page draws on its
+own canvas are named,
 not compared; the story runtime's entries are named too, and compared off the folder
 each build ships.
 """
@@ -64,6 +65,7 @@ def story_folder(directory: Path) -> Path:
         [[ItemOp(type=0, item=0, number=1)], [], [ItemOp(type=1, item=1, playing_time=True)]],
         [False, False, True],
         [None, (2,), (0, 1)],
+        card_role="title",
     )
     (directory / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
     (directory / "notes.json").write_text(json.dumps(build_notes(book)), encoding="utf-8")

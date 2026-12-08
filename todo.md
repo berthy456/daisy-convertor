@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the twenty-two commits since it are local, waiting for the user's card test before they are pushed.
+State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the twenty-four commits since it are local, waiting for the user's card test before they are pushed.
 
 ## Where things stand
 
@@ -9,8 +9,8 @@ State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the twenty
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1147 pass + 3 skip without the GUI file on this Mac (303 s), 353 pass + 3 skip for the GUI file in the `gate` container (62 s) |
-| Browser tests | 368: 367 pass, 1 skip |
+| Python tests | 1156 pass + 3 skip without the GUI file on this Mac (286 s), 1504 pass + 11 skip for the whole suite in the `gate` container (440 s) |
+| Browser tests | 374: 373 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
@@ -137,8 +137,8 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 - The CLI is `.venv/bin/python -m daisy2telmi.cli <input> <output> --format telmi`; `.venv/bin/daisy-convertor` is not created by the local install, and the output folder is a positional, not a flag.
 - The `gate` container's Xvfb is often a defunct process; a stale `/tmp/.X99-lock` then makes its `pgrep Xvfb` guard skip starting a server and every GUI test skips. Clear both files first.
 - `gate`'s PID 1 is `sleep 7200`: the container stops two hours after it starts, and `docker exec` on a stopped container answers "is not running" — that is a container to restart, not a test failure.
-- The 8 Python skips in `gate` are all a sample that is not on the machine, never skipped code: 3 in `tests/test_published_pack.py:21`, `:26`, `:34` (`_00_La reine des pirates_fffffd-19d14f92f57`, gitignored and deleted from disk), 2 in `tests/test_lunii_pk.py:177`, `:182` (a published Lunii pack that is not here), 3 in `tests/test_web_converter.py:44`, `:80`, `:122` (`gate` has no node). The 1 browser skip is in the same family.
-- Timings worth knowing: the whole Python suite in `gate` 360 s, the same suite without `tests/test_gui.py` 232 s on this Mac, browser ≈ 10 s. `tests/test_ombres.py` alone is 16 tests in ≈ 1 s, so it is cheap to run on its own while iterating.
+- The 11 Python skips in `gate` are never skipped code. 8 are a sample or a tool that is not on the machine: 3 in `tests/test_published_pack.py:21`, `:26`, `:34` (`_00_La reine des pirates_fffffd-19d14f92f57`, gitignored and deleted from disk), 2 in `tests/test_lunii_pk.py:177`, `:182` (a published Lunii pack that is not here), 3 in `tests/test_web_converter.py:44`, `:80`, `:122` (`gate` has no node). 3 are the GUI file's own conditions: `tests/test_gui.py:110` (only Windows draws the bar the mark goes in), `:381` (no window manager answers a window being put away — Xvfb is not one), `:1626` (`tkinterdnd2` is not installed). The 3 Python skips on this Mac are the 3 published-sample ones, and only those: `node` and the published Lunii pack are here, and `tests/test_gui.py` is left out of that run. The 1 browser skip is in the same family.
+- Timings worth knowing: the whole Python suite in `gate` 440 s, the same suite without `tests/test_gui.py` 286 s on this Mac, browser ≈ 16 s. `tests/test_ombres.py` alone is 16 tests in ≈ 1 s, so it is cheap to run on its own while iterating.
 
 ## 4. How the work is done
 
@@ -182,7 +182,7 @@ docker exec -w /repo -e PYTHONPATH=/repo/src:/repo/tests -e DISPLAY=:99 gate pyt
 | `make_web_voices.py` | regenerates `web/voices/`: the card phrases in every language. A browser tab can play speech but cannot capture it to a file, so the page ships clips instead of synthesising |
 | `make_web_flam_runtime.py` | copies the Flam story runtime into `web/flam_runtime/`, which the page fetches when it writes a `.plain.pk` |
 | `make_web_fonts.py` | copies the three typefaces into `web/fonts/`, which the page lettering its cards fetches; the only one of the generated `web/` folders that is not tracked |
-| `make_web_flam_fixture.py` | writes the story folder and the Flam pack the web tests compare against — the browser suite and the Python suite are held to the same bytes |
+| `make_web_flam_fixture.py` | writes the story folder and the Flam pack the web tests compare against — the browser suite and the Python suite are held to the same bytes. It has to be re-run after any `flam_pk.py` change: it was last run at `ad885eb`, so `79279e3` went untested against the page and the browser suite kept passing while the page wrote no opening action |
 | `check_exe_icon.py` | reads a built Windows exe's icon out of its PE resources and fails when a size the shell reads is missing |
 | `check_glibc.py` | fails when a bundled library needs a newer glibc than the release floor |
 | `theming_demo.py` | the Tk theming study window (`--facts` prints what this Tk offers and stops) |
@@ -244,8 +244,9 @@ Reported off the user's own card on the 8-room guided test story and on the conv
 | `e88753f` | a move naming one part goes straight to that part, instead of becoming the chapter menu with that part preselected |
 | `c09e52e` | the pack begins on the part its start names, and the gauge counts every part the pack reads aloud |
 | `64862e9` | `story_reader` keeps the parts that carry neither audio nor words, and the branches that lead to them; such a part gets no MP3 and its stage names no `audio`, and the MP3 playlist and the two DAISY writers skip it |
+| #37 | the cards carry `role = "title"`, so the gauge and the chapter menu hold the story's parts and not twice as many entries |
 
-`totalChapters` named 3 chapters for a story that visits 6 spoken stages and reached 100 % halfway. It now names every stage the pack reads aloud, which is what the runtime adds to the visited chapters.
+`totalChapters` named 3 chapters for a story that visits 6 spoken stages and reached 100 % halfway. `c09e52e` made it name every stage the pack reads aloud, which is what the runtime adds to the visited chapters; `#37` takes the announcement cards back out of that count, because they are the parts' titles, not parts of their own.
 
 ### What the card still says, from the user's review
 
@@ -271,6 +272,10 @@ Before `64862e9`, reading the Calico pack back in dropped 119 of its 395 parts �
 Closed by `#36`: a Flam or Lunii pack read back in now reports each part's own picture — the unlettered ground `img/sK.lif` that the card `img/mK.lif` was lettered over. Calico reads back **240 of its 395 parts with a picture**, exactly the 240 its source pack carries; the epreuve reads back 9 of its 10. A part that shows the card it was read from still reports none, which is right: handing it `mK.lif` would letter it a second time. `/Users/admin/daisy-samples/flam-checks/epreuve-cards_before_fix.png` is the epreuve reconverted before the fix — ten cards cut from the cover, all alike; `epreuve-cards_after_fix.png` is the same run after it — the nine rooms' own colours, each under its own lettering.
 
 What the fix costs is written in the manual's Known limitations: a ground a Flam drew at 320x212 is enlarged to a 640x480 Telmi screen when the story goes on from there.
+
+Closed by `#37`, read off `script/nodes.lua` with `lua_table.parse` (`/tmp/calico-count/tools/graph.py`, scratch): the epreuve wrote `totalChapters = 18` for its 9 rooms — all 9 of its cards speak, and `story.lua` calls `saveProgress` for any stage with audio — and the gon pack wrote 12 for its 6 parts. With `role = "title"` on the cards they write 9 and 6.
+
+The chapter menu is the other half of that count. `saveProgress` labels each saved chapter with the raw stage id and `chapterView.lua` draws `entry.label`, so the menu listed 18 rows named `m0`, `s0`, `m1`, `s1`… for 9 rooms. The readable words the pack carries — its `text`, "Partie 1 rouge" — are what a choice wheel shows, not what a chapter row shows. Marking the cards titles halves the rows and leaves one per part; naming each row with the part's own title is not done.
 
 ### The test story
 
@@ -444,6 +449,7 @@ Open in other repositories, none open in `daisy-convertor`:
 | `64862e9` | a story pack read back in keeps the parts that say nothing — a picture, an inventory change, a wheel — and the choices that lead to them; such a part gets no MP3 and its stage names no `audio`, and the MP3 playlist and the two DAISY packs skip it, having nothing to put on a track |
 | #36 | a pack this tool wrote keeps each part's own picture when it is converted again: `story_reader._stage_picture` no longer drops a scene stage's `sK` picture as a converter's card, so Calico reads back 240 pictures of 395 parts (its source pack's own 240) and a Flam story reconverted to Telmi draws its cards over the story's own pictures instead of over the cover; `web/story.js` mirrors it |
 | `8a56821` | one copy of the three typefaces: `web/fonts/` is written by `tools/make_web_fonts.py` from `src/daisy2telmi/assets/` and is no longer tracked, the `test` and `web` jobs run the script, and `tests/test_make_web_fonts.py` holds the two sides to the same three names — 9,5 MB untracked |
+| #37 | a Flam pack's chapter book holds its parts, not twice as many entries: `build_nodes(card_role=...)` marks every card `role = "title"`, `build_story` passes it for a Flam player, and the launcher — which already left a title out of `totalChapters` and out of the gauge — stops counting the card beside the part it announces. The gon pack's `totalChapters` goes 12 → 6, the epreuve's 18 → 9. `web/telmi.js` and `web/convert.js` mirror it, and re-running `tools/make_web_flam_fixture.py` found the page missing `79279e3`'s opening action: `opening()` in `web/flam.js` mirrors `_opening`, so the page's pack no longer opens on a wheel of every chapter |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 

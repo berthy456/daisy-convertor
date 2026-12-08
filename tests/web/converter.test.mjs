@@ -228,6 +228,29 @@ test("a chapter can carry its own picture", () => {
   assert.equal(nodes.stages.m1.audio, null);
 });
 
+test("a Flam export marks its cards the titles they announce", () => {
+  const nodes = buildNodes(["s0", "s1"], ["c0.mp3", "c1.mp3"], [], false, [], null, null, null, null, null, "title");
+  assert.deepEqual(
+    ["m0", "m1"].map((name) => nodes.stages[name].role),
+    ["title", "title"],
+  );
+  assert.ok(["s0", "s1"].every((name) => nodes.stages[name].role === undefined), "a part was marked a title");
+});
+
+test("a Telmi export gives its cards no role", () => {
+  const nodes = buildNodes(["s0", "s1"], ["c0.mp3", "c1.mp3"]);
+  assert.ok(["m0", "m1"].every((name) => nodes.stages[name].role === undefined));
+});
+
+test("the page's Flam export marks its cards, its Telmi export does not", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  for (const player of ["telmi", "flam-pk"]) {
+    const story = await buildStoryFiles(await pack("gon-ruby-mp3.zip"), silent, () => {}, { player });
+    assert.equal(story.nodes.stages.m0.role, player === "flam-pk" ? "title" : undefined, player);
+    assert.equal(story.nodes.stages.s0.role, undefined, player);
+  }
+});
+
 const HIDDEN = [false, false, true];
 const BEHIND = [null, 2, null];
 

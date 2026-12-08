@@ -18,7 +18,7 @@ import pytest
 from daisy2telmi import audio, cli, covers, flam_device, images, lunii_device, merlin, settings, story_reader, tea
 from daisy2telmi.cli import CARD_FORMATS, main
 from daisy2telmi.detector import StoryPack, open_pack
-from daisy2telmi.extractor import extract
+from daisy2telmi.extractor import ItemOp, extract
 from daisy2telmi.telmi_builder import Announce, story_dir_name
 from lunii_validator import validate_studio_zip
 from nodes_validator import validate_story_dir, validate_story_zip
@@ -792,6 +792,46 @@ def test_backup_flam_copies_the_story_off_the_card_without_its_key(tmp_path, mon
         assert archive.read("info.plain").split(b"\n", 1)[0]
         assert b"return {" in archive.read("script/nodes.lua")
     assert "1 of 1 story pack(s) written" in caplog.text
+
+
+@requires_pack
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_a_story_pack_converted_for_the_flam_keeps_its_inventory(tmp_path, story, monkeypatch, caplog) -> None:
+    """A story pack that carries an inventory, run through the command line for a Flam card."""
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    source = tmp_path / "source"
+    shutil.copytree(story, source)
+    nodes = json.loads((source / "nodes.json").read_text(encoding="utf-8"))
+    parts = [key for key, stage in nodes["stages"].items() if re.fullmatch(r"s\d+", key) and stage.get("audio")]
+    (source / "images" / "item.png").write_bytes(images.placeholder_png(128, 128))
+    nodes["inventory"] = [{"name": "Clé dorée", "initialNumber": 0, "maxNumber": 3, "display": 1, "image": "item.png"}]
+    nodes["stages"][parts[0]]["items"] = [{"type": 1, "item": 0, "number": 2}]
+    nodes["stages"][parts[1]]["inventoryReset"] = True
+    (source / "nodes.json").write_text(json.dumps(nodes, ensure_ascii=False), encoding="utf-8")
+
+    out = tmp_path / "out"
+    assert main([str(source), str(out), "--format", "flam-pk"]) == 0
+
+    pack = next(out.glob("*.plain.pk"))
+    with zipfile.ZipFile(pack) as archive:
+        icons = [name for name in archive.namelist() if name.startswith("img/") and name.endswith("_inv.lif")]
+        body = archive.read("script/nodes.lua").decode("utf-8")
+    assert len(icons) == 1, icons
+    assert 'name = "Clé dorée"' in body
+    assert "init = 0" in body and "max = 3" in body
+
+    with open_pack(pack) as found:
+        book = extract(found, "chapter")
+    assert [(item.name, item.initial_number, item.max_number, item.display) for item in book.inventory] == [
+        ("Clé dorée", 0, 3, 1)
+    ]
+    assert book.inventory[0].image.name == icons[0][len("img/") :]
+    given = [chapter for chapter in book.chapters if chapter.items]
+    assert len(given) == 1, [c.title for c in given]
+    assert given[0].items == (ItemOp(type=1, item=0, number=2),)
+    assert sum(1 for chapter in book.chapters if chapter.inventory_reset) == 1
+    assert "keeping the story's 1 inventory item(s)" in caplog.text
 
 
 def test_flam_mounts_names_each_disk_and_says_which_is_a_flam(tmp_path, monkeypatch, caplog) -> None:

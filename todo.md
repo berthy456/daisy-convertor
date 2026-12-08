@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the fifteen commits since it are local, waiting for the user's card test before they are pushed.
+State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the twenty-two commits since it are local, waiting for the user's card test before they are pushed.
 
 ## Where things stand
 
@@ -103,6 +103,7 @@ The inventory is the Telmi story's list of items the player collects, and the op
 | `tests/test_flam_pk.py:431` | an inventory operation that is not one is refused |
 | `tests/test_flam_pk.py:569` | the inventory reads back out of the Flam pack, icon and reset included |
 | `tests/test_flam_pk.py:631` | the install onto a card writes the graph whole and the item's picture unciphered, and the story joins the card's list |
+| `tests/test_integration.py:799` | a story pack that carries an inventory, run through `main(... --format flam-pk)`, writes a `.plain.pk` that reads back with the item, its icon, its operation and its reset |
 | `tests/test_lunii.py:79` | the Lunii export carries no inventory, and says how many items and stages it dropped |
 | `tests/test_lua_table.py:108` | an inventory survives the Lua table the Flam launcher returns |
 | `tests/web/converter.test.mjs:521` | web: no inventory, nothing said about one |
@@ -114,8 +115,8 @@ The inventory is the Telmi story's list of items the player collects, and the op
 
 ### What is not covered
 
-- **No GUI test names the inventory**: `grep inventory tests/test_gui.py` is empty. The window carries it through the read-back (task #371) without showing it, so nothing proves the window still converts a story with its items intact.
-- **No CLI test file exists at all** (`tests/test_cli.py` is absent). The CLI's inventory path is only reached through `tests/test_integration.py`.
+- **No GUI test names the inventory**: `grep inventory tests/test_gui.py` is empty. It cannot: the window hands the pack path to `cli.convert` and nothing else, and every GUI test that runs a "conversion" replaces `gui.convert` (25 of them) or `app._convert` — the GUI suite runs in `gate`, which has no ffmpeg. What the window proves is only that its flags reach the converter.
+- **No CLI test file exists at all** (`tests/test_cli.py` is absent). The command line is exercised through `tests/test_integration.py`, which now covers the inventory end to end: a story pack carrying one, `main(... --format flam-pk)`, and the written `.plain.pk` read back.
 - **Only the Flam install is proven to carry it**: `tests/test_flam_pk.py:631` writes a real `.plain.pk` onto a fake card and checks the ciphered graph and the item's unciphered picture both arrive, with the story listed. The Lunii card has no inventory to carry, and the Merlin export is a playlist of sound with no story graph at all.
 - **The other writers carry no inventory** — `lunii_pk.py`, `playlist.py`, `merlin.py` and `daisy_writer.py` hold zero hits. Those machines have no inventory concept, so this is a decision to keep, not a gap to fill. `src/daisy2telmi/lunii.py:92` now says out loud how many items and stages the Lunii export dropped, instead of letting them vanish between the two formats.
 

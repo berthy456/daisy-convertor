@@ -250,9 +250,9 @@ Reported off the user's own card on the 8-room guided test story and on the conv
 
 ### What the card still says, from the user's review
 
-- No beep at the end of any chapter.
-- The first play of a part replays itself; the second play jumps to the next one.
-- A part that should lead to the next one stops on a wheel holding every chapter.
+- No beep at the end of any chapter. Nothing was dropped on the way: `grep -rn beep src/daisy2telmi/flam_runtime/` is empty, and the only sound the shipped runtime asks for outside a stage's own audio is `audio-stress.mp3`, which belongs to the `image-stress` widget this converter never writes. A chapter's end is silent unless the story's own audio says something.
+- The first play of a part replays itself; the second play jumps to the next one. Explained by the pack's own graph, below.
+- A part that should lead to the next one stops on a wheel holding every chapter. Explained by the pack's own graph, below.
 - The orange part's own words say "you took the first path" when the wheel's second choice was taken.
 - One card reads `partie 1` where the story is on part 7 — a picture, not a graph.
 
@@ -276,6 +276,30 @@ What the fix costs is written in the manual's Known limitations: a ground a Flam
 Closed by `#37`, read off `script/nodes.lua` with `lua_table.parse` (`/tmp/calico-count/tools/graph.py`, scratch): the epreuve wrote `totalChapters = 18` for its 9 rooms — all 9 of its cards speak, and `story.lua` calls `saveProgress` for any stage with audio — and the gon pack wrote 12 for its 6 parts. With `role = "title"` on the cards they write 9 and 6.
 
 The chapter menu is the other half of that count. `saveProgress` labels each saved chapter with the raw stage id and `chapterView.lua` draws `entry.label`, so the menu listed 18 rows named `m0`, `s0`, `m1`, `s1`… for 9 rooms. The readable words the pack carries — its `text`, "Partie 1 rouge" — are what a choice wheel shows, not what a chapter row shows. Marking the cards titles halves the rows and leaves one per part; naming each row with the part's own title is not done.
+
+### The pack that went on the card, read back out
+
+The same story converted twice, uuid `9A36CCCD`:
+
+| | `Le_tr_sor_de_Calico_Jack.flam.9A36CCCD.plain.pk`, 83 707 145 B, 6 déc 13:33 — the pack on the card | `Calico_Jack_after_64862e9.flam.9A36CCCD.plain.pk`, 92 825 052 B, 8 déc 03:41 |
+| :--- | :--- | :--- |
+| stages | 552: 276 parts, 276 cards | 789: 395 parts (276 with audio, 119 silent), 394 cards |
+| the action the pack starts on | `m`, holding all 276 cards | `m_`, holding `m0` alone |
+| OK presses | 548, of which 234 land on `m` and 272 on an action holding several stages | 786, of which 0 land on `m` and 63 on an action holding several stages |
+| HOME presses | 276, all of them on `m` | 395, 394 on `m` (394 cards) and 1 elsewhere |
+| pictures | 487 in `img/` beside the 25 runtime icons in `img/script/`; 103 of 276 parts play over `play.lif`, the plain cover drawn for a part that brings no picture, the first part among them | 672 in `img/`, the same 25 in `img/script/`; no part plays over a runtime icon |
+| sounds | 278 MP3s, no `cK.mp3` card announcement | 278 MP3s, the same |
+| `totalChapters` | 276 | 276 |
+
+`/tmp/flamtest/tools/sim.lua` (scratch) runs the shipped runtime — `flam_runtime/engine/main.lua`, `story.lua` and the modules in `flam_runtime/runtime/script/` — against an unpacked pack under a Lua stub for the firmware, and prints the screen each node shows. `/tmp/flam9/tools/auto.lua` (scratch) drives it as the tester does: play each sound to its end, press OK where the screen waits, take the first option at a wheel; `/tmp/flam9/tools/gen_durations.py` (scratch) writes the sound lengths from the pack's own MP3s. `/tmp/calico-count/tools/moves.py` and `folder_pictures.py` (scratch) read `script/nodes.lua` and `img/`.
+
+Both walks run to the driver's 1500-step limit — 1491 screens each, neither stalls. The card's pack shows a wheel on 745 of them and every one holds 276 entries; the current pack shows a wheel on 371 and every one holds 2 or 4, the story's own branch choices.
+
+The card's pack loops: `s0` plays over `play.lif`, then the 276-card wheel, then `s0` again, then the wheel again. Its `s0` names `ok → m index 1` and `home → m index 0`: an OK press opens the menu with the next card already selected, a HOME press opens it with the first card already selected, and OK on that selection plays part 1 again. Those are the review's two graph symptoms, in the pack's own numbers. The pack on the card was written at 13:33 on 6 December; `e88753f` and `c09e52e` are 17:13 and 17:16 the same day.
+
+`totalChapters` is 276 in both and `#37` does not move it here: no Calico card carries audio, and `_chapters` counts only stages with audio, so the count already named the story's parts. The count moves only where the cards speak: the epreuve's 18 → 9 and the gon pack's 12 → 6.
+
+A conversion run today from the same source at HEAD (`/tmp/calico-new/Le_tr_sor_de_Calico_Jack.flam.9A36CCCD.plain.pk`, 1293 entries, `--announce off`) writes the same 789 stages, the same `start` and the same `totalChapters`; its `script/nodes.lua` is 8 668 B larger than the 8 December one, which is `role = "title"` on 394 cards. The simulator walks it the same way as the 8 December pack: 1491 screens, no stall, wheels of 2 and 4 entries only.
 
 ### The test story
 

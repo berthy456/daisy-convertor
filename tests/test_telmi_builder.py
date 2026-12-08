@@ -960,6 +960,13 @@ def test_a_card_can_read_the_part_it_introduces() -> None:
     assert Announce(mode="number_of", language="fr").phrase(2, 7) == "2 sur 7"
 
 
+def test_a_card_can_say_the_chapter_its_number_and_the_total() -> None:
+    """A pack whose parts are only numbered still says how many there are."""
+    assert Announce(mode="chapter_of", language="fr").phrase(2, 7) == "Chapitre 2 sur 7"
+    assert Announce(mode="chapter_of").phrase(4, 9, "La fee") == "Chapter 4 of 9"
+    assert Announce(mode="chapter_of").phrase(4) == "Chapter 4"
+
+
 def test_a_pack_whose_parts_have_no_names_falls_back_to_the_number_and_the_total() -> None:
     """Sentence-level cuts and packs without synced text have nothing to read out."""
     assert Announce(mode="title").phrase(4, 9, "") == "Chapter 4 of 9"

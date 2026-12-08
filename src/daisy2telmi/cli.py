@@ -274,8 +274,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--announce",
         choices=ANNOUNCE_MODES,
         help="what each chapter card says: nothing, the number, the number and the total, "
-        "the part's title (alone or with the number), 'chapter N', the number and a "
-        "prompt to continue, or 'snippet' to play the part's own opening instead",
+        "the part's title (alone or with the number), 'chapter N', 'chapter N of M', the "
+        "number and a prompt to continue, or 'snippet' to play the part's own opening instead",
     )
     speech.add_argument(
         "--card-seconds",

@@ -81,7 +81,7 @@ Chapter card speech:
 
 | Flag | Values | Notes |
 | :--- | :--- | :--- |
-| `--announce` | `off` `number` `number_of` `title` `number_title` `title_number` `chapter` `prompt` `snippet` | what the card says; `prompt` is the default. A pattern needing a name falls back to `chapter` when the parts carry no synced text. `snippet` plays the part's own opening instead of any words |
+| `--announce` | `off` `number` `number_of` `title` `number_title` `title_number` `chapter` `chapter_of` `prompt` `snippet` | what the card says; `title` is the default, which is the setting the app keeps. A pattern needing a name falls back to `chapter_of`, then to `chapter` when there is no total to say. `snippet` plays the part's own opening instead of any words |
 | `--card-seconds` | 0.5–30 | 3.0. How many seconds of the part a card plays: with `--announce snippet`, and with any `--cut` below chapter |
 | `--card-total` / `--no-card-total` | | whether the drawn card counts the parts: `4/12` or `4` |
 | `--card-word` / `--no-card-word` | | writes the word for the part beside its number on each chapter card, as in `CHAPTER 4`; `--no-card-word` letters the number alone |

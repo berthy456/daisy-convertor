@@ -71,6 +71,7 @@ FLAM_PLAYERS = ("flam", "flam-pk")
 ANNOUNCE_MODES = (
     "prompt",
     "chapter",
+    "chapter_of",
     "number",
     "number_of",
     "title",
@@ -179,6 +180,8 @@ class Announce:
             return lang.number_of.format(n=number, total=total) if total else chapter
         if self.mode == "chapter":
             return chapter
+        if self.mode == "chapter_of":
+            return lang.chapter_of.format(n=number, total=total) if total else chapter
         if not title:
             return lang.chapter_of.format(n=number, total=total) if total else chapter
         if self.mode == "title":

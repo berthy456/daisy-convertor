@@ -3121,6 +3121,11 @@ def test_every_card_pattern_is_offered_in_the_language_of_the_window(
     assert app.options["announce"] == "number_title"
     assert app.announce().phrase(1, 3, "Le lapin") == "1. Le lapin"
 
+    app.announce_box.set(shown[gui.ANNOUNCE_MODES.index("chapter_of")])
+    app._choose_announce()
+    assert app.options["announce"] == "chapter_of"
+    assert app.announce().phrase(2, 7, "Le lapin") == "Chapter 2 of 7"
+
 
 def test_the_extract_length_is_put_away_when_no_card_plays_an_extract(app: gui.App, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))

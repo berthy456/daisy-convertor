@@ -174,6 +174,30 @@ def test_an_audio_pack_copies_nothing(tmp_path: Path) -> None:
     assert playlist._copy_source(book, tmp_path, None, tmp_path) == []
 
 
+def test_a_part_with_neither_audio_nor_words_gets_no_track(tmp_path: Path, monkeypatch) -> None:
+    """A story pack read back is full of parts that say nothing: their pictures, their
+    inventory changes and their choices are parts of the game, but a playlist is one
+    track per part and this one has nothing to put on it."""
+    book = make_book(
+        chapters=(
+            Chapter("Le loup et l'agneau", (AudioSegment(tmp_path / "a.mp3"),)),
+            Chapter("Le loup résigné", ()),
+            Chapter("Le lion et la rat", (AudioSegment(tmp_path / "b.mp3"),)),
+        )
+    )
+    monkeypatch.setattr(
+        playlist.audio, "render", lambda segments, dest, limit=None: dest.write_bytes(b"\xff\xfb")
+    )
+    monkeypatch.setattr(playlist.audio, "duration", lambda _p: 4.0)
+
+    written = playlist.export(book, None, tmp_path / "out")
+
+    assert [p.name for p in written if p.suffix == ".mp3"] == [
+        "001 - Le loup et l'agneau - Le loup et l'agneau.mp3",
+        "002 - Le lion et la rat - Le loup et l'agneau.mp3",
+    ]
+
+
 def test_interludes_are_named_after_the_chapter_and_levelled_against_it(tmp_path: Path, monkeypatch) -> None:
     book = make_book()
     folder = tmp_path / "out"

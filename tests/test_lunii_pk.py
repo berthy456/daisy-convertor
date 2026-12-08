@@ -81,6 +81,24 @@ def test_the_pack_is_one_the_device_will_take(tmp_path, story) -> None:
     assert validate_plain_pk(write_pack(story), night_mode=True) == []
 
 
+def test_a_part_that_carries_only_a_picture_gets_no_sound(tmp_path, story) -> None:
+    """The part a game carries with no sound of its own is written with none: the card it
+    plays over and the picture it shows are all the device gets."""
+    with zipfile.ZipFile(write_pack(story)) as archive:
+        before = len(records(archive.read("si.plain")))
+
+    nodes = json.loads((story / "nodes.json").read_text(encoding="utf-8"))
+    nodes["stages"]["s1"]["audio"] = None
+    (story / "nodes.json").write_text(json.dumps(nodes), encoding="utf-8")
+
+    pack = write_pack(story)
+    with zipfile.ZipFile(pack) as archive:
+        after = len(records(archive.read("si.plain")))
+
+    assert after == before - 1
+    assert validate_plain_pk(pack, night_mode=True) == []
+
+
 def test_our_ni_is_the_one_lunii_qt_writes(tmp_path, story) -> None:
     """Byte for byte what Lunii.QT builds from the STUdio archive of the same story.
 

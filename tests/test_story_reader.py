@@ -273,6 +273,47 @@ def test_a_choice_the_converter_wrote_reads_back_as_it_was(tmp_path: Path) -> No
     assert [chapter.next for chapter in book.chapters] == [(1, 2), None, ()]
 
 
+SILENT_BRANCH = {
+    "startAction": {"action": "m", "index": 0},
+    "stages": {
+        "m0": stage("m0.png", "c0.mp3", {"action": "s0", "index": 0}, None),
+        "s0": stage(None, "s0.mp3", {"action": "choice", "index": 0}, {"action": "m", "index": 0}),
+        "q1": stage("pic.png", None, {"action": "on", "index": 0}, {"action": "m", "index": 0}),
+        "q2": stage(None, "q2.mp3", None, {"action": "m", "index": 0}),
+    },
+    "actions": {
+        "m": [{"stage": "m0"}],
+        "s0": [{"stage": "s0"}],
+        "choice": [{"stage": "q1"}, {"stage": "q2"}],
+        "on": [{"stage": "q2"}],
+    },
+}
+
+SILENT_NOTES = {
+    "m0": {"title": "m0", "notes": "一"},
+    "s0": {"title": "一", "notes": ""},
+    "q1": {"title": "二", "notes": ""},
+    "q2": {"title": "三", "notes": ""},
+}
+
+
+def test_a_part_that_carries_only_a_picture_is_still_a_part(tmp_path: Path) -> None:
+    """A game's stage can carry nothing but the picture it shows. A part list built
+    from the parts that speak would drop it, and with it the branch that leads there."""
+    book = extract(pack_of(write_story(tmp_path, nodes=SILENT_BRANCH, notes=SILENT_NOTES)))
+
+    assert [chapter.title for chapter in book.chapters] == ["一", "二", "三"]
+    assert [len(chapter.segments) for chapter in book.chapters] == [1, 0, 1]
+    assert book.chapters[1].body == ""
+    assert book.chapters[1].image.name == "pic.png"
+
+
+def test_a_choice_keeps_the_branch_that_carries_no_audio(tmp_path: Path) -> None:
+    book = extract(pack_of(write_story(tmp_path, nodes=SILENT_BRANCH, notes=SILENT_NOTES)))
+
+    assert [chapter.next for chapter in book.chapters] == [(1, 2), None, ()]
+
+
 HINT_NODES = json.loads(json.dumps(NODES))
 HINT_NODES["stages"]["s0"]["home"] = {"action": "h0", "index": 0}
 HINT_NODES["stages"]["h0"] = stage("h0.png", "h0.mp3", {"action": "s0", "index": 0}, {"action": "m", "index": 0})

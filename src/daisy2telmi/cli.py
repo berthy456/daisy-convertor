@@ -1171,6 +1171,7 @@ def convert(
         {
             "joined": "joined as the pack's own MP3s, which the player resamples",
             "mixed": f"some scenes joined, the rest written as {audio.SPEC}",
+            "silent": "no scene audio: every part plays its card alone",
         }.get(report.audio_mode, f"written as {audio.SPEC}"),
     )
     log.info("title.mp3 source: %s", report.title_source)

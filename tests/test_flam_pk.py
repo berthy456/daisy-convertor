@@ -365,6 +365,29 @@ def test_a_chapter_plays_over_the_picture_it_brought(tmp_path, story) -> None:
         assert f'image = "m{k}.lif"' in body, "the card keeps its lettered one"
 
 
+def test_a_part_that_carries_only_a_picture_is_written_without_a_sound(tmp_path, story) -> None:
+    """The part a game carries with no sound of its own keeps its place in the graph and
+    the picture it shows: no MP3, no seek table, and the launcher plays it silent."""
+    (story / "images" / "s1.png").write_bytes(images.placeholder_png(320, 212))
+    _rewrite(
+        story,
+        "nodes.json",
+        build_nodes(
+            [f"s{k}" for k in range(CHAPTERS)],
+            [f"c{k}.mp3" for k in range(CHAPTERS)],
+            False,
+            [None, "s1.png", None],
+            chapter_audio=["s0.mp3", None, "s2.mp3"],
+        ),
+    )
+
+    files = _pack_of(flam_pk.write_pack(story))
+    assert "sounds/s1.mp3" not in files
+    assert "sounds/s1.mp3map" not in files
+    assert "img/s1.lif" in files
+    assert 'image = "s1.lif"' in _body(files)
+
+
 def test_a_16_bit_grey_picture_keeps_its_high_byte(tmp_path) -> None:
     """Pillow saturates a 16-bit grey image at 255; the launcher keeps its high byte."""
     path = tmp_path / "grey.png"

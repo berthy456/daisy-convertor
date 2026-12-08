@@ -314,6 +314,26 @@ def test_the_parts_are_numbered_wide_enough_for_the_book_they_belong_to(tmp_path
     assert sorted(p.stem for p in written if p.suffix == ".mp3") == ["leloup001", "leloup002", "leloup003", "leloup004"]
 
 
+def test_a_part_with_neither_audio_nor_words_gets_no_part_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    """A story pack read back carries parts that say nothing: their pictures, their
+    inventory changes and their choices are parts of the game, but a DAISY part is an
+    audio file with a heading, and this one has no audio to write."""
+
+    def record(_chapter, _announce, dest: Path) -> float:
+        dest.write_bytes(b"\xff\xfb")
+        return 4.0
+
+    monkeypatch.setattr(daisy_writer, "_record", record)
+    chapters = (
+        Chapter("Le loup", (AudioSegment(tmp_path / "a.mp3"),), body="Un loup dormait."),
+        Chapter("Le carrefour", ()),
+        Chapter("Le lion", (AudioSegment(tmp_path / "b.mp3"),), body="Un lion dormait."),
+    )
+    written = daisy_writer.export(make_book(chapters=chapters), tmp_path / "pack")
+
+    assert sorted(p.stem for p in written if p.suffix == ".mp3") == ["leloup001", "leloup002"]
+
+
 def test_a_chapter_whose_marks_stop_short_of_its_audio_is_written_without_sync(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:

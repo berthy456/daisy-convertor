@@ -406,6 +406,7 @@ def build_nodes(
     chapter_autoplay: bool | Sequence[bool] = True,
     chapter_hidden: Sequence[bool] | None = None,
     chapter_back: Sequence[int | None] | None = None,
+    chapter_audio: Sequence[str | None] | None = None,
 ) -> dict:
     """Chapter-menu `nodes.json`, mirroring Telmi-Sync's own audio-list generator.
 
@@ -443,6 +444,10 @@ def build_nodes(
     is, for the chapter that keeps one, the number of that hidden part: HOME leads to
     it directly, its OK press leads back to the chapter, and its own HOME leads to the
     chapter menu.
+
+    `chapter_audio` is the sound each chapter stage plays, or nothing for the stage no
+    audio was written for: a part that carries only its picture, an inventory change or
+    a choice to scroll through is a stage of the story too, and plays its card alone.
     """
     if not chapter_names:
         raise StoryError("no chapters to build a story from")
@@ -465,6 +470,8 @@ def build_nodes(
         chapter_hidden = [False] * len(chapter_names)
     if chapter_back is None:
         chapter_back = [None] * len(chapter_names)
+    if chapter_audio is None:
+        chapter_audio = [f"{name}.mp3" for name in chapter_names]
 
     visible = [k for k, hidden in enumerate(chapter_hidden) if not hidden]
     menu_at = {k: at for at, k in enumerate(visible)}
@@ -495,7 +502,7 @@ def build_nodes(
             lead = owner.get(k)
             stage = {
                 "image": chapter_images[k],
-                "audio": f"{chapter_names[k]}.mp3",
+                "audio": chapter_audio[k],
                 "ok": {"action": f"s{lead}", "index": 0} if lead is not None else None,
                 "home": {"action": "m", "index": menu_at[lead]} if lead is not None else None,
                 "control": {"ok": True, "home": True, "autoplay": False},
@@ -517,7 +524,7 @@ def build_nodes(
         back = chapter_back[k]
         stage = {
             "image": chapter_images[k],
-            "audio": f"{chapter_names[k]}.mp3",
+            "audio": chapter_audio[k],
             "ok": _next_move(k, chapter_next[k], len(chapter_names), actions),
             "home": {"action": f"s{back}", "index": 0} if back is not None else {"action": "m", "index": menu_at[k]},
             "control": {"ok": not chapter_autoplay[k], "home": True, "autoplay": chapter_autoplay[k]},
@@ -654,6 +661,9 @@ def build_snippets(
         if pauses is not None and not pauses[k]:
             cards.append(None)
             continue
+        if not chapter.segments:
+            cards.append(None)
+            continue
         span = _span(chapter.segments)
         if span is not None and span <= seconds:
             cards.append(f"s{k}.mp3")
@@ -714,8 +724,10 @@ def build_story(
         raise StoryError("the pack contains no chapter with audio or text")
     silent = [c for c in book.chapters if not c.segments and not c.body]
     if silent:
-        raise StoryError(
-            f"{len(silent)} chapter(s) have neither audio nor text, starting with {silent[0].title!r}"
+        log.warning(
+            "%d chapter(s) carry neither audio nor words, starting with %r: they keep their card and their picture",
+            len(silent),
+            silent[0].title,
         )
     if captions and cut != "sentence":
         raise StoryError("the sentence pictures need one sentence per part: --cut sentence")
@@ -735,17 +747,23 @@ def build_story(
     card_at = {k: at for at, k in enumerate(shown)}
     numbers = [(card_at[k] + 1, len(shown)) if k in card_at else (k + 1, count) for k in range(count)]
     modes = set()
-    spoken = [c for c in book.chapters if not c.segments]
+    spoken = [c for c in book.chapters if not c.segments and c.body]
     if spoken:
         log.info(
             "this pack carries no audio: %d part(s) will be spoken from their text",
             len(spoken),
         )
+    # A part with neither audio nor words gets no MP3: its stage plays nothing and
+    # shows its own picture, which is what the story it came out of does with it.
+    scene_audio = [
+        f"{name}.mp3" if chapter.segments or chapter.body else None
+        for name, chapter in zip(chapter_names, book.chapters)
+    ]
     for name, chapter in zip(chapter_names, book.chapters):
         if chapter.segments:
             log.info("rendering %s (%d audio clip group(s)) <- %s", name, len(chapter.segments), chapter.title)
             modes.add(audio.render(chapter.segments, audios / f"{name}.mp3"))
-        else:
+        elif chapter.body:
             log.info("speaking %s (%d characters) <- %s", name, len(chapter.body), chapter.title)
             narrate(chapter.body, announce, audios / f"{name}.mp3")
             modes.add("spoken")
@@ -994,6 +1012,7 @@ def build_story(
                 [chapter.autoplay for chapter in book.chapters],
                 [chapter.hidden for chapter in book.chapters],
                 [chapter.back for chapter in book.chapters],
+                scene_audio,
             ),
             ensure_ascii=False,
             indent=2,
@@ -1034,7 +1053,7 @@ def build_story(
     if timed:
         log.info("keeping the synced words of %d part(s) in text/ as .lrc and .srt", timed)
 
-    audio_mode = modes.pop() if len(modes) == 1 else "mixed"
+    audio_mode = modes.pop() if len(modes) == 1 else ("silent" if not modes else "mixed")
     return StoryReport(
         out_dir=out_dir,
         stages=tuple(chapter_names),

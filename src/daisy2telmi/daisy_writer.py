@@ -434,8 +434,18 @@ def _record(chapter: Chapter, announce: Announce | None, dest: Path) -> float:
 
 def _parts(book: Book, announce: Announce | None, folder: Path) -> tuple[_Part | None, list[_Part]]:
     """Put the book's audio on disk, and describe every part the pack is made of."""
+    # A DAISY part is an audio file with a heading, and a part with neither audio nor
+    # words has no file to write. A story pack read back is full of those: its pictures,
+    # its inventory changes and its choices are parts of the story, but they say nothing.
+    kept = [chapter for chapter in book.chapters if chapter.segments or chapter.body]
+    if len(kept) < len(book.chapters):
+        log.info(
+            "writing %d of the %d part(s): the rest carry neither audio nor words",
+            len(kept),
+            len(book.chapters),
+        )
     prefix = _prefix(book.title)
-    width = digits(len(book.chapters))
+    width = digits(len(kept))
     front: _Part | None = None
     elapsed = 0.0
     if book.front_matter:
@@ -457,7 +467,7 @@ def _parts(book: Book, announce: Announce | None, folder: Path) -> tuple[_Part |
         elapsed += duration
 
     parts: list[_Part] = []
-    for index, chapter in enumerate(book.chapters, start=1):
+    for index, chapter in enumerate(kept, start=1):
         stem = f"{prefix}{index:0{width}}"
         audio_file = folder / f"{stem}.mp3"
         duration = _record(chapter, announce, audio_file)

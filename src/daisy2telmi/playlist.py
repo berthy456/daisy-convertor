@@ -219,9 +219,15 @@ def export(
     # A player shows one name per track: the writer first, the reader when the
     # pack only knows who read it.
     byline = book.author or book.narrator or ""
+    # A playlist is a track per part, and a part with neither audio nor words has no
+    # track to give it. A story pack read back is full of those: its pictures, its
+    # inventory changes and its choices are parts too, but they say nothing.
+    kept = [chapter for chapter in book.chapters if chapter.segments or chapter.body]
+    if len(kept) < len(book.chapters):
+        log.info("writing %d of the %d part(s): the rest carry neither audio nor words", len(kept), len(book.chapters))
     chapters: list[Track] = []
-    for index, chapter in enumerate(book.chapters, start=1):
-        name = chapter_name(index, chapter.title, title, len(book.chapters))
+    for index, chapter in enumerate(kept, start=1):
+        name = chapter_name(index, chapter.title, title, len(kept))
         dest = folder / f"{name}.mp3"
         if chapter.segments:
             log.info("rendering %s (%d audio clip group(s)) <- %s", name, len(chapter.segments), chapter.title)

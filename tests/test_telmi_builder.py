@@ -220,6 +220,15 @@ def test_a_chapter_can_carry_its_own_picture() -> None:
     assert validate_nodes(nodes) == []
 
 
+def test_a_part_the_story_wrote_no_audio_for_names_none() -> None:
+    """The stage that carries only its picture, its inventory change or the choice it
+    offers has no sound to play: it says so, rather than naming a file never written."""
+    nodes = build_nodes(SAMPLE, chapter_audio=["s0.mp3", None, "s2.mp3"])
+
+    assert [nodes["stages"][f"s{k}"]["audio"] for k in range(3)] == ["s0.mp3", None, "s2.mp3"]
+    assert validate_nodes(nodes) == []
+
+
 def test_a_chapter_with_no_picture_of_its_own_plays_over_its_card(tmp_path, monkeypatch) -> None:
     """A part that brought no picture and whose words the font cannot write still
     names a picture: its own card, the one picture that says which part it is."""
@@ -274,6 +283,53 @@ def test_a_part_that_brought_its_own_picture_plays_over_it(tmp_path, monkeypatch
     assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["s0.png", "m1.png"]
     assert (out / "images" / "s0.png").read_bytes() == b"own"
     assert (out / "images" / "m1.png").read_bytes() == b"card"
+    assert validate_nodes(nodes) == []
+
+
+def test_a_part_with_neither_audio_nor_words_gets_no_mp3(tmp_path, monkeypatch) -> None:
+    """A part a story pack carries without a sound or a word of its own is still a part
+    of the story: it keeps its card, its picture and its place in the graph, and gets no
+    MP3 it would only fail to play."""
+    from daisy2telmi import audio, images
+    from daisy2telmi.extractor import AudioSegment
+
+    def render(segments, dest, limit=None):
+        dest.write_bytes(b"x")
+        return "cut"
+
+    def draw(source, out_dir, labels, texts, *args):
+        (out_dir / "images").mkdir(parents=True, exist_ok=True)
+        for index, ground in enumerate(args[-1]):
+            (out_dir / "images" / f"m{index}.png").write_bytes(b"card")
+            if ground is not None:
+                (out_dir / "images" / f"s{index}.png").write_bytes(b"own")
+        (out_dir / "images" / images.PLAY_IMAGE).write_bytes(b"cover")
+
+    monkeypatch.setattr(audio, "render", render)
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(images, "write_cover", draw)
+
+    own = tmp_path / "own.png"
+    own.write_bytes(b"x")
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),)),
+                Chapter("Deux", (), image=own),
+            )
+        ),
+        out,
+        Announce(mode="off"),
+        pictures=[None, own],
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert [nodes["stages"][f"s{k}"]["audio"] for k in range(2)] == ["s0.mp3", None]
+    assert [nodes["stages"][f"s{k}"]["image"] for k in range(2)] == ["m0.png", "s1.png"]
+    assert (out / "audios" / "s0.mp3").is_file()
+    assert not (out / "audios" / "s1.mp3").exists()
+    assert (out / "images" / "s1.png").read_bytes() == b"own"
     assert validate_nodes(nodes) == []
 
 
@@ -596,6 +652,25 @@ def test_a_part_shorter_than_the_clip_gives_its_card_the_part_itself(tmp_path, m
     ]
     assert build_snippets(parts, tmp_path) == ["s0.mp3", "c1.mp3"]
     assert asked == ["c1.mp3"]
+
+
+def test_a_part_with_no_audio_gives_its_card_nothing(tmp_path, monkeypatch) -> None:
+    """A part the story wrote no audio for has no opening to play: its card says nothing,
+    and the cards beside it keep theirs."""
+    from daisy2telmi import audio
+    from daisy2telmi.extractor import AudioSegment, Chapter
+    from daisy2telmi.telmi_builder import build_snippets
+
+    asked: list = []
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: asked.append(dest.name) or "cut")
+    parts = [
+        Chapter("", (AudioSegment(tmp_path / "p0.mp3"),)),
+        Chapter("", ()),
+        Chapter("", (AudioSegment(tmp_path / "p2.mp3"),)),
+    ]
+
+    assert build_snippets(parts, tmp_path) == ["c0.mp3", None, "c2.mp3"]
+    assert asked == ["c0.mp3", "c2.mp3"]
 
 
 def test_the_card_audio_length_is_the_one_asked_for(tmp_path, monkeypatch) -> None:

@@ -703,9 +703,12 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
 def read_story(pack: StoryPack, level: str = "chapter") -> Book:
     """The story's parts, as the part list a DAISY pack would give.
 
-    A story is already cut: its parts are its stages. `sentence` cuts each one again,
-    at the timings of the text the story carries beside its audio; `paragraph` finds
-    nothing finer than the parts themselves.
+    A story is already cut: its parts are its stages, every one of them, including the
+    stages that carry no audio and no words — a picture, an inventory change or a wheel
+    to scroll through is a part of the story too. Dropping one would drop the choices
+    that lead to it, and the picture it shows. `sentence` cuts each one again, at the
+    timings of the text the story carries beside its audio; `paragraph` finds nothing
+    finer than the parts themselves.
     """
     if pack.layout == "telmi":
         story = _telmi_story(pack.root, pack.folder)
@@ -714,7 +717,6 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
     else:
         story = _studio_story(pack.root, pack.folder)
     chapters: list[Chapter] = []
-    kept: list[int] = []
     for index, part in enumerate(story.parts, start=1):
         spans = (
             tuple(Span(line.text, part.audio, line.start, line.end) for line in part.lines)
@@ -727,8 +729,6 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
             segments = (AudioSegment(part.audio),)
         else:
             segments = ()
-        if segments or part.lines:
-            kept.append(len(chapters))
         chapters.append(
             Chapter(
                 title=part.title or f"Part {index}",
@@ -749,7 +749,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
         )
     return Book(
         title=story.title,
-        chapters=renumber_targets(chapters, kept),
+        chapters=renumber_targets(chapters, range(len(chapters))),
         front_matter=(AudioSegment(story.cover_audio),) if story.cover_audio else (),
         author=story.author,
         language=story.language,

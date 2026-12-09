@@ -1,9 +1,11 @@
-"""Read a story pack back in: Telmi's layout, the STUdio archive a Lunii takes, or the
-`.plain.pk` a Flam reads.
+"""Read a story pack back in: Telmi's layout, the STUdio archive a Lunii takes, the
+`.plain.pk` a Flam reads, or the export a Yoto card's servers gave back.
 
 A Telmi story, a Lunii story and a Flam story are one thing written three ways — a
 cover, a card before each part, and the part's own audio — so any one of them reads
 back into the same part list a DAISY pack gives, and the same conversion runs over it.
+A Yoto story is that thing stripped of its cards: audio and part titles only, which
+`yoto` reads into the same part list.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
-from . import images, lua_table
+from . import images, lua_table, yoto
 from .detector import DaisyPackError, StoryPack, child_ci
 from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span, renumber_targets
 from .flam_device import story_folder
@@ -714,6 +716,9 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
     timings of the text the story carries beside its audio; `paragraph` finds nothing
     finer than the parts themselves.
     """
+    if pack.layout == "yoto":
+        # The card is already cut at its chapters, and carries no text to cut finer.
+        return yoto.read_yoto(pack)
     if pack.layout == "telmi":
         story = _telmi_story(pack.root, pack.folder)
     elif pack.layout == "plain":
@@ -790,6 +795,10 @@ def player_of(pack: StoryPack) -> str:
         return "lunii"
     if pack.layout == "plain":
         return "flam"
+    if pack.layout == "yoto":
+        # The Yoto player shows a 16x16 icon and nothing else: the export carries no
+        # picture drawn for any screen, only the card's sleeve.
+        return "yoto"
     for name in ("title.png", "cover.png"):
         size = png_size(child_ci(pack.root, name))
         if size is None:

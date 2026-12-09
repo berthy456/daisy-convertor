@@ -44,8 +44,9 @@ class StoryPack(DaisyPack):
     """A story this tool already wrote, read back in.
 
     `layout` is which story layout the folder uses — Telmi's own, the STUdio archive a
-    Lunii takes, the `.plain.pk` a Flam reads, or that same story still on the card
-    ("flam") — and `cover` the picture it carries, which its cards were drawn over.
+    Lunii takes, the `.plain.pk` a Flam reads, that same story still on the card
+    ("flam"), or the export a Yoto card's servers gave back — and `cover` the picture it
+    carries, which its cards were drawn over.
     """
 
     layout: str = "telmi"
@@ -97,10 +98,17 @@ _STUDIO_MARKER = "story.json"
 # The Flam launcher's pack: what it lists the story under, and the Lua graph it runs.
 _PLAIN_MARKERS = ("info.plain", "version")
 _PLAIN_GRAPH = "script/nodes.lua"
+# A Yoto export: the card's own JSON beside the audio its player fetched. The card is a
+# link, not a container, so this is the only shape a Yoto story arrives in.
+YOTO_DATA_DIR = "data"
+YOTO_AUDIO_DIR = "audio"
+YOTO_COVER_DIR = "cover"
+YOTO_CARD_FILES = ("card-data.json", "resolved-card-data.json", "simplified-card-data.json")
 
 
 def _story_layout(directory: Path) -> str | None:
-    """Which story layout this folder holds: "telmi", "studio", "plain", "flam", or None.
+    """Which story layout this folder holds: "telmi", "studio", "plain", "flam", "yoto",
+    or None.
 
     "flam" is the story as it sits on the card: the same pack, with its scripts and its
     `info` encrypted under the card's keys and renamed `.lsf`.
@@ -112,6 +120,10 @@ def _story_layout(directory: Path) -> str | None:
         return "telmi"
     if all(marker in names for marker in _PLAIN_MARKERS) and (directory / _PLAIN_GRAPH).is_file():
         return "plain"
+    if (directory / YOTO_AUDIO_DIR).is_dir() and any(
+        (directory / YOTO_DATA_DIR / name).is_file() for name in YOTO_CARD_FILES
+    ):
+        return "yoto"
     if flam_device.is_story_folder(directory):
         return "flam"
     return None
@@ -133,6 +145,15 @@ def _story_cover(root: Path, layout: str) -> Path | None:
         return None
     if layout == "studio":
         return child_ci(root, "thumbnail.png")
+    if layout == "yoto":
+        # The export keeps the card's sleeve on its own, under `cover/`.
+        folder = root / YOTO_COVER_DIR
+        if not folder.is_dir():
+            return None
+        return next(
+            (p for p in sorted(folder.iterdir()) if p.is_file() and not p.name.startswith(".")),
+            None,
+        )
     named: str | None = None
     metadata = child_ci(root, "metadata.json")
     if metadata is not None:

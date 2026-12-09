@@ -63,6 +63,8 @@ log = logging.getLogger(__name__)
 FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "flam-pk", "merlin", "mp3", "daisy2", "daisy3")
 NO_CARDS = ("mp3", "daisy2", "daisy3")
 CARD_FORMATS = tuple(fmt for fmt in FORMATS if fmt not in NO_CARDS)
+# Keyed by the formats above, and by the players a story read back in was drawn for:
+# "yoto" is one of those, not a format this tool writes.
 PLAYER = {
     "telmi": "Telmi Sync",
     "lunii": "the Lunii",
@@ -70,6 +72,7 @@ PLAYER = {
     "flam": "the Flam launcher",
     "flam-pk": "the Flam launcher",
     "merlin": "the Merlin story-teller",
+    "yoto": "the Yoto player",
     "mp3": "an ordinary audio player",
     "daisy2": "a DAISY 2.02 player",
     "daisy3": "a DAISY 3 player",

@@ -733,10 +733,12 @@ def build_story(
     is then drawn over its own part's picture, at `player`'s size. `cover` still
     outranks it, and a part with no picture of its own takes the cover's.
 
-    `keep_cover_audio` writes the sound the pack carries for its cover into title.mp3
-    as that pack carries it, copied rather than re-encoded. Which picture is kept is
-    decided before this function is reached; the frame, the zoom and the two levels are
-    the user's, whatever picture was chosen for the cards.
+    `keep_cover_audio` says the pack's own sounds are this story's sounds: the sound the
+    pack carries for its cover is written into title.mp3 as that pack carries it, copied
+    rather than re-encoded, and a card the pack left unspeaking gets no sentence made
+    here - it keeps the card's picture and its lettering and plays nothing. Which picture
+    is kept is decided before this function is reached; the frame, the zoom and the two
+    levels are the user's, whatever picture was chosen for the cards.
     """
     if not book.chapters:
         raise StoryError("the pack contains no chapter with audio or text")
@@ -816,7 +818,11 @@ def build_story(
             log.info("keeping the story's own card audio on %d card(s)", kept)
         waiting = [bool(stop) and card is None for stop, card in zip(pauses, cards)]
         to_make = sum(1 for stop in waiting if stop)
-        if cut == "chapter" and announce.mode != "snippet":
+        if keep_cover_audio:
+            # The pack's own sounds are this story's sounds: a card the pack left
+            # unspeaking stays unspeaking, rather than getting a sentence made here.
+            log.info("keeping the pack's own chapter sounds: %d card(s) stay silent", to_make)
+        elif cut == "chapter" and announce.mode != "snippet":
             # The card is heard over the narration, so it is levelled against it:
             # one pack's audio sits at -18 LUFS, another's at -25.
             story = audio.loudness(audios / f"{chapter_names[0]}.mp3")

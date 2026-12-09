@@ -222,8 +222,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--cover-audio-original",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="keep the sound a story pack carries for its cover as it carries it: "
-        "title.mp3 is that file copied, never re-spoken nor replaced by silence",
+        help="keep the sounds a story pack carries as it carries them: title.mp3 is the "
+        "pack's own cover file copied, never re-spoken nor replaced by silence, and a "
+        "chapter card the pack left unspeaking gets no sentence spoken for it",
     )
     parser.add_argument(
         "--cover-param",

@@ -3373,6 +3373,8 @@ class App:
         self.options["cover_audio_original"] = self.cover_audio_original_var.get()
         settings.save(self.options)
         self._show_announce()
+        # Nothing is left to speak, so nothing is left to need a voice.
+        self._show_voice_warning()
 
     def _show_captions(self) -> None:
         """Only a Telmi or a Flam screen is big enough to read a sentence on."""
@@ -4378,9 +4380,14 @@ class App:
 
         `auto` reaches for Piper first, and only where a voice for this book's language
         is on the machine; an engine chosen by name is used as it was chosen. A card that
-        says nothing needs no voice at all.
+        says nothing needs no voice at all, and neither does one that keeps the sound the
+        pack brought with it.
         """
-        if self.options["announce"] == "off" or self.options["tts"] not in (tts.AUTO, tts.PIPER):
+        if (
+            self.options["announce"] == "off"
+            or self.options["cover_audio_original"]
+            or self.options["tts"] not in (tts.AUTO, tts.PIPER)
+        ):
             return False
         return not tts.piper_voices(self.story_code())
 

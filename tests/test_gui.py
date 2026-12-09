@@ -937,6 +937,29 @@ def test_keeping_the_chapter_sounds_greys_out_the_card_audio(
     assert str(app._labels["opt_announce"].cget("foreground")) == gui.INK
 
 
+def test_keeping_the_chapter_sounds_leaves_no_voice_to_look_for(
+    app: gui.App, tmp_path: Path, monkeypatch
+) -> None:
+    """The red line beside the voice box warns about the voice the cards would be read
+    with. A run that keeps the pack's own recordings speaks no card at all, so the line
+    has nothing left to warn about."""
+    monkeypatch.setattr(gui.tts.settings, "speech_voices", lambda: tmp_path)
+    app.options["tts"] = "piper"
+    app.options["speech_language"] = None
+    app.options["language"] = "fr"
+    _story_lookup(app, tmp_path, monkeypatch, "telmi", None)
+    app._show_voice_warning()
+    assert app.voice_warning.cget("text") == app.t("voice_missing").format(language="Français")
+
+    app.cover_audio_original_var.set(True)
+    app._pick_cover_audio_original()
+    assert app.voice_warning.cget("text") == "", "no card is spoken, so no voice is missing"
+
+    app.cover_audio_original_var.set(False)
+    app._pick_cover_audio_original()
+    assert app.voice_warning.cget("text") == app.t("voice_missing").format(language="Français")
+
+
 def test_keeping_the_cover_asks_the_converter_for_no_picture_at_all(
     app: gui.App, tmp_path: Path, monkeypatch
 ) -> None:

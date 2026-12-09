@@ -843,6 +843,27 @@ def test_one_card_that_cannot_be_copied_leaves_the_others_alone(tmp_path, monkey
     assert card_audio_of(out) == ["c0.mp3", "c1.mp3"]
 
 
+def test_keeping_the_chapter_sounds_makes_no_card_speak(tmp_path, monkeypatch) -> None:
+    """A pack whose parts carry their own recordings is a story that was already heard:
+    keeping those sounds means the converter adds none, so the card the pack left
+    unspeaking keeps its picture and its lettering and plays nothing."""
+    from daisy2telmi import audio, tts
+
+    made: list = []
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(audio, "loudness", lambda path: None)
+    monkeypatch.setattr(tts, "synthesize_all", lambda phrases, language, paths, **kwargs: made.extend(paths))
+    out = tmp_path / "story"
+    report = build_story(carried_card_book(tmp_path), out, Announce(mode="chapter_of"), keep_cover_audio=True)
+
+    assert made == [], "no card was spoken"
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert card_audio_of(out) == ["c0.mp3", None], "the card the pack speaks keeps its own sound"
+    assert nodes["stages"]["m1"]["image"] == "m1.png", "and the silent card is still drawn"
+    assert report.cards == 1
+
+
 def test_keeping_the_cover_sound_copies_the_file_the_pack_carries(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio
 

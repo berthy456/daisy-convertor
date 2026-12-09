@@ -1,17 +1,17 @@
 # Work to resume
 
-State as of 2026-12-09. Version 1.8.5. `origin/main` is at `0c326ad`; the one commit since it is local, waiting for the user's card test before it is pushed.
+State as of 2026-12-09. Version 1.8.6, released on the user's word after the beta14 review.
 
 ## Where things stand
 
 | | |
 | :--- | :--- |
-| Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
-| Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
+| Version | `1.8.6` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
+| Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1187 pass + 3 skip without the GUI file on this Mac (296 s), 380 pass + 4 skip for the GUI file in the `gate` container (69 s) |
-| Browser tests | 374: 373 pass, 1 skip |
-| CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
+| Python tests | 1193 pass + 3 skip without the GUI file on this Mac (320 s), 382 pass + 4 skip for the GUI file in the `gate` container (71 s) |
+| Browser tests | 380: 379 pass, 1 skip |
+| CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5. The `v1.8.6` runs are pending |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
 ## 1. The Windows cover step fails: one bug, one line (task #405)

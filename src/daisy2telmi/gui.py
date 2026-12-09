@@ -1502,18 +1502,22 @@ class App:
         self._labels["cover_original"] = self.cover_original_box
         self._label(side, "cover_crop_label").pack(anchor="w", pady=(10, 0))
 
+        # The two knobs a drag cannot do: how far in, and how wide against the frame.
+        # They share one grid, so the buttons of both rows stand on the same columns
+        # whatever the two words are in the language the window is drawn in.
+        knobs = ttk.Frame(side)
+        knobs.pack(anchor="w", pady=(8, 0))
+
         # How far in is a number worth typing: a cover that has to land on one band is
         # asked for as a percentage, and the two buttons step it the way the wheel does.
-        zoom = ttk.Frame(side)
-        zoom.pack(anchor="w", pady=(8, 0))
-        self._label(zoom, "crop_zoom").pack(side="left", padx=(0, 6))
-        self.crop_zoom_out = ttk.Button(zoom, text="−", width=3, command=lambda: self._zoom_crop(1 / 1.2))
-        self.crop_zoom_out.pack(side="left")
+        self._label(knobs, "crop_zoom").grid(row=0, column=0, sticky="w")
+        self.crop_zoom_out = ttk.Button(knobs, text="−", width=3, command=lambda: self._zoom_crop(1 / 1.2))
+        self.crop_zoom_out.grid(row=0, column=1, padx=(6, 0))
         self.crop_zoom_var = tk.StringVar()
-        self.crop_zoom_box = ttk.Entry(zoom, textvariable=self.crop_zoom_var, width=5, justify="center")
-        self.crop_zoom_box.pack(side="left", padx=2)
-        self.crop_zoom_in = ttk.Button(zoom, text="+", width=3, command=lambda: self._zoom_crop(1.2))
-        self.crop_zoom_in.pack(side="left")
+        self.crop_zoom_box = ttk.Entry(knobs, textvariable=self.crop_zoom_var, width=5, justify="center")
+        self.crop_zoom_box.grid(row=0, column=2, padx=2)
+        self.crop_zoom_in = ttk.Button(knobs, text="+", width=3, command=lambda: self._zoom_crop(1.2))
+        self.crop_zoom_in.grid(row=0, column=3)
         for event in ("<Return>", "<FocusOut>"):
             self.crop_zoom_box.bind(event, lambda _e: self._type_crop_zoom())
         self._show_crop_zoom()
@@ -1521,16 +1525,14 @@ class App:
         # How wide the picture stands against the frame: a cover drawn for one player's
         # screen is reshaped a notch at a time to fit another's, so this row is the two
         # buttons and the number they reach, with nothing to type in it.
-        aspect = ttk.Frame(side)
-        aspect.pack(anchor="w", pady=(8, 0))
-        self._label(aspect, "crop_aspect").pack(side="left", padx=(0, 6))
-        self.crop_aspect_out = ttk.Button(aspect, text="−", width=3, command=lambda: self._step_crop_aspect(-1))
-        self.crop_aspect_out.pack(side="left")
+        self._label(knobs, "crop_aspect").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        self.crop_aspect_out = ttk.Button(knobs, text="−", width=3, command=lambda: self._step_crop_aspect(-1))
+        self.crop_aspect_out.grid(row=1, column=1, padx=(6, 0))
         self.crop_aspect_var = tk.StringVar()
-        self.crop_aspect_label = ttk.Label(aspect, textvariable=self.crop_aspect_var, width=5, anchor="center")
-        self.crop_aspect_label.pack(side="left", padx=2)
-        self.crop_aspect_in = ttk.Button(aspect, text="+", width=3, command=lambda: self._step_crop_aspect(1))
-        self.crop_aspect_in.pack(side="left")
+        self.crop_aspect_label = ttk.Label(knobs, textvariable=self.crop_aspect_var, width=5, anchor="center")
+        self.crop_aspect_label.grid(row=1, column=2, padx=2)
+        self.crop_aspect_in = ttk.Button(knobs, text="+", width=3, command=lambda: self._step_crop_aspect(1))
+        self.crop_aspect_in.grid(row=1, column=3)
         self._show_crop_aspect()
 
         # Whether the card carries its on-screen lettering at all: switched off, the

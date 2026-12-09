@@ -4765,6 +4765,10 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
     assert app.crop_zoom_in.master.master is side, "the zoom stands on it"
     assert app.crop_aspect_in.master.master is side, "and the shape row on its own line under it"
     assert app.crop_aspect_in.winfo_rooty() > app.crop_zoom_in.winfo_rooty()
+    assert app.crop_aspect_out.winfo_rootx() == app.crop_zoom_out.winfo_rootx()
+    assert app.crop_aspect_in.winfo_rootx() == app.crop_zoom_in.winfo_rootx(), (
+        "the two rows share their columns, so the buttons stand in one line"
+    )
     assert app.contrast_box.master.master.master is side, "and the contrast too"
     assert app.luminosity_box.master.master is app.contrast_box.master.master, (
         "the luminosity stands on the same line as the contrast"

@@ -300,6 +300,37 @@
         <pre id="log" aria-live="polite"></pre>
       </section>
 
+      <!-- What a card already holds: the page reads its stories, writes any of them back
+           out as a pack, and takes a pack from the disk onto it. Only Chrome and Edge let
+           a page open a card's folder, so only they can read a card at all. -->
+      <section class="card">
+        <h2 data-i18n="stories_title"></h2>
+        <p class="muted" data-i18n="stories_hint"></p>
+        <div class="stories-row">
+          <button id="stories-read" type="button" data-i18n="stories_read"></button>
+          <button id="stories-save" type="button" data-i18n="stories_save" hidden></button>
+          <label class="button">
+            <span data-i18n="stories_send"></span>
+            <input id="stories-pack" type="file" accept=".pk" disabled />
+          </label>
+        </div>
+        <p id="stories-note" class="muted"></p>
+        <div id="stories-head" class="stories-head" hidden>
+          <span></span>
+          <span data-i18n="stories_name"></span>
+          <span data-i18n="stories_uuid"></span>
+          <span data-i18n="stories_size"></span>
+        </div>
+        <div id="stories-list" class="stories-list" hidden></div>
+        <!-- The names a Lunii story can have come from the two lists the stores publish:
+             read once into this browser, and asked again only from here. -->
+        <p class="muted" data-i18n="story_names_hint"></p>
+        <div class="stories-row">
+          <button id="names-update" type="button" data-i18n="story_names_update"></button>
+          <span id="names-count" class="muted"></span>
+        </div>
+      </section>
+
       <section class="card">
         <h2 data-i18n="what_title"></h2>
         <p data-i18n="what_p1"></p>

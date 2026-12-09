@@ -7,7 +7,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { CardError, flamStories, installFlam, installLunii, luniiStories, saveFlamStory, saveLuniiStory } =
+const {
+  CardError,
+  cardMachine,
+  flamStories,
+  installFlam,
+  installLunii,
+  luniiStories,
+  saveFlamStory,
+  saveLuniiStory,
+} =
   await import("../../web/card.js");
 const { cbcEncrypt, pad } = await import("../../web/aes.js");
 const { cipherHead, encrypt: teaEncrypt } = await import("../../web/tea.js");
@@ -557,4 +566,12 @@ test("a folder that is not a mounted lunii gives no story list", async () => {
   await assert.rejects(async () => luniiStories(root), /not a mounted Lunii/);
   await assert.rejects(async () => saveLuniiStory(root, UUID_TEXT), /not a mounted Lunii/);
   await assert.rejects(async () => saveLuniiStory(await luniiCard(), FOREIGN), /holds no story/);
+});
+
+test("the page tells which machine a picked folder is a card of", async () => {
+  assert.equal(await cardMachine(await flamCard()), "flam");
+  assert.equal(await cardMachine(await luniiCard()), "lunii");
+  const folder = new FakeFolder("Downloads");
+  await seed(folder, "story.pk", new TextEncoder().encode("a pack, not a card"));
+  assert.equal(await cardMachine(folder), null);
 });

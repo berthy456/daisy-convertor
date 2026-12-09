@@ -569,6 +569,18 @@ export async function installLunii(pack, root) {
 
 // Reading a card back.
 
+/**
+ * Which machine the picked folder is a card of, or null when it is not a card at all.
+ *
+ * A browser is asked for a folder, not for a card, so the page has to tell the two apart
+ * from what is in it: only a Flam keeps a `.mdf`, and only a Lunii keeps a `.md`.
+ */
+export async function cardMachine(root) {
+  if ((await existingFile(root, MDF_FILE)) !== null) return "flam";
+  if ((await existingFile(root, MD_FILE)) !== null) return "lunii";
+  return null;
+}
+
 /** The 16 bytes a `8-4-4-4-12` story id stands for. */
 function uuidBytes(text) {
   if (!isUuid(text)) throw new CardError(`${text} is not a story id`);

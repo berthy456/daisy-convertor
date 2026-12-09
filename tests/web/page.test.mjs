@@ -259,3 +259,55 @@ test("the card players are offered the sending, and the page says which browsers
   assert.ok(js.includes("installFlam(pack, card)") && js.includes("installLunii(pack, card)"), "the page writes the card itself");
   assert.ok(js.includes("const target = sendTo ? undefined : await saveTarget();"), "testing a story meant for a card asks for no file");
 });
+
+test("the stories a card holds are read, saved back and sent onto it from one panel", () => {
+  const order = [
+    "stories-read",
+    "stories-save",
+    "stories-pack",
+    "stories-note",
+    "stories-head",
+    "stories-list",
+    "names-update",
+    "names-count",
+  ];
+  const places = order.map(at);
+  assert.deepEqual(places, [...places].sort((a, b) => a - b), "the story panel's fields are out of order");
+  for (const [id, name] of [
+    ["stories-read", "storiesRead"],
+    ["stories-save", "storiesSave"],
+    ["stories-pack", "storiesPack"],
+    ["stories-head", "storiesHead"],
+    ["stories-list", "storiesList"],
+    ["names-update", "namesUpdate"],
+    ["names-count", "namesCount"],
+  ]) {
+    assert.ok(js.includes(`const ${name} = document.getElementById("${id}")`), `#${id} is not held by the page`);
+  }
+  assert.ok(js.includes("startStories();"), "the story panel is never started");
+  assert.ok(js.includes("flamStories(card.root, named)") && js.includes("luniiStories(card.root, named)"), "the card's stories are never read");
+  assert.ok(js.includes("saveFlamStory(card.root, story.uuid)") && js.includes("saveLuniiStory(card.root, story.uuid)"), "no story is saved back off the card");
+  assert.ok(js.includes("installFlam(pack, card.root)") && js.includes("installLunii(pack, card.root)"), "no pack is sent onto the card");
+  assert.ok(at('id="stories-list"') < at('id="names-update"'), "the story lists are not put under the card's own list");
+});
+
+test("the story panel's words are in every language the page speaks", () => {
+  const keys = [
+    "stories_title",
+    "stories_hint",
+    "stories_read",
+    "stories_save",
+    "stories_send",
+    "stories_name",
+    "stories_uuid",
+    "stories_size",
+    "story_names_hint",
+    "story_names_update",
+  ];
+  for (const [language, words] of Object.entries(UI)) {
+    for (const key of keys) {
+      assert.ok(words[key], `${language} has no ${key}`);
+      assert.ok(html.includes(`data-i18n="${key}"`), `the page never shows the ${language} ${key}`);
+    }
+  }
+});

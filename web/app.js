@@ -1,4 +1,14 @@
-import { canWriteCard, installFlam, installLunii, pickCard } from "./card.js";
+import {
+  canWriteCard,
+  cardMachine,
+  flamStories,
+  installFlam,
+  installLunii,
+  luniiStories,
+  pickCard,
+  saveFlamStory,
+  saveLuniiStory,
+} from "./card.js";
 import { CUT_LEVELS, cutChoices, extractBook, languageSample, normalizePath } from "./daisy.js";
 import { buildDaisyZip } from "./daisy2.js";
 import { buildDaisy3Zip } from "./daisy3.js";
@@ -32,6 +42,7 @@ import { prepare } from "./fonts.js";
 import { LANGUAGES, NAMES, apply, chapterWords, pickLanguage, storyLanguage, text } from "./i18n.js";
 import { buildPlainPk, buildStudioZip, packName } from "./lunii.js";
 import { buildMerlinFiles } from "./merlin.js";
+import { count, ensure, names, refresh } from "./names.js";
 import { buildPlaylistZip } from "./playlist.js";
 import { findStoryCover } from "./story.js";
 import { cardAudio } from "./voices.js";
@@ -108,6 +119,14 @@ const captionsNote = document.getElementById("captions-note");
 const negativeNote = document.getElementById("negative-note");
 const testPlayer = document.getElementById("test-player");
 const testFrame = document.getElementById("test-frame");
+const storiesRead = document.getElementById("stories-read");
+const storiesSave = document.getElementById("stories-save");
+const storiesPack = document.getElementById("stories-pack");
+const storiesNote = document.getElementById("stories-note");
+const storiesHead = document.getElementById("stories-head");
+const storiesList = document.getElementById("stories-list");
+const namesUpdate = document.getElementById("names-update");
+const namesCount = document.getElementById("names-count");
 // The version the page prints beside its name, written into the DAISY pack it makes.
 const VERSION = document.querySelector(".version").textContent.trim();
 
@@ -281,6 +300,9 @@ function startLanguage() {
   langSelect.addEventListener("change", () => {
     lang = apply(langSelect.value);
     remember(STORED_LANGUAGE, lang);
+    // The panel's own lines are built from the dictionaries, so they are drawn again.
+    drawCardStories();
+    drawNames();
   });
 }
 
@@ -1382,6 +1404,213 @@ async function writeFile(handle, pack) {
   await file.close();
 }
 
+// The stories a card holds.
+
+// The card this panel was asked to read, and which machine it is a card of.
+let card = null;
+let cardStories = [];
+let cardTicked = [];
+
+/** A disk size the way a file list writes one: 940 KB, 12.4 MB. */
+function sizeText(bytes) {
+  let value = Number(bytes);
+  for (const unit of ["B", "KB", "MB", "GB"]) {
+    if (value < 1024) return `${value.toFixed(unit === "MB" || unit === "GB" ? 1 : 0)} ${unit}`;
+    value /= 1024;
+  }
+  return `${value.toFixed(1)} TB`;
+}
+
+/** The machine a pack's own name says it was written for, or null when its name says nothing. */
+function packMachine(name) {
+  const lowered = name.toLowerCase();
+  if (lowered.includes(".flam.")) return "flam";
+  if (lowered.includes(".lunii.")) return "lunii";
+  return null;
+}
+
+function reportNames(read) {
+  if (read.official === 0 && read.community === 0) log(t("story_names_failed"));
+  else log(t("story_names_found", { official: read.official, community: read.community }));
+}
+
+function drawNames() {
+  const [total, written] = count();
+  namesCount.textContent = total
+    ? t("story_names_count", { names: total, written: written.slice(0, 10) })
+    : t("story_names_none");
+}
+
+/** Ask which card to read. null: the user backed out, or this browser cannot ask at all. */
+async function readCard() {
+  const root = await pickCard();
+  if (root === undefined) {
+    log(t("log_card_no_browser"));
+    return null;
+  }
+  if (root === null) return null;
+  const machine = await cardMachine(root);
+  if (machine === null) {
+    storiesNote.textContent = t("stories_not_card");
+    return null;
+  }
+  return { root, machine };
+}
+
+/** The card's own stories, named by the card where it can and by the story lists where it cannot. */
+async function loadCardStories() {
+  await ensure();
+  drawNames();
+  const named = names(lang);
+  cardStories = card.machine === "flam" ? await flamStories(card.root, named) : await luniiStories(card.root, named);
+  cardTicked = cardStories.map(() => true);
+  drawCardStories();
+}
+
+async function readCardStories() {
+  storiesRead.disabled = true;
+  try {
+    const picked = await readCard();
+    if (picked === null) {
+      cardStories = [];
+      cardTicked = [];
+      drawCardStories();
+      return;
+    }
+    card = picked;
+    await loadCardStories();
+  } catch (error) {
+    log(t("log_error", { message: error.message ?? error }));
+    drawCardStories();
+  } finally {
+    storiesRead.disabled = false;
+  }
+}
+
+function drawCardStories() {
+  storiesList.textContent = "";
+  storiesList.hidden = storiesHead.hidden = cardStories.length === 0;
+  storiesSave.hidden = card === null || cardStories.length === 0;
+  storiesPack.disabled = card === null;
+  if (card === null) {
+    storiesNote.textContent = "";
+    return;
+  }
+  const machine = t(`machine_${card.machine}`);
+  if (cardStories.length === 0) {
+    storiesNote.textContent = t("stories_empty", { machine });
+    return;
+  }
+  storiesNote.textContent = t("stories_count", { n: cardStories.length, machine });
+  cardStories.forEach((story, index) => {
+    const line = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = cardTicked[index];
+    box.addEventListener("change", () => {
+      cardTicked[index] = box.checked;
+    });
+    const title = document.createElement("span");
+    title.textContent = story.title || t("stories_unknown");
+    const uuid = document.createElement("span");
+    uuid.textContent = story.uuid;
+    const size = document.createElement("span");
+    size.textContent = sizeText(story.bytes);
+    line.append(box, title, uuid, size);
+    storiesList.append(line);
+  });
+}
+
+/** The ticked stories, each written out as a pack, into a folder the user picks. */
+async function saveCardStories() {
+  if (card === null) return;
+  const chosen = cardStories.filter((story, index) => cardTicked[index]);
+  if (chosen.length === 0) {
+    log(t("stories_none"));
+    return;
+  }
+  if (!canWriteCard()) {
+    log(t("log_card_no_browser"));
+    return;
+  }
+  let folder;
+  try {
+    folder = await globalThis.window.showDirectoryPicker({ mode: "readwrite" });
+  } catch {
+    return;
+  }
+  storiesSave.disabled = true;
+  try {
+    for (const story of chosen) {
+      const pack =
+        card.machine === "flam"
+          ? await saveFlamStory(card.root, story.uuid)
+          : await saveLuniiStory(card.root, story.uuid);
+      await writeFile(await folder.getFileHandle(pack.name, { create: true }), pack);
+    }
+    log(t("stories_saved", { n: chosen.length, name: folder.name }));
+  } catch (error) {
+    log(t("log_error", { message: error.message ?? error }));
+  } finally {
+    storiesSave.disabled = false;
+  }
+}
+
+/** A pack from the disk, written onto the card. A pack for the other machine is refused. */
+async function sendCardPack(file) {
+  if (card === null) {
+    log(t("stories_no_card"));
+    return;
+  }
+  const named = packMachine(file.name);
+  if (named !== null && named !== card.machine) {
+    log(t("stories_wrong_format", { pack: file.name, machine: t(`machine_${card.machine}`) }));
+    return;
+  }
+  try {
+    const pack = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+    if (card.machine === "flam") await installFlam(pack, card.root);
+    else await installLunii(pack, card.root);
+    log(t("stories_sent", { name: file.name }));
+    await loadCardStories();
+  } catch (error) {
+    log(t("log_error", { message: error.message ?? error }));
+  }
+}
+
+async function updateStoryNames() {
+  namesUpdate.disabled = true;
+  namesCount.textContent = t("story_names_updating");
+  try {
+    reportNames(await refresh());
+  } catch (error) {
+    log(t("log_error", { message: error.message ?? error }));
+  } finally {
+    namesUpdate.disabled = false;
+    drawNames();
+  }
+}
+
+function startStories() {
+  storiesRead.addEventListener("click", readCardStories);
+  storiesSave.addEventListener("click", saveCardStories);
+  storiesPack.addEventListener("change", () => {
+    const file = storiesPack.files[0];
+    storiesPack.value = "";
+    if (file) sendCardPack(file);
+  });
+  namesUpdate.addEventListener("click", updateStoryNames);
+  drawNames();
+  // Both lists are read the first time the page is opened, so a card is named afterwards
+  // without the network; only the button above asks for them again.
+  ensure().then((read) => {
+    // A page opened with no network says nothing: the button reports when it is used.
+    if (read === null || (read.official === 0 && read.community === 0)) return;
+    reportNames(read);
+    drawNames();
+  });
+}
+
 /** The player, opened over the converter with the story it plays already built. */
 function openPlayer(pack) {
   playing = pack;
@@ -1573,3 +1802,4 @@ startPause();
 startCards();
 startCardLanguage();
 startCrop();
+startStories();

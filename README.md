@@ -99,6 +99,7 @@ The app can read the cards in a real voice. On the first conversion it offers to
 | MP3 playlist | the unzipped folder onto any player's disk; it opens the folder and reads its playlist |
 | DAISY 2.02 | the unzipped folder onto a DAISY player; it reads the pack's outline |
 | DAISY 3 | the unzipped folder onto a DAISY 3 player; it reads the pack's package document and its outline |
+| Yoto | command line only, for now: `--format yoto` writes the export a Yoto card's servers keep the story in — `data/card-data.json` beside one mp3 per chapter — and `--send-yoto CLIENT_ID` puts it on Yoto through its own API, with a code typed into the browser once. The Yoto app then lists the story, and its **Link to a card** writes it onto a MYO card: a Yoto card carries a link, never the story. `--yoto-card CARD_ID` updates a card that is already there. An export this tool wrote, and one taken off a card, both open here like any other pack |
 
 **The chapters show their text.** Where the DAISY pack synced its text to the audio, each chapter's MP3 gets a `.lrc` and a `.srt` beside it: VLC and mpv read the subtitles, a lyric screen reads the lyrics.
 

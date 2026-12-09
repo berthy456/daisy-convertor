@@ -35,6 +35,7 @@ def test_a_job_survives_the_file_it_was_written_to(tmp_path) -> None:
             cover=tmp_path / "cover.jpg",
             negative=True,
             captions=True,
+            captions_upper=True,
             cover_scenes=True,
             cover_original=True,
             cover_audio_original=True,
@@ -55,6 +56,16 @@ def test_the_shape_a_job_was_set_to_reaches_its_command_line(tmp_path) -> None:
     assert "--cover-aspect" not in _job(tmp_path / "a").words()
     words = _job(tmp_path / "a", aspect=0.75).words()
     assert words[words.index("--cover-aspect") + 1] == "0.75"
+
+
+def test_the_capitals_are_written_into_the_command_line_only_with_the_picture_they_letter(
+    tmp_path,
+) -> None:
+    """The journal line has to run the same story: capitals are asked for on the line
+    that asks for the sentence picture, and not on a line that draws none."""
+    words = _job(tmp_path / "a", cut="sentence", captions=True, captions_upper=True).words()
+    assert words[words.index("--captions") + 1] == "--captions-uppercase"
+    assert "--captions-uppercase" not in _job(tmp_path / "b", captions_upper=True).words()
 
 
 def test_a_cover_found_by_the_window_is_asked_for_again(tmp_path) -> None:

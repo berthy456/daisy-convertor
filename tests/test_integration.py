@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import logging
@@ -352,6 +353,21 @@ def test_a_command_line_carries_everything_the_run_changed(tmp_path: Path) -> No
         "--format",
         "lunii",
     ]
+
+
+def test_the_capital_flag_overrides_the_saved_choice(tmp_path: Path, monkeypatch) -> None:
+    def saved(**overridden):
+        monkeypatch.setattr(settings, "load", lambda: dict(settings.DEFAULTS, **overridden))
+
+    def typed(*words: str) -> argparse.Namespace:
+        return cli._parse_args([str(tmp_path / "book.zip"), str(tmp_path / "out"), *words])
+
+    saved(captions_upper=True)
+    assert cli.captions_upper(typed()) is True, "the saved choice is used when nothing was typed"
+    assert cli.captions_upper(typed("--no-captions-uppercase")) is False
+
+    saved(captions_upper=False)
+    assert cli.captions_upper(typed("--captions-uppercase")) is True
 
 
 @pytest.mark.parametrize("card", ["flam", "lunii", "merlin"])

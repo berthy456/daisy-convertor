@@ -472,6 +472,26 @@ def test_the_sentence_pictures_ask_for_the_cut_and_the_screen_they_need() -> Non
         build_story(book, Path("nowhere"), cut="sentence", player="lunii", captions=True)
 
 
+def test_the_sentence_pictures_are_lettered_in_capitals_when_they_are_asked_for(
+    tmp_path, monkeypatch
+) -> None:
+    from daisy2telmi import audio
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    sentence = "Elle ouvrit la porte et découvrit une salle immense."
+    book = make_book(
+        chapters=[Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), text=sentence, body=sentence)]
+    )
+
+    plain = tmp_path / "plain"
+    build_story(book, plain, Announce(mode="off"), cut="sentence", captions=True)
+    capitals = tmp_path / "capitals"
+    build_story(book, capitals, Announce(mode="off"), cut="sentence", captions=True, captions_upper=True)
+
+    assert (plain / "images" / "s0.png").read_bytes() != (capitals / "images" / "s0.png").read_bytes()
+
+
 def test_empty_chapter_list_is_rejected() -> None:
     with pytest.raises(StoryError):
         build_nodes([])

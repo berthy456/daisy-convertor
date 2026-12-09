@@ -24,6 +24,8 @@ log = logging.getLogger(__name__)
 
 DEFAULTS: dict = {
     "captions": False,
+    # Whether those sentence pictures are lettered in capitals.
+    "captions_upper": False,
     "cut": "chapter",
     "cover_crop": "center",
     # The folder the last file list was left in, so the next one opens there.

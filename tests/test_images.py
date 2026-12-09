@@ -148,6 +148,24 @@ def test_a_caption_is_written_in_the_words_the_book_used() -> None:
     assert any(character.islower() for line in lines for character in line)
 
 
+def test_a_caption_in_capitals_is_measured_on_the_words_as_they_are_lettered() -> None:
+    """Capitals are wider than lower case, so the size the screen holds is found on the
+    words as they will be drawn - not on the words as the book wrote them."""
+    size, lines = images._caption_fit(CAPTION, 640, 480)
+    capitals, capital_lines = images._caption_fit(CAPTION, 640, 480, True)
+    assert " ".join(capital_lines) == CAPTION.upper()
+    assert all(line == line.upper() for line in capital_lines)
+    assert capitals < size, "the same sentence in capitals is lettered smaller, not wider"
+    assert len(capital_lines) > len(lines)
+
+
+def test_a_language_with_no_capitals_is_lettered_as_it_always_was() -> None:
+    """Arabic and Chinese have no case to switch on: asking for capitals changes nothing
+    about their words, and nothing about their size."""
+    for sentence in ("الفصل الثاني من الكتاب", "这是第二章，文字会继续下去"):
+        assert images.caption_lines(sentence, 640, 480, True) == images.caption_lines(sentence, 640, 480)
+
+
 def test_a_sentence_broken_across_two_lines_of_its_page_is_one_caption() -> None:
     """The text a pack carries keeps the line breaks of the page it was written on,
     and the font renderer refuses to lay one out at all."""
@@ -219,6 +237,15 @@ def test_the_caption_picture_is_the_words_on_the_card_ground() -> None:
     for sentence in ("الفصل الثاني من الكتاب", "这是第二章，文字会继续下去"):
         lettered = Image.open(io.BytesIO(images.caption_png(sentence, 640, 480)))
         assert {colour for _, colour in lettered.getcolors(maxcolors=100000)} == {ground, ink}, sentence
+
+
+def test_the_caption_picture_letters_the_capitals_when_they_are_asked_for() -> None:
+    """The flag has to reach the drawing, not only the measuring: the same sentence is a
+    different picture when its capitals were asked for."""
+    plain = images.caption_png(CAPTION, 640, 480)
+    capitals = images.caption_png(CAPTION, 640, 480, upper=True)
+    assert plain != capitals
+    assert images.caption_png(CAPTION, 640, 480, upper=False) == plain
 
 
 def test_a_caption_picture_is_light_enough_for_a_thousand_of_them() -> None:

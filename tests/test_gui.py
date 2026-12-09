@@ -5357,6 +5357,69 @@ def test_the_words_on_screen_are_offered_for_the_two_screens_that_hold_a_sentenc
     assert app.captions_box.instate(["disabled"]), "and a Merlin card has no screen at all"
 
 
+def test_the_capital_tick_follows_the_sentence_picture_tick(app: gui.App) -> None:
+    """Capitals letter a sentence picture: with no sentence picture there is nothing to
+    letter in capitals, and with no screen there is nothing to letter at all."""
+    app.format_var.set("telmi")
+    app.captions_var.set(False)
+    app._show_captions()
+    assert app.captions_upper_box.instate(["disabled"]), "no sentence picture, no capitals to draw"
+
+    app.captions_var.set(True)
+    app._show_captions()
+    assert app.captions_upper_box.instate(["!disabled"])
+
+    app.format_var.set("lunii")
+    app._show_captions()
+    assert app.captions_upper_box.instate(["disabled"])
+    assert app.captions_var.get(), "the sentence tick is kept for the next Telmi run"
+
+
+def test_the_capital_tick_reaches_the_conversion(app: gui.App, tmp_path, monkeypatch) -> None:
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
+    monkeypatch.setattr(gui.settings, "save", lambda options: None)
+
+    app.format_var.set("telmi")
+    app.captions_var.set(True)
+    app._pick_captions()
+    app.captions_upper_var.set(True)
+    app._pick_captions_upper()
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app._start()
+    app._drain()
+
+    assert seen[0][1]["captions"] is True
+    assert seen[0][1]["captions_upper"] is True
+
+
+def test_the_capital_tick_is_left_off_with_the_sentence_picture_it_letters(
+    app: gui.App, tmp_path, monkeypatch
+) -> None:
+    seen: list = []
+    monkeypatch.setattr(gui, "convert", lambda *args, **kwargs: seen.append((args, kwargs)) or 0)
+    monkeypatch.setattr(gui.settings, "save", lambda options: None)
+
+    app.format_var.set("telmi")
+    app.captions_var.set(True)
+    app._pick_captions()
+    app.captions_upper_var.set(True)
+    app._pick_captions_upper()
+    app.captions_var.set(False)
+    app._pick_captions()
+
+    (tmp_path / "pack.zip").write_bytes(b"PK")
+    app.pack_var.set(str(tmp_path / "pack.zip"))
+    app.out_var.set(str(tmp_path / "out"))
+    app._start()
+    app._drain()
+
+    assert seen[0][1]["captions"] is False
+    assert seen[0][1]["captions_upper"] is False, "capitals alone draw no picture"
+
+
 def test_the_words_on_screen_ask_for_one_sentence_per_part(app: gui.App, monkeypatch) -> None:
     monkeypatch.setattr(gui.settings, "save", lambda options: None)
     app.cut = "chapter"

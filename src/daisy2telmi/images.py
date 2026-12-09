@@ -597,13 +597,24 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, room: int) -> list[str]:
     return lines
 
 
-def _caption_fit(text: str, width: int, height: int) -> tuple[int, list[str]]:
+def _uppered(text: str, upper: bool) -> str:
+    """The sentence as it will be lettered: capitals where they were asked for.
+
+    The case is changed before the sentence is measured, because capitals are wider
+    than lower case and the size the screen holds is found by measuring. A script
+    with no case - Arabic, Chinese - answers itself.
+    """
+    return text.upper() if upper else text
+
+
+def _caption_fit(text: str, width: int, height: int, upper: bool = False) -> tuple[int, list[str]]:
     """The largest lettering size the whole sentence fits at, and its lines.
 
     A bigger size needs more lines and taller ones, so the sizes are searched by
     halving: the largest one that holds is found in a handful of tries, which
     matters when a book has a thousand sentences to letter.
     """
+    text = _uppered(text, upper)
     margin = _layout(width)[0]
     room_w, room_h = width - 2 * margin, height - 2 * margin
     script = _script(text)
@@ -631,13 +642,13 @@ def _caption_fit(text: str, width: int, height: int) -> tuple[int, list[str]]:
     return CAPTION_MIN_SIZE, lines[:room]
 
 
-def caption_lines(text: str, width: int, height: int) -> list[str]:
+def caption_lines(text: str, width: int, height: int, upper: bool = False) -> list[str]:
     """The sentence as one screen will show it, at the largest size that holds it.
 
     A sentence the caption font has no letters for gets no lines at all: the audio
     is still there, only the words are not something we can draw.
     """
-    return _caption_fit(text, width, height)[1]
+    return _caption_fit(text, width, height, upper)[1]
 
 
 def _photo_png(canvas: Image.Image) -> bytes:
@@ -653,10 +664,12 @@ def caption_png(
     height: int = IMAGE_SIZE[1],
     style: str = "colour",
     negative: bool = False,
+    upper: bool = False,
 ) -> bytes:
     """One sentence on its own ground: no cover behind it, nothing but the words."""
     palette = _palette(style, negative)
     canvas = Image.new("RGB", (width, height), _rgb(palette["background"]))
+    text = _uppered(text, upper)
     size, lines = _caption_fit(text, width, height)
     if not lines:
         return _photo_png(canvas)

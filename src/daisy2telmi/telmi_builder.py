@@ -711,6 +711,7 @@ def build_story(
     view: dict | None = None,
     negative: bool = False,
     captions: bool = False,
+    captions_upper: bool = False,
     pictures: Sequence[Path | None] = (),
     keep_cover_audio: bool = False,
 ) -> StoryReport:
@@ -730,6 +731,7 @@ def build_story(
     `captions` gives each part a picture of its own words, shown while its audio
     plays. That needs the book cut to sentences — one sentence per part, one
     picture per sentence — and a screen big enough to read a sentence on.
+    `captions_upper` letters those pictures in capitals.
 
     `pictures` is the picture a story pack carries for each of its parts: each card
     is then drawn over its own part's picture, at `player`'s size. `cover` still
@@ -906,7 +908,9 @@ def build_story(
     # A part whose words the font cannot write gets no caption picture: its audio
     # plays over its own card, as it does when no caption was asked for.
     captioned = (
-        [bool(images.caption_lines(text, *scene_size)) for text in texts] if captions else [False] * count
+        [bool(images.caption_lines(text, *scene_size, captions_upper)) for text in texts]
+        if captions
+        else [False] * count
     )
     grounds = list(pictures)[:count]
     own = sum(1 for picture in grounds if picture is not None)
@@ -993,7 +997,7 @@ def build_story(
         for index, (text, shown) in enumerate(zip(texts, captioned)):
             if shown:
                 (target / "images" / f"s{index}.png").write_bytes(
-                    images.caption_png(text, *scene_size, style=style, negative=grey)
+                    images.caption_png(text, *scene_size, style=style, negative=grey, upper=captions_upper)
                 )
 
     log.info(

@@ -268,6 +268,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "own picture, as usual)",
     )
     look.add_argument(
+        "--captions-uppercase",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="with --captions, letter those pictures in capitals: every word of the "
+        "sentence in UPPERCASE (--no-captions-uppercase for the words as the book writes them)",
+    )
+    look.add_argument(
         "--preview",
         metavar="FOLDER",
         type=Path,
@@ -640,6 +647,11 @@ def captions(args: argparse.Namespace) -> bool:
     return settings.load()["captions"] if args.captions is None else args.captions
 
 
+def captions_upper(args: argparse.Namespace) -> bool:
+    """Saved capital-lettering choice, overridden by --captions-uppercase or its --no- form."""
+    return settings.load()["captions_upper"] if args.captions_uppercase is None else args.captions_uppercase
+
+
 def cover_crop(args: argparse.Namespace) -> str:
     """Saved crop choice, overridden by --cover-crop."""
     return args.cover_crop or settings.load()["cover_crop"]
@@ -796,6 +808,7 @@ def command_line(
     merge: Path | None = None,
     negative: bool = False,
     captions: bool = False,
+    captions_upper: bool = False,
     install: Path | None = None,
     install_on: str = "flam",
     cover_scenes: bool = False,
@@ -827,6 +840,8 @@ def command_line(
         words += ["--cut", cut]
     if captions:
         words.append("--captions")
+        if captions_upper:
+            words.append("--captions-uppercase")
     if drop:
         words += ["--drop", drop]
     if negative:
@@ -920,6 +935,7 @@ def convert(
     yoto_card: str | None = None,
     negative: bool = False,
     captions: bool = False,
+    captions_upper: bool = False,
     install: Path | None = None,
     install_on: str = "flam",
     ai_cover: bool = False,
@@ -1153,6 +1169,7 @@ def convert(
                         player=player,
                         view=view,
                         captions=captions,
+                        captions_upper=captions_upper,
                         pictures=pictures,
                         keep_cover_audio=cover_audio_original,
                     )
@@ -1394,6 +1411,7 @@ def run_jobs(path: Path) -> int:
             aspect=job.aspect,
             negative=job.negative,
             captions=job.captions,
+            captions_upper=job.captions_upper,
             cover_scenes=job.cover_scenes,
             cover_original=job.cover_original,
             cover_audio_original=job.cover_audio_original,
@@ -1459,6 +1477,7 @@ def main(argv: list[str] | None = None) -> int:
         yoto_card=args.yoto_card,
         negative=card_negative(args),
         captions=captions(args),
+        captions_upper=captions_upper(args),
         install=on_card,
         install_on=install_on or "flam",
         ai_cover=args.ai_cover,

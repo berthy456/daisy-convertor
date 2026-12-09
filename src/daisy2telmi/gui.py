@@ -1699,8 +1699,19 @@ class App:
         )
         self._labels["captions"] = self.captions_box
         self.captions_box.grid(row=5, column=0, sticky="w", pady=(10, 0))
+        # The capital tick stands under the tick that asks for the sentence picture, so
+        # it reads as a second setting of that same picture.
+        self.captions_upper_var = tk.BooleanVar(value=bool(self.options["captions_upper"]))
+        self.captions_upper_box = ttk.Checkbutton(
+            osd.body,
+            text=self.t("captions_upper"),
+            variable=self.captions_upper_var,
+            command=self._pick_captions_upper,
+        )
+        self._labels["captions_upper"] = self.captions_upper_box
+        self.captions_upper_box.grid(row=6, column=0, sticky="w")
         self._label(osd.body, "captions_warning", style="Warn.TLabel", wraplength=440).grid(
-            row=6, column=0, sticky="w", pady=(2, 0)
+            row=7, column=0, sticky="w", pady=(2, 0)
         )
 
         # Which parts of the book the story is made of. The level the book is cut at
@@ -2296,6 +2307,7 @@ class App:
             self._crop_aspect_value,
             self.negative_var.get(),
             self.captions_wanted(),
+            self.captions_upper_wanted(),
             ",".join(str(number) for number in sorted(self.dropped)),
             announce.mode,
             announce.seconds,
@@ -3378,13 +3390,23 @@ class App:
 
     def _show_captions(self) -> None:
         """Only a Telmi or a Flam screen is big enough to read a sentence on."""
-        self.captions_box.configure(state="normal" if self.format_var.get() in CAPTION_FORMATS else "disabled")
+        room = self.format_var.get() in CAPTION_FORMATS
+        self.captions_box.configure(state="normal" if room else "disabled")
+        # The capitals letter a sentence picture: with no sentence picture there is
+        # nothing here to letter in capitals.
+        self.captions_upper_box.configure(
+            state="normal" if room and self.captions_var.get() else "disabled"
+        )
 
     def captions_wanted(self) -> bool:
         """The box's tick, but only where a screen exists to show the words on: a
         tick left over from a Telmi run must not make a Lunii run refuse its own
         conversion."""
         return bool(self.captions_var.get()) and self.format_var.get() in CAPTION_FORMATS
+
+    def captions_upper_wanted(self) -> bool:
+        """The capitals only belong on a sentence picture that is being drawn at all."""
+        return self.captions_wanted() and bool(self.captions_upper_var.get())
 
     def _pick_card_osd(self) -> None:
         self.options["card_osd"] = self.osd_var.get()
@@ -3399,6 +3421,11 @@ class App:
         if self.captions_var.get() and self.cut != "sentence":
             # One picture per sentence is only worth drawing when each part is one.
             self._choose_cut("sentence")
+        settings.save(self.options)
+        self._show_captions()
+
+    def _pick_captions_upper(self) -> None:
+        self.options["captions_upper"] = self.captions_upper_var.get()
         settings.save(self.options)
 
     def _pick_format(self) -> None:
@@ -4069,6 +4096,7 @@ class App:
                 aspect,
                 self.negative_var.get(),
                 self.captions_wanted(),
+                self.captions_upper_wanted(),
                 card,
                 send_on,
                 bool(self.options["cover_scenes"]),
@@ -4152,6 +4180,7 @@ class App:
             find_cover=found,
             negative=self.negative_var.get(),
             captions=self.captions_wanted(),
+            captions_upper=self.captions_upper_wanted(),
             cover_scenes=bool(self.options["cover_scenes"]),
             cover_original=self.cover_original_var.get(),
             cover_audio_original=self.cover_audio_original_var.get(),
@@ -4198,6 +4227,7 @@ class App:
         self._cover_asked = "pack"
         self.negative_var.set(job.negative)
         self.captions_var.set(job.captions)
+        self.captions_upper_var.set(job.captions_upper)
         self.options["cover_scenes"] = job.cover_scenes
         self.cover_original_var.set(job.cover_original)
         self.cover_audio_original_var.set(job.cover_audio_original)
@@ -4239,6 +4269,7 @@ class App:
         self._show_formats()
         self._show_cut()
         self._show_announce()
+        self._show_captions()
         self._show_card_at()
         self._show_cover()
         self._show_crop()
@@ -4361,6 +4392,7 @@ class App:
                 job.aspect,
                 job.negative,
                 job.captions,
+                job.captions_upper,
                 card,
                 job.install_on or "flam",
                 job.cover_scenes,
@@ -4511,6 +4543,7 @@ class App:
         aspect: float = 1.0,
         negative: bool = False,
         captions: bool = False,
+        captions_upper: bool = False,
         card: Path | None = None,
         send_on: str = "flam",
         scenes: bool = False,
@@ -4542,6 +4575,7 @@ class App:
                         aspect=aspect,
                         negative=negative,
                         captions=captions,
+                        captions_upper=captions_upper,
                         install=card,
                         install_on=send_on,
                         cover_scenes=scenes,

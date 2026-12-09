@@ -42,6 +42,7 @@ class Job:
     find_cover: bool = False
     negative: bool = False
     captions: bool = False
+    captions_upper: bool = False
     cover_scenes: bool = False
     cover_original: bool = False
     cover_audio_original: bool = False
@@ -69,6 +70,7 @@ class Job:
             aspect=self.aspect,
             negative=self.negative,
             captions=self.captions,
+            captions_upper=self.captions_upper,
             cover_scenes=self.cover_scenes,
             cover_original=self.cover_original,
             cover_audio_original=self.cover_audio_original,
@@ -90,6 +92,7 @@ class Job:
             "find_cover": self.find_cover,
             "negative": self.negative,
             "captions": self.captions,
+            "captions_upper": self.captions_upper,
             "cover_scenes": self.cover_scenes,
             "cover_original": self.cover_original,
             "cover_audio_original": self.cover_audio_original,
@@ -120,6 +123,7 @@ def from_dict(record: dict) -> Job:
         find_cover=bool(record.get("find_cover", False)),
         negative=bool(record.get("negative", False)),
         captions=bool(record.get("captions", False)),
+        captions_upper=bool(record.get("captions_upper", False)),
         cover_scenes=bool(record.get("cover_scenes", False)),
         cover_original=bool(record.get("cover_original", False)),
         cover_audio_original=bool(record.get("cover_audio_original", False)),

@@ -8,6 +8,7 @@ the shape of each call and what the tool keeps from the answer.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import time
 from pathlib import Path
@@ -247,7 +248,8 @@ def test_a_transcode_that_never_finishes_is_said(
 ) -> None:
     signed_in(tmp_path, monkeypatch)
     monkeypatch.setattr(yoto_api, "_put", lambda *args: None)
-    monkeypatch.setattr(yoto_api, "TRANSCODE_TRIES", 2)
+    monkeypatch.setattr(yoto_api, "TRANSCODE_TRIES", 3)
+    monkeypatch.setattr(yoto_api, "TRANSCODE_QUICK", 1)
     waited = sleeps(monkeypatch)
     stand_in(
         monkeypatch,
@@ -256,7 +258,12 @@ def test_a_transcode_that_never_finishes_is_said(
 
     with pytest.raises(YotoApiError, match="never finished transcoding"):
         yoto_api.upload_audio(clips(tmp_path, 1)[0], "live")
-    assert waited == [yoto_api.TRANSCODE_WAIT, yoto_api.TRANSCODE_WAIT]
+    # The poll starts quick and gets patient: a long chapter is not given up on.
+    assert waited == [
+        yoto_api.TRANSCODE_WAIT,
+        yoto_api.TRANSCODE_PATIENT,
+        yoto_api.TRANSCODE_PATIENT,
+    ]
 
 
 def test_the_card_names_the_sound_yoto_made_and_its_own_cover(
@@ -319,6 +326,64 @@ def test_a_card_id_updates_the_card_that_is_already_there(
 
     assert yoto_api.send(out, card_id="kept") == "kept"
     assert body_of(calls)["cardId"] == "kept"
+
+
+def test_a_chapter_listing_several_sounds_sends_each_of_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An export taken off a card lists one chapter's sounds, not one sound per chapter."""
+    signed_in(tmp_path, monkeypatch)
+    monkeypatch.setattr(yoto_api, "_put", lambda *args: None)
+    out = tmp_path / "card"
+    sounds = out / yoto_api.YOTO_AUDIO_DIR
+    sounds.mkdir(parents=True)
+    for name in ("aKey1-One.mp3", "aKey2-Two.mp3"):
+        (sounds / name).write_bytes(b"sound")
+    data = out / "data"
+    data.mkdir(parents=True)
+    (data / "card-data.json").write_text(
+        json.dumps(
+            {
+                "title": "Test Card",
+                "content": {
+                    "chapters": [
+                        {
+                            "key": "aKey1",
+                            "title": "One",
+                            "tracks": [
+                                {"key": "aKey1", "title": "One", "trackUrl": "yoto:#old"},
+                                {"key": "aKey2", "title": "Two", "trackUrl": "yoto:#older"},
+                            ],
+                        }
+                    ]
+                },
+                "metadata": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    calls = stand_in(
+        monkeypatch,
+        {
+            "/uploadUrl": lambda method, url, kw: {
+                "upload": {
+                    "uploadId": url.split("filename=")[1].split(".")[0],
+                    "uploadUrl": "https://storage",
+                }
+            },
+            "/transcoded": lambda method, url, kw: {
+                "transcode": {"transcodedSha256": url.split("/media/upload/")[1].split("/")[0]}
+            },
+            "/content": {"card": {"cardId": "card"}},
+        },
+    )
+
+    yoto_api.send(out)
+
+    assert [track["trackUrl"] for track in body_of(calls)["content"]["chapters"][0]["tracks"]] == [
+        "yoto:#aKey1-One",
+        "yoto:#aKey2-Two",
+    ]
 
 
 def test_an_export_with_no_sound_for_a_chapter_is_refused(

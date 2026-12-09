@@ -5862,6 +5862,30 @@ def test_the_emulator_window_walks_the_story_it_is_shown(
         window._close()
 
 
+def test_the_emulator_screen_is_the_screen_the_story_was_drawn_for(app: gui.App, tmp_path: Path) -> None:
+    """A Flam story's cards are 320x212, a Lunii's 320x240 and a Telmi's 640x480. The
+    window draws its screen at the shape the story's own pictures have, blown up by
+    whole pixels, so the card a story opens on fills the screen it is shown on."""
+    folder = _story_folder(tmp_path / "the book")
+    for name in ("title.png", "images/m0.png"):
+        (folder / name).write_bytes(images.placeholder_png(320, 212, style="colour"))
+    window = gui.Emulator(app, folder)
+    try:
+        assert (window.SCREEN_WIDTH, window.SCREEN_HEIGHT) == (640, 424), "the Flam screen, doubled"
+        assert window.photo is not None
+        assert (window.photo.width(), window.photo.height()) == (640, 424), "and the card fills it"
+    finally:
+        window._close()
+
+    telmi = _story_folder(tmp_path / "the other book")
+    (telmi / "title.png").write_bytes(images.placeholder_png(640, 480, style="colour"))
+    other = gui.Emulator(app, telmi)
+    try:
+        assert (other.SCREEN_WIDTH, other.SCREEN_HEIGHT) == (640, 480), "a Telmi story keeps its own screen"
+    finally:
+        other._close()
+
+
 def test_the_emulator_keys_carry_the_machine_s_words(app: gui.App, tmp_path: Path) -> None:
     """The keys carry the player's words, not the graph's: the key the graph calls
     `home` is Back, the one that holds a clip is Play / pause, and the two side keys

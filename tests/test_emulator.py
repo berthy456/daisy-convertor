@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import time
 import zipfile
 from pathlib import Path
@@ -67,6 +68,30 @@ def test_a_story_folder_is_read_as_the_machine_sees_it(tmp_path: Path) -> None:
     assert story.stages["s0"].audio.name == "c0.mp3"
     # A chapter card leaves its own audio out: the clip belongs to the stage after it.
     assert story.stages["s0"].controls.autoplay and not card.controls.autoplay
+
+
+def screen_png(width: int, height: int) -> bytes:
+    """A PNG's own header: a picture's size is read off its first twenty-four bytes."""
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height)
+
+
+def test_a_story_is_read_as_the_machine_its_pictures_were_drawn_for(tmp_path: Path) -> None:
+    """A Flam story's cards are the size of the Flam's screen, which is shorter than
+    the Telmi's: read as a Telmi story its pictures would sit inside a screen they
+    do not fill, with the story's own screen never shown."""
+    for size, player in [((320, 212), "flam"), ((320, 240), "lunii"), ((640, 480), "telmi")]:
+        folder = write_story(tmp_path / f"story-{player}", CHAPTERS, MENU)
+        (folder / "title.png").write_bytes(screen_png(*size))
+        assert emulator.read_story(folder).machine == player
+
+
+def test_a_story_whose_pictures_cannot_be_measured_stays_a_telmi_story(tmp_path: Path) -> None:
+    """A folder that shows no picture of its own has no screen to be measured by, so
+    the emulator keeps the one a story folder is written at by default."""
+    folder = write_story(tmp_path / "story", CHAPTERS, MENU)
+    (folder / "title.png").write_bytes(b"not a picture")
+
+    assert emulator.read_story(folder).machine == "telmi"
 
 
 def test_a_button_the_stage_left_shut_leads_nowhere(tmp_path: Path) -> None:

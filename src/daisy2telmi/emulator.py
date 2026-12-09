@@ -18,6 +18,8 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import images, story_reader
+
 # The two graphs a run leaves: the teller's `nodes.json`, and STUdio's `story.json`.
 GRAPHS = ("nodes.json", "story.json")
 
@@ -135,6 +137,23 @@ def _json(graph: Path) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
+def _machine(root: Path) -> str:
+    """Which player the folder's own pictures were drawn for.
+
+    The story says it itself: each player's cards are the size of its screen. Reading a
+    Flam story as a Telmi one would draw its 320x212 pictures inside a 640x480 screen,
+    which is the one thing the emulator could get wrong about the story it plays.
+    """
+    for name in ("title.png", "cover.png"):
+        size = story_reader.png_size(root / name)
+        if size is None:
+            continue
+        for player, (scene, _) in images.SCREENS.items():
+            if size == scene:
+                return player
+    return "telmi"
+
+
 def _read_telmi(root: Path, graph: Path) -> Story:
     nodes = _json(graph)
 
@@ -180,7 +199,7 @@ def _read_telmi(root: Path, graph: Path) -> Story:
     chapters = tuple(stage_id for stage_id in listed if stage_id in stages)
     return Story(
         title=_title(root) or root.name,
-        machine="telmi",
+        machine=_machine(root),
         start=start,
         stages=stages,
         folder=root,

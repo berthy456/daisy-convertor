@@ -6441,9 +6441,9 @@ class Emulator:
     """
 
     # The screen is drawn at the width every player's card can be blown up to by
-    # whole pixels, which keeps the sixteen greys of a Lunii card grey.
+    # whole pixels, which keeps the sixteen greys of a Lunii card grey. Each story's
+    # own height follows its own player: a Flam's screen is shorter than a Telmi's.
     SCREEN_WIDTH = 640
-    SCREEN_HEIGHT = 480
 
     PAD = 14
     GAP = 22
@@ -6460,9 +6460,6 @@ class Emulator:
     # `home` is the way back, and the one that holds a clip is Play/pause.
     CAPTIONS = {"ok": "emu_ok", "pause": "emu_play", "home": "emu_back"}
 
-    FACE_WIDTH = PAD * 2 + SCREEN_WIDTH + GAP + RING * 2
-    FACE_HEIGHT = PAD * 2 + SCREEN_HEIGHT + GAP + DIAL * 2 + CAPTION
-
     def __init__(self, app: App, folder: Path) -> None:
         self.app = app
         try:
@@ -6470,6 +6467,14 @@ class Emulator:
         except emulator.EmulatorError as exc:
             app._append(f"ERROR: {self.t('emu_failed').format(error=exc)}")
             return
+
+        # The story's own screen, blown up to the width above by whole pixels: a Telmi
+        # fills it as it is, a Lunii or a Flam is doubled onto it.
+        scene, _ = images.screen(self.story.machine)
+        step = max(1, round(self.SCREEN_WIDTH / scene[0]))
+        self.SCREEN_WIDTH, self.SCREEN_HEIGHT = scene[0] * step, scene[1] * step
+        self.FACE_WIDTH = self.PAD * 2 + self.SCREEN_WIDTH + self.GAP + self.RING * 2
+        self.FACE_HEIGHT = self.PAD * 2 + self.SCREEN_HEIGHT + self.GAP + self.DIAL * 2 + self.CAPTION
 
         self.top = tk.Toplevel(app.root)
         self.top.title(f"{app.t('test_story')}: {self.story.title}")

@@ -75,6 +75,15 @@ const ENTRY_HEADS = ["info.plain", "version", "main.lua", "script/nodes.lua"];
 
 export class FlamError extends Error {}
 
+/** `8-4-4-4-12` as the 16 bytes a card names its story folder by. */
+function uuidBytes(text) {
+  const hex = text.replace(/-/g, "");
+  if (!/^[0-9a-f]{32}$/i.test(hex)) throw new FlamError(`metadata.json card_uuid is not a story id: ${text}`);
+  const out = new Uint8Array(16);
+  for (let index = 0; index < 16; index += 1) out[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  return out;
+}
+
 /** The launcher keys a story by an MD5 of its uuid, which is the one hash a browser
  *  cannot ask its own crypto for. */
 const MD5_K = [
@@ -480,8 +489,13 @@ export async function buildFlamPk(story, { runtime }) {
     typeof category === "string" || typeof category === "number" || typeof category === "boolean" ? textOf(strValue(category), replaced) : "";
 
   const rawUuid = metadata.uuid;
+  const rawCard = metadata.card_uuid;
+  // A story read off a card is named by these bytes already: hashing them a second time
+  // would install it beside the story it came from.
   const digest =
-    typeof rawUuid === "string" && rawUuid.trim()
+    typeof rawCard === "string" && rawCard.trim()
+      ? uuidBytes(rawCard.trim())
+      : typeof rawUuid === "string" && rawUuid.trim()
       ? md5(new TextEncoder().encode(rawUuid))
       : md5(new TextEncoder().encode(`telmi2flam:nodes.json:${new TextDecoder().decode(indexFiles(story.files, story.dirName).exact.get("nodes.json"))}`));
 

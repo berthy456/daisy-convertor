@@ -95,6 +95,7 @@ test("the pack gives back the parts it was written from", () => {
 
 test("the pack gives back the id its launcher lists it under", () => {
   assert.equal(extractBook(PACK).identifier, UUID);
+  assert.equal(extractBook(PACK).cardUuid, UUID);
 });
 
 test("the inventory comes back from the pack with its icon", () => {

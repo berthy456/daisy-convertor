@@ -22,6 +22,7 @@ import math
 import re
 import sys
 import unicodedata
+import uuid as uuid_module
 import zipfile
 from pathlib import Path
 
@@ -643,7 +644,17 @@ def write_pack(story_dir: Path, pk_path: Path | None = None, thumb_fit: str = TH
     subtitle = _text(_str(category), replaced) if isinstance(category, (str, int, float, bool)) else ""
 
     raw_uuid = metadata.get("uuid")
-    if isinstance(raw_uuid, str) and raw_uuid.strip():
+    card_uuid = metadata.get("card_uuid")
+    if isinstance(card_uuid, str) and card_uuid.strip():
+        # The story was read off a card, which names its folder by these bytes. Hashing them
+        # a second time would install the story beside the one it came from.
+        try:
+            card = uuid_module.UUID(card_uuid.strip())
+        except ValueError as exc:
+            raise FlamError(f"metadata.json card_uuid is not a story id: {card_uuid!r}") from exc
+        digest = card.bytes
+        log.info("the pack keeps the id the card named it by: %s", card)
+    elif isinstance(raw_uuid, str) and raw_uuid.strip():
         digest = hashlib.md5(raw_uuid.encode("utf-8")).digest()
     else:
         log.warning("metadata.json says no uuid: the pack's id comes from its story graph instead")

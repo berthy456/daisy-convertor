@@ -131,6 +131,9 @@ class Book:
     publisher: str | None = None
     narrator: str | None = None
     identifier: str | None = None
+    # The id a card's own story folder is named by, read off a pack that came off one.
+    # It is not the story's uuid: the Flam names the folder by a hash of that uuid.
+    card_uuid: str | None = None
     source: str | None = None
     inventory: tuple[Item, ...] = ()
 

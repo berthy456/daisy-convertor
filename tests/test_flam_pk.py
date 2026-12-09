@@ -211,6 +211,25 @@ def test_a_story_that_says_no_uuid_still_gets_a_stable_one(tmp_path, story, capl
     assert "no uuid" in caplog.text
 
 
+def test_a_story_read_off_a_card_keeps_the_id_the_card_named_it_by(tmp_path, story) -> None:
+    """The card names its story folder by a hash of the uuid; hashing it again writes a second story."""
+    card_uuid = "9a36cccd-1111-2222-3333-444444444444"
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    metadata["card_uuid"] = card_uuid
+    _rewrite(story, "metadata.json", metadata)
+
+    assert _pack_of(flam_pk.write_pack(story))["uuid.bin"] == bytes.fromhex(card_uuid.replace("-", ""))
+
+
+def test_a_card_uuid_that_is_not_an_id_is_refused(tmp_path, story) -> None:
+    metadata = json.loads((story / "metadata.json").read_text(encoding="utf-8"))
+    metadata["card_uuid"] = "not a story id"
+    _rewrite(story, "metadata.json", metadata)
+
+    with pytest.raises(flam_pk.FlamError, match="card_uuid"):
+        flam_pk.write_pack(story)
+
+
 # The story graph, as Lua.
 
 
@@ -732,6 +751,18 @@ def test_a_story_on_the_card_reads_back_as_the_story_that_was_written(tmp_path, 
     assert [item.image.name for item in read.inventory] == ["m0_inv.lif"]
     assert read.identifier == folder.name
     assert read.title == first.title
+    assert read.card_uuid == folder.name
+
+
+def test_a_story_read_off_the_card_is_written_back_on_its_own_folder(tmp_path, story) -> None:
+    """Re-converting a card's story replaces it, instead of standing beside it."""
+    card = _card(tmp_path)
+    folder = flam_device.install(flam_pk.write_pack(story), _device(), card)
+    with detector.open_pack(card) as back:
+        read = story_reader.read_story(back)
+
+    _rewrite(story, "metadata.json", build_metadata(read))
+    assert _pack_of(flam_pk.write_pack(story))["uuid.bin"] == bytes.fromhex(folder.name.replace("-", ""))
 
 
 def test_a_backup_carries_the_story_and_not_the_card(tmp_path, story) -> None:

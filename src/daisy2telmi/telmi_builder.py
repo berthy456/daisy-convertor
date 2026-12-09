@@ -297,6 +297,8 @@ def build_metadata(book: Book) -> dict:
         "version": 0,
         "age": 0,
     }
+    if isinstance(book.card_uuid, str) and book.card_uuid.strip():
+        metadata["card_uuid"] = book.card_uuid.strip().lower()
     shown = book.chapters[:LISTED_PARTS]
     details = [f"{chapter.title} ({index + 1}/{len(book.chapters)})" for index, chapter in enumerate(shown)]
     if len(book.chapters) > len(shown):

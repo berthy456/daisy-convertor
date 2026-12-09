@@ -496,6 +496,12 @@ def test_metadata_contains_the_required_keys() -> None:
     assert metadata["age"] == 0
 
 
+def test_a_book_read_off_a_card_writes_the_id_the_card_named_it_by() -> None:
+    metadata = build_metadata(make_book(card_uuid="9A36CCCD-1111-2222-3333-444444444444"))
+    assert metadata["card_uuid"] == "9a36cccd-1111-2222-3333-444444444444"
+    assert "card_uuid" not in build_metadata(make_book())
+
+
 def test_uuid_is_stable_for_the_same_book() -> None:
     assert story_uuid(make_book()) == story_uuid(make_book())
 

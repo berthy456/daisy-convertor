@@ -64,6 +64,7 @@ class _Story:
     cover_audio: Path | None
     parts: tuple[_Part, ...]
     inventory: tuple[Item, ...] = ()
+    card_uuid: str | None = None
 
 
 def _text(value: object) -> str | None:
@@ -590,6 +591,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     return _Story(
         title=_text(metadata.get("title")) or folder or "Untitled",
         identifier=_text(metadata.get("uuid")),
+        card_uuid=_text(metadata.get("card_uuid")),
         author=credits.get("author"),
         narrator=credits.get("narrator"),
         publisher=credits.get("publisher"),
@@ -698,6 +700,7 @@ def _plain_story(root: Path, folder: str | None) -> _Story:
         cover_audio=_asset(root, "sounds", title.get("audio")),
         parts=tuple(parts),
         inventory=_inventory(root, graph.get("inventory"), "img", ("init", "max")),
+        card_uuid=_pack_uuid(root),
     )
 
 
@@ -757,6 +760,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
         publisher=story.publisher,
         narrator=story.narrator,
         identifier=story.identifier,
+        card_uuid=story.card_uuid,
         inventory=story.inventory,
     )
 

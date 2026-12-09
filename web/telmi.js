@@ -245,6 +245,7 @@ export function buildMetadata(book, uuid) {
   return {
     title: book.title,
     uuid,
+    ...(book.cardUuid ? { card_uuid: book.cardUuid.toLowerCase() } : {}),
     image: "cover.png",
     category: "",
     version: 0,

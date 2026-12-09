@@ -8,10 +8,10 @@ State as of 2026-12-09. Version 1.8.6, released on the user's word after the bet
 | :--- | :--- |
 | Version | `1.8.6` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6` on the remote. `v1.8` was deleted, tag and release |
-| Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
+| Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.6` published 2026-12-09T09:42:34Z from `0504e68`: the dmg pair, the setup exe, the AppImage and the deb |
 | Python tests | 1193 pass + 3 skip without the GUI file on this Mac (320 s), 382 pass + 4 skip for the GUI file in the `gate` container (71 s) |
 | Browser tests | 380: 379 pass, 1 skip |
-| CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5. The `v1.8.6` runs are pending |
+| CI | run 48271257707 (`v1.8.6`): every job success, `release` published the five assets. Run 48271216853 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.6 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
 ## 1. The Windows cover step fails: one bug, one line (task #405)
@@ -331,7 +331,9 @@ The 9 December story was built `--announce off`, so none of its 394 cards had an
 
 ### A story read back off a card gets a new id when it is converted again (task #56)
 
-`flam_pk.py:645` writes `uuid.bin` as the md5 of `metadata.json`'s `uuid`. The card's folder name *is* that digest, and `flam_device.unpack` writes it back as `uuid.bin`, so a read-back pack's metadata holds a digest rather than the uuid it came from, and converting it hashes it a second time: the 7 December read-back (`9a36cccd-…`) came out as `765c7c7f…`, which `install` would have written as a second story beside the first. Converting from the original Telmi pack (`f171a39f-…` → md5 `9a36cccd-…`) lands on the card's own folder, which is what the 9 December install did.
+Fixed. `flam_pk.py` writes `uuid.bin` as the md5 of `metadata.json`'s `uuid`. The card's folder name *is* that digest, and `flam_device.unpack` writes it back as `uuid.bin`, so a read-back pack's metadata holds a digest rather than the uuid it came from, and converting it hashes it a second time: the 7 December read-back (`9a36cccd-…`) came out as `765c7c7f…`, which `install` would have written as a second story beside the first. Converting from the original Telmi pack (`f171a39f-…` → md5 `9a36cccd-…`) lands on the card's own folder, which is what the 9 December install did.
+
+The digest now travels. `story_reader` reads `uuid.bin` into `Book.card_uuid` (`_pack_uuid`, and `metadata.json`'s own `card_uuid` for a pack already converted once), `build_metadata` writes it back into `metadata.json`, and `write_pack` uses those 16 bytes as `uuid.bin` instead of hashing them — logging "the pack keeps the id the card named it by". A `card_uuid` that is not an id raises `FlamError`. `web/story.js`, `web/telmi.js` and `web/flam.js` do the same. The Lunii needed nothing: its `uuid.bin` is the uuid's own bytes, so its round trip already landed on the card's folder.
 
 ## 6. Test the story: what a launch costs (task #24)
 

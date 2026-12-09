@@ -587,6 +587,7 @@ function telmiStory(reader) {
   return {
     title: kept(metadata.title) ?? "",
     identifier: kept(metadata.uuid),
+    cardUuid: kept(metadata.card_uuid),
     ...own,
     coverAudio: reader.child(reader.root, "title.mp3"),
     parts,
@@ -659,9 +660,11 @@ function plainStory(reader) {
   });
   backParts(reader, parts, stages, backStages(order, land), null, "sounds", "img", drawn);
   // The pack carries no credits of its own: only the id its launcher lists it under.
+  const packUuid = reader.uuid();
   return {
     title: kept(meta.title) ?? "",
-    identifier: reader.uuid(),
+    identifier: packUuid,
+    cardUuid: packUuid,
     coverAudio: reader.asset("sounds", card.audio),
     parts,
     inventory: inventoryOf(reader, graph.inventory, "img", ["init", "max"]),
@@ -715,6 +718,7 @@ export function readStory(entries, level = "chapter") {
     publisher: read.publisher ?? null,
     narrator: read.narrator ?? null,
     identifier: read.identifier,
+    cardUuid: read.cardUuid ?? null,
     source: null,
     totalTime: null,
     // The folder the story lives in: the name its player already shows.

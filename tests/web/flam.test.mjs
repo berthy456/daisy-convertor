@@ -190,6 +190,15 @@ test("the id is the story uuid, hashed the way the launcher keys a story", () =>
   assert.equal(Buffer.from(written.get("uuid.bin")).toString("hex"), hex(digest));
 });
 
+test("a story read off a card keeps the id the card named it by", async () => {
+  const cardUuid = "9a36cccd-1111-2222-3333-444444444444";
+  const source = story();
+  source.metadata.card_uuid = cardUuid;
+  const again = await buildFlamPk(source, { runtime: await flamRuntime() });
+  const entries = new Map((await readZip(again.bytes)).map((entry) => [entry.name, entry.data]));
+  assert.equal(Buffer.from(entries.get("uuid.bin")).toString("hex"), cardUuid.replace(/-/g, ""));
+});
+
 test("md5 as every implementation writes it", () => {
   const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const vectors = [

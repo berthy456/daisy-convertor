@@ -62,7 +62,7 @@ def _tracks(chapter: dict) -> list[dict]:
     return found or [{}]
 
 
-def _named(files: list[Path], key: str) -> Path | None:
+def named(files: list[Path], key: str) -> Path | None:
     """The export's file for one chapter or track key, named `<key>-<title>`."""
     wanted = key.lower()
     for path in files:
@@ -132,7 +132,7 @@ def read_yoto(pack: StoryPack) -> Book:
         segments: list[AudioSegment] = []
         events: dict = {}
         for track in _tracks(draft):
-            path = _named(audio, str(track.get("key") or key))
+            path = named(audio, str(track.get("key") or key))
             if path is None:
                 continue
             segments.append(AudioSegment(path))

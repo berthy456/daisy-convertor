@@ -242,7 +242,7 @@ def test_more_answers_than_the_card_can_give_are_said_and_dropped(tmp_path: Path
             out,
         )
 
-    assert "can answer 3" in caplog.text
+    assert "the rest is dropped" in caplog.text
     assert len(events_of(out)[0]) == 3
     assert read_back(out).chapters[0].next == (1, 2, 3)
 

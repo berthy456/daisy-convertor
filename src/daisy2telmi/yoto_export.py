@@ -75,9 +75,14 @@ def file_name(key: str, title: str) -> str:
     return f"{key}-{named or 'chapter'}.mp3"
 
 
+def hash_name(digest: bytes) -> str:
+    """How Yoto writes a sha256: base64, the url-safe alphabet, no padding."""
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
 def reference(digest: bytes) -> str:
     """How the card's JSON names a sound or a picture it holds on Yoto's servers."""
-    return "yoto:#" + base64.urlsafe_b64encode(digest).decode().rstrip("=")
+    return f"yoto:#{hash_name(digest)}"
 
 
 def playable(book: Book) -> tuple[Chapter, ...]:
@@ -98,7 +103,7 @@ def _goto(key: str) -> dict:
     return {"cmd": "goto", "params": {"chapterKey": key, "trackKey": key}}
 
 
-def events_of(chapter: Chapter, number: int, keys: Sequence[str]) -> dict:
+def events_of(chapter: Chapter, keys: Sequence[str]) -> dict:
     """The card's answers to its three moves, from where this part leads.
 
     A part that plays on to the next one names no move. One that ends the story stops at
@@ -118,7 +123,10 @@ def events_of(chapter: Chapter, number: int, keys: Sequence[str]) -> dict:
         return {"onEnd": _goto(targets[0])}
     if len(targets) > len(BUTTONS):
         log.warning(
-            "%s offers %d choices: the card can answer %d", chapter.title, len(targets), len(BUTTONS)
+            "%s offers %d choices: the card answers %d and the rest is dropped",
+            chapter.title,
+            len(targets),
+            len(BUTTONS),
         )
     events = {button: _goto(key) for button, key in zip(BUTTONS, targets[: len(BUTTONS)])}
     if len(targets) < len(BUTTONS):
@@ -176,7 +184,7 @@ def _parts(chapters: Sequence[Chapter], into: Path, announce: Announce | None) -
                 size=sound.stat().st_size,
                 digest=hashlib.sha256(sound.read_bytes()).digest(),
                 channels=spec[2] if spec else "mono",
-                events=events_of(chapter, number, keys),
+                events=events_of(chapter, keys),
             )
         )
     return parts

@@ -27,6 +27,7 @@ from . import (
     settings,
     story_reader,
     tts,
+    yoto_api,
     yoto_export,
 )
 from .chapters import ChapterError
@@ -52,6 +53,7 @@ from .telmi_builder import (
     story_uuid,
     write_story_zip,
 )
+from .yoto_api import YotoApiError
 from .yoto_export import YotoError
 
 log = logging.getLogger(__name__)
@@ -472,6 +474,21 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=Path,
         help="with --format merlin, add the story to this playlist.bin read off the card "
         "instead of writing one holding only the story",
+    )
+    parser.add_argument(
+        "--send-yoto",
+        metavar="CLIENT_ID",
+        nargs="?",
+        const="",
+        help="with --format yoto, put the export on Yoto's servers instead of leaving it on "
+        "disk: CLIENT_ID is the id of a Public client made at dashboard.yoto.dev, with the "
+        "content scopes and offline_access on it. The first run prints a code to type into "
+        "the browser, and the sign-in is kept in the data folder for the runs after it",
+    )
+    parser.add_argument(
+        "--yoto-card",
+        metavar="CARD_ID",
+        help="with --send-yoto, write the story onto this card instead of making a new one",
     )
     parser.add_argument(
         "--install-flam",
@@ -899,6 +916,8 @@ def convert(
     focus: tuple[float, float] | None = None,
     aspect: float = 1.0,
     merge: Path | None = None,
+    send_yoto: str | None = None,
+    yoto_card: str | None = None,
     negative: bool = False,
     captions: bool = False,
     install: Path | None = None,
@@ -954,6 +973,11 @@ def convert(
                 CARDS[install_on],
                 CARD_PACKS[install_on],
                 install_on,
+            )
+            return 2
+        if send_yoto is not None and fmt != "yoto":
+            log.error(
+                "--send-yoto sends the Yoto export to Yoto's servers: pass it with --format yoto"
             )
             return 2
         if captions and fmt not in CAPTION_FORMATS:
@@ -1167,6 +1191,13 @@ def convert(
                     log.info("Merlin at %s: %d record(s) on the card", install, device.records)
                     written = merlin_device.install(archive, device, install)
                 log.info("installed on the card: %s", written)
+            if send_yoto is not None:
+                card_id = yoto_api.send(target, client_id=send_yoto, card_id=yoto_card)
+                log.info(
+                    "on Yoto as %s: the Yoto app lists it, and its playlist's `Link to a "
+                    "card` puts it on a MYO card",
+                    card_id,
+                )
     except ChapterError as exc:
         log.error("%s", exc)
         return 2
@@ -1192,6 +1223,9 @@ def convert(
         log.error(
             "the %s archive is written, but nothing was written on the card: %s", CARDS[install_on], exc
         )
+        return 1
+    except YotoApiError as exc:
+        log.error("the Yoto export is on disk, but it did not reach Yoto's servers: %s", exc)
         return 1
     except OSError as exc:
         # A file the machine would not give up — read-only, open in another program, a
@@ -1421,6 +1455,8 @@ def main(argv: list[str] | None = None) -> int:
         focus=args.cover_focus,
         aspect=args.cover_aspect,
         merge=args.merlin_merge,
+        send_yoto=args.send_yoto,
+        yoto_card=args.yoto_card,
         negative=card_negative(args),
         captions=captions(args),
         install=on_card,

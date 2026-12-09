@@ -360,10 +360,38 @@ Measured on this Mac over the 276-part Calico pack, chapter level, the story's o
 
 Asked again 2026-12-09, with a sample in hand: "you will begin looking at yoto stories and yoto player support… looking at https://yoto.dev/api/ there should be a possibily to even convert interactive stories on a yoto format. i just put a yoto story pack in the ~/yoto folder as a sample ( but it is not to share as there is copyrights on it.)"
 
-- `~/yoto/` holds one bought Yoto story pack, on this Mac only. It is **not** to be committed, pushed, copied into the repo or shared: it is copyrighted material the user owns. Only my own derived notes and code go in the repository, and any test that needs it must skip when it is not there.
-- The research order is the Flam's: read the card first (#64), then write onto one (#65), then the branching (#66). https://yoto.dev/api/ is the unofficial Yoto API documentation to read first — it is what makes an interactive story on a Yoto card look possible, since the player takes its chapter and audio layout from a JSON the card carries.
+- `~/yoto/` holds one bought Yoto story pack, on this Mac only. It is **not** to be committed, pushed, copied into the repo or shared: it is copyrighted material the user owns. Only my own derived notes and code go in the repository, and any test that reads it must skip when it is not there.
 - The user will bring a separate image workflow (AI-generated "nice arrays" of pictures) later; nothing about the cover pipeline depends on it yet.
 - Tonies is dropped from this entry: the user named Yoto only.
+
+#### The card holds no audio
+
+A Yoto card is an NXP **MIFARE Ultralight / Ultralight EV1** tag carrying one NDEF URI record, `https://yoto.io/<cardId>?<token>` — about 45 bytes of a 48-byte tag. `<cardId>` is the 5-character content id (`2yUhw` in the sample); `<token>` is server-minted, scoped to that cardId, independent of the tag's hardware UID and not derivable offline (`Jonaaaa/YotoCards`, `docs/card-format.md`: 0 of ~784 guessed URLs ever resolved). The player reads the URL, resolves it against the cloud and streams the playlist; a MYO card is the same URL pointing at the owner's own playlist. Hence: **reading a Yoto card means getting its `cardId` and asking the API for its content; writing one means creating content and linking a card to it. No file is ever written onto a Yoto card.** Cloning a card is copying that URL onto a blank tag, and a clone only plays once the player has cached the playlist.
+
+#### The API
+
+`https://yoto.dev/api` documents `https://api.yotoplay.com`. Auth is OAuth2 authorization-code + PKCE against a **Public** client made at `dashboard.yoto.dev`, with the redirect registered exactly and the scopes ticked on the app before the first sign-in (`user:content:view`, `user:content:manage`, `offline_access`), or the device-code flow (`/api/authentication/post-oauth-device-code`). The endpoints: `POST /content` (create or update; a `cardId` in the body updates, none creates and returns one), `GET /content/{cardId}`, `GET /content/mine` (the user's MYO cards, **without** their chapters), `DELETE /content`, `GET /media/getAnUploadUrl`, `POST /media/uploadCoverImage`, `GET|POST /icons/*`, and `/devices/*` (`getDevices`, `getDeviceStatus`, `sendDeviceCommand`, `updateDeviceConfig`, `updateShortcutsBeta`).
+
+The upload flow, proven end to end by `davidcjw/custom-yoto-cards` (`yoto-upload.js`, zero dependencies): `GET /media/transcode/audio/uploadUrl` → `PUT` the audio to the returned URL → poll `GET /media/upload/{id}/transcoded?loudnorm=false` until it answers a `transcodedSha256` → `POST /media/displayIcons/user/me/upload?autoConvert=true` → one `POST /content`. Two gotchas it records: the icon body is the **raw PNG** with `Content-Type: image/png` (multipart answers 400 "A binary image file is required"), and scopes not pre-ticked answer `access_denied: scopes not pre-approved`.
+
+#### The content JSON
+
+`{cardId, title, slug, sortkey, userId, createdAt, updatedAt, clubAvailability, scanToAdd, metadata, content}`. `metadata` carries `author, category, description, minAge, maxAge, note, languages[], cover.imageL, media{duration, fileSize, hasStreams}, status{name, updatedAt}`. `content` carries `version, activity ("yoto_Player"), config{resumeTimeout, autoadvance}, cover.imageL, playbackType, editSettings{autoOverlayLabels, transcodeAudioUploads, transcodePreset}, chapters[]`. A chapter is `{key (10 chars), title, overlayLabel, duration, fileSize, hasStreams, ambient, display.icon16x16, tracks[]}`; a track is `{key, title, type ("audio"), format ("aac"), channels, duration, fileSize, trackUrl, display.icon16x16, ambient}`. `yoto:#<id>` is a media reference: `trackUrl` holds the media's sha256 and `icon16x16` the icon's media id. Resolved, an audio reference becomes a CloudFront-signed `https://secure-media.yotoplay.com/yoto/<sha256>?Expires=…&Key-Pair-Id=…&Signature=…`, while a cover comes from `https://card-content.yotoplay.com/yoto/pub/<id>` and an icon from `https://card-content.yotoplay.com/yoto/<id>`.
+
+#### Interactive content
+
+Yoto already ships it, and its own tools write it: `yotoplay/twee2yoto` and the CLI `yotoplay/twine-to-yoto` (Homebrew `yotoplay/tap`, Scoop bucket) turn Twine passages into this — `content.playbackType = "interactive"`, `editSettings{autoOverlayLabels:"chapters", editKeys:false, interactiveContent:true}`, `config{resumeTimeout, disableTrackNav:true, disableChapterNav:true, autoadvance:"none"}`, and each track carries `events{onLhb, onRhb, onEnd}`, each event `{cmd:"goto", params:{chapterKey, trackKey}}` or `{cmd:"stop"}`. A chapter therefore answers three moves — the left button, the right button, and its own end — which is the shape a branching story has to be folded into. `config.disableTrackNav` and `disableChapterNav` are what take the ordinary chapter navigation away from the player.
+
+#### The sample export
+
+`~/yoto/Let's Move - An Animal Dance - Yoto.zip`, 19 files, 7 chapters, 2176 s: `data/metadata.json` (`{"version":"1.32.0"}`), `data/card-data.json` (the card as the API answers it, `yoto:#` references intact), `data/resolved-card-data.json` (the same with the signed URLs filled in), `data/simplified-card-data.json` (`{title, cover, chapters:[{key, title, trackUrl, icon}]}`), `cover/cover.png` 638×1011, `icons/<key>-<chapter title>-icon.png` 16×16, `audio/<key>-<chapter title>.mp3`. **The seven `.mp3` are not MP3**: each begins `…ftypisom` — AAC in an MP4 container, named `.mp3` by whatever wrote the export. A reader has to look at the bytes, not the extension.
+
+#### Open before any code
+
+- Which tool wrote that export: its `version 1.32.0` matches none of the backup tools read so far (`trywait/YotoTools` is 2.1.0 and downloads `.mp4`). The layout is what the user will hand us, so it is the layout to read.
+- Whether a bought card's content is reachable through `GET /content/{cardId}` without the owner's token. `calamonkey/yoto-downloader-py` reads it off a share link instead — `https://share.yoto.co/s/…` carries the same `card.content.chapters` in its `__NEXT_DATA__` — and notes that "V2 cards have a different authentication method to access the files".
+- The Yoto Player and Yoto HD screen sizes, for a picture this tool draws (the card's own chapter art is 16×16 pixel art, and its cover 638×1011).
+- Whether a MYO card plays content created through the API without the Yoto app linking it to the card by hand.
 
 ### Sign the Windows setup and app exe (#317)
 

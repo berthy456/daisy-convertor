@@ -431,8 +431,8 @@ def test_write_cover_reports_an_image_ffmpeg_cannot_read(tmp_path: Path) -> None
     assert "Conversion failed" in message, "ffmpeg's own words about the picture"
 
 
-def _flat(path: Path, colour: tuple[int, int, int]) -> Path:
-    Image.new("RGB", (400, 400), colour).save(path)
+def _flat(path: Path, colour: tuple[int, int, int], size: tuple[int, int] = (400, 400)) -> Path:
+    Image.new("RGB", size, colour).save(path)
     return path
 
 
@@ -459,6 +459,25 @@ def test_write_cover_draws_each_card_over_the_picture_it_carries(tmp_path: Path)
     channels = _average(out / "images/m2.png")
     assert max(channels) - min(channels) < 30, "a card with no picture of its own keeps the cover"
     assert _average(out / images.TITLE_IMAGE) == (200, 200, 200), "the title still comes from the cover"
+
+
+@NO_FFMPEG
+def test_the_cover_kept_from_the_pack_is_drawn_over_the_whole_screen(tmp_path: Path) -> None:
+    """The same tall picture, kept or replaced. Kept, it is reshaped onto the Flam screen
+    so that nothing of it is lost; named in the user's place, the frame cuts its top band
+    and its bottom band away and keeps the middle one."""
+    source = _tall_cover(tmp_path)
+    labels, words = [images.card_label("en", 1, 1)], [""]
+
+    images.write_cover(source, tmp_path / "kept", labels, words, scene=(320, 212), own_pictures=True)
+    kept = Image.open(tmp_path / "kept" / images.TITLE_IMAGE)
+    top, bottom = kept.getpixel((0, 0)), kept.getpixel((0, 211))
+    assert top[0] > 200 and top[1] < 60, "the band at the top of the story is still on screen"
+    assert bottom[2] > 200 and bottom[1] < 60, "and so is the one at the bottom"
+
+    images.write_cover(source, tmp_path / "named", labels, words, scene=(320, 212))
+    middle = Image.open(tmp_path / "named" / images.TITLE_IMAGE).getpixel((0, 0))
+    assert middle[1] > 200 and middle[0] < 60 and middle[2] < 60, "the crop keeps the middle band alone"
 
 
 @NO_FFMPEG
@@ -678,6 +697,17 @@ def test_a_picture_that_is_a_player_s_own_screen_is_known_as_one() -> None:
     assert images.screen_fit((320, 240), (320, 240)) == "crop"
     assert images.screen_fit((600, 300), (320, 212)) == "crop", "a photograph is not a screen"
     assert images.screen_fit((640, 480), (104, 136)) == "crop", "a cover size is not a screen either"
+
+
+def test_the_picture_a_pack_carries_fills_the_screen_it_is_moved_onto(tmp_path: Path) -> None:
+    """Keeping a pack's own picture means keeping the whole of it: a cut or a band takes
+    part of the story away, whatever shape either screen has. A picture named in the user's
+    place is framed instead, and among those only one that is a player's own screen."""
+    own = _flat(tmp_path / "own.png", (200, 200, 200), (600, 300))
+    assert images.picture_fit(own, (320, 212), True) == "stretch", "the pack's own, whatever its shape"
+    assert images.picture_fit(own, (320, 212), False) == "crop", "named in the user's place, it is framed"
+    telmi = _flat(tmp_path / "telmi.png", (200, 200, 200), (640, 480))
+    assert images.picture_fit(telmi, (320, 212), False) == "stretch", "one player's own screen onto another's"
 
 
 @NO_FFMPEG

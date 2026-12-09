@@ -5809,14 +5809,64 @@ def test_opening_a_second_pack_draws_the_cover_that_pack_carries(
     assert own is not None, "the cover the pack carries was found"
     assert app.cover_var.get() == str(own), "and it is the one in the Image box"
     assert app._crop_cover is not None and app._crop_cover[0] == str(own), "drawn from it"
-    drawn = app._crop_cover[7][0]
+    drawn = app._crop_cover[-1][0]
 
     open_this(tmp_path / "second", "#2980b9", "two.zip")
 
     assert app._own_pack_cover == own, "both packs' copies land on the same name"
     assert app.cover_var.get() == str(own), "so the Image box reads the same either way"
     assert app._crop_cover is not None and app._crop_cover[0] == str(own)
-    assert app._crop_cover[7][0] != drawn, "yet the frame was redrawn with the cover this pack carries"
+    assert app._crop_cover[-1][0] != drawn, "yet the frame was redrawn with the cover this pack carries"
+
+
+def _kept_story(app: gui.App, monkeypatch, root: Path, colour: str) -> StoryPack:
+    """The drawn story folder above, read as a book whose every part has a sound to play."""
+    story = _drawn_story_folder(root, colour)
+    book = Book(
+        "Le tresor de Calico Jack",
+        tuple(Chapter(f"Part {n}", (AudioSegment(root / f"part{n}.mp3"),)) for n in range(3)),
+    )
+    monkeypatch.setattr(gui, "open_pack", lambda _path: contextlib.nullcontext(story))
+    monkeypatch.setattr(gui, "extract", lambda pack, level="chapter": book)
+    return story
+
+
+def test_the_preview_fills_the_target_screen_with_the_picture_the_pack_carries(
+    app: gui.App, three_chapters, tmp_path, monkeypatch
+) -> None:
+    """The frame is the Flam's own screen, and the picture under it is a Telmi story's own,
+    kept as it was carried: it covers the whole of that screen, the way the card the run
+    writes will."""
+    _kept_story(app, monkeypatch, tmp_path, "#c0392b")
+    app.format_var.set("flam")
+    _read_pack(app, tmp_path / "pack.zip")
+
+    assert app.cover_original_var.get() is True, "the pack is kept, so its picture is the one shown"
+    assert app._crop_cover is not None
+    assert app._crop_cover[8] == "stretch", "the picture kept from the pack fills the Flam screen"
+    assert app._crop_cover[-1][1] == images.preview_size("flam", app._crop_width), "at that screen's own shape"
+
+
+def test_a_cover_named_in_the_user_s_place_is_framed_onto_the_target_screen(
+    app: gui.App, three_chapters, tmp_path, monkeypatch
+) -> None:
+    """The keeping is what decides the fill. Point the Image box at a photograph of your
+    own and the frame crops it onto the screen rather than distorting it - and the preview
+    shows that crop, not the one the pack would have had."""
+    _kept_story(app, monkeypatch, tmp_path, "#c0392b")
+    app.format_var.set("flam")
+    _read_pack(app, tmp_path / "pack.zip")
+
+    named = tmp_path / "photograph.png"
+    images.Image.new("RGB", (600, 300), "#2980b9").save(named)
+    app.cover_original_var.set(False)
+    app.cover_var.set(str(named))
+
+    assert app._crop_cover is not None
+    assert app._crop_cover[8] == "crop", "a photograph is framed, not stretched"
+    frame = images.preview_size("flam", app._crop_width)
+    width, height = app._crop_cover[-1][1]
+    assert width > frame[0] and height == frame[1], "the picture runs past the frame where the card will cut it"
 
 
 def test_a_pack_that_carries_nothing_of_its_own_is_asked_to_make_it(

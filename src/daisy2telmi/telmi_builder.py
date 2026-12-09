@@ -714,6 +714,7 @@ def build_story(
     captions_upper: bool = False,
     pictures: Sequence[Path | None] = (),
     keep_cover_audio: bool = False,
+    own_pictures: bool = False,
 ) -> StoryReport:
     """Render every chapter to `audios/` and write the story's JSON files and images.
 
@@ -743,6 +744,10 @@ def build_story(
     here - it keeps the card's picture and its lettering and plays nothing. Which picture
     is kept is decided before this function is reached; the frame, the zoom and the two
     levels are the user's, whatever picture was chosen for the cards.
+
+    `own_pictures` says `cover` is one the pack carries rather than one the user named:
+    a picture the pack carries fills the screen it is drawn onto, and a picture the user
+    named keeps the frame they set.
     """
     if not book.chapters:
         raise StoryError("the pack contains no chapter with audio or text")
@@ -958,6 +963,7 @@ def build_story(
                     title_at,
                     title_big=title_big,
                     grounds=grounds,
+                    own_pictures=own_pictures,
                 )
                 return True
             except images.ImageError as exc:

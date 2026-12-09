@@ -1167,10 +1167,11 @@ class App:
         self.cover_audio_original_var = tk.BooleanVar(value=bool(self.options["cover_audio_original"]))
         self.format_var = tk.StringVar(value=self.options["format"])
         # The cover drawn at the frame's ratio: the file it came from, the player it
-        # was drawn for, the zoom it was drawn at, the shape it was drawn to, then the
-        # picture and its size.
+        # was drawn for, the zoom it was drawn at, the shape it was drawn to, whether the
+        # pack's own picture is the one being kept, how it was filled, then the picture
+        # and its size.
         self._crop_cover: (
-            tuple[str, str, float, bool, float, float, float, tuple[bytes, tuple[int, int]]] | None
+            tuple[str, str, float, bool, float, float, float, bool, str, tuple[bytes, tuple[int, int]]] | None
         ) = None
         self._crop_photo: tk.PhotoImage | None = None
         # The card's lettering over that picture: everything it was drawn from, kept so
@@ -3381,8 +3382,8 @@ class App:
             self.cover_var.set(str(self._own_pack_cover))
         self._show_crop_knobs()
         self._show_card_text()
-        # The frame keeps whatever the user set on it: the picture under it changed, not
-        # the way that picture is to be fitted onto this player's screen.
+        # The picture under the frame changed, and with it the way it lands on this
+        # player's screen: the one the pack carries fills it, whatever shape either has.
         self._show_crop()
 
     def _pick_cover_audio_original(self) -> None:
@@ -3498,6 +3499,10 @@ class App:
         if source is None or not source.is_file():
             self._clear_crop()
             return
+        # The frame is the target screen, so it fills the way the card will be filled:
+        # the picture the run keeps from the pack covers the whole screen, one named in
+        # the user's place keeps the frame's crop.
+        keeping = self._cover_is_kept(source)
         key = (
             str(source),
             self.format_var.get(),
@@ -3506,11 +3511,14 @@ class App:
             contrast,
             luminosity,
             self._crop_aspect_value,
+            keeping,
         )
-        if self._crop_cover is None or self._crop_cover[:7] != key:
+        if self._crop_cover is None or self._crop_cover[:8] != key:
             try:
+                fit = images.picture_fit(source, size, keeping)
                 self._crop_cover = (
                     *key,
+                    fit,
                     images.cover_fit(
                         source,
                         size,
@@ -3520,6 +3528,7 @@ class App:
                         contrast,
                         luminosity,
                         self._crop_aspect_value,
+                        fit,
                     ),
                 )
             except images.ImageError as exc:
@@ -4021,17 +4030,26 @@ class App:
         A cover the window looked up stands in a folder that belongs to this window and to
         the pack it was looked up for: the command line asks the converter for the same
         search rather than pointing at a picture that is gone by the time the words are
-        typed or the batch runs. The picture the pack carries is left out too - the
-        converter reads it from the pack, along with the picture each part carries. A
-        picture picked with the browse button is named as it is, even when it stands in
-        that same folder - except when the cover is to be kept, which asks for the pack's
-        own and nothing else.
+        typed or the batch runs. Left out too: the picture the pack carries - the
+        converter reads it from the pack, along with the picture each part carries - and
+        one picked with the browse button, which is not named because naming a cover asks
+        the converter to draw every card over that one picture rather than reuse the one
+        each part carries.
         """
         if cover is None or self.cover_original_var.get() or cover == self._own_cover or cover == self._picked_cover:
             return None, False
         if self._cover_dir is not None and cover.is_relative_to(self._cover_dir):
             return None, True
         return cover, False
+
+    def _cover_is_kept(self, cover: Path) -> bool:
+        """Whether the picture in the Image box is the one the run keeps from the pack.
+
+        The same question `_cover_request` answers for the converter, so the frame shows
+        the picture filling the way the card it becomes will be filled.
+        """
+        given, search = self._cover_request(cover)
+        return given is None and not search
 
     def _convert(
         self,

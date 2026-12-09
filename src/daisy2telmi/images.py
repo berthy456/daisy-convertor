@@ -71,6 +71,18 @@ def screen_fit(source: tuple[int, int], target: tuple[int, int]) -> str:
     return "crop" if source[0] * target[1] == source[1] * target[0] else "stretch"
 
 
+def picture_fit(source: Path, target: tuple[int, int], own: bool) -> str:
+    """How the picture at `source` lands on a screen of `target` size.
+
+    A picture the pack carries is the story itself: it fills the screen it is moved
+    onto, whatever shape either one has, because a cut or a band takes part of the
+    story away. A picture the user chose keeps the frame's crop - distorting a
+    photograph is worse than framing it - and among those, only a picture that is one
+    player's own screen going to another's fills it: `screen_fit`.
+    """
+    return "stretch" if own else screen_fit(_picture_size(source), target)
+
+
 BACKGROUND = (26, 30, 42)
 BAND = (78, 92, 122)
 
@@ -1070,6 +1082,7 @@ def write_cover(
     title_at: str = CARD_TITLE_PLACE,
     title_big: bool = False,
     grounds: Sequence[Path | None] = (),
+    own_pictures: bool = False,
 ) -> None:
     """`title.png`, `cover.png`, `images/play.png` and one card per part, all from `source`.
 
@@ -1090,6 +1103,9 @@ def write_cover(
     the same way. `source` still gives the title image and the cover, and a card with
     no picture of its own falls back to it. Such a part gets its picture a second time,
     unlettered, as `images/s<k>.png` — the one its own stage shows while it plays.
+
+    `own_pictures` says `source` is one of the pack's own, which fills the screen it is
+    drawn onto as every picture the pack carries does.
     """
     ffmpeg = require_ffmpeg()
     images = out_dir / "images"
@@ -1110,20 +1126,29 @@ def write_cover(
         card_base = scratch / "card.png"
         front = _lif_png(front, scratch, "front")
 
-        def framed(path: Path, size: tuple[int, int]) -> dict | None:
-            """`view`, with the shape the picture's own screen asks for.
+        def framed(path: Path, size: tuple[int, int], own: bool) -> dict | None:
+            """`view`, with the fill the picture's own origin asks for.
 
-            A picture that is one player's scene, drawn onto another player's, is
-            stretched to fill it rather than cut back to it; every other picture keeps
-            the frame the user set.
+            A picture the pack carries fills the screen it is drawn onto; a picture the
+            user chose keeps the frame they set, unless it is another player's own scene,
+            which fills it too. With no frame to carry the answer, a fill is asked for on
+            its own, and nothing is said when the crop was the answer anyway.
             """
+            try:
+                fit = picture_fit(path, size, own)
+            except ImageError:
+                # A picture with no readable header has no shape to be fitted, and the
+                # crop below reports it the way it reports any picture ffmpeg cannot read.
+                return view
             if view is None:
-                return None
-            fit = screen_fit(_picture_size(path), size)
+                return None if fit == "crop" else {"fit": fit}
             return view if fit == view.get("fit", "crop") else {**view, "fit": fit}
 
-        _crop(ffmpeg, front, scene, base, crop, framed(front, scene), band, contrast, luminosity)
-        _crop(ffmpeg, front, cover_size, square, crop, framed(front, cover_size), band, contrast, luminosity)
+        # The cover the pack carries is one of its own pictures, and so is the first
+        # part's when the pack gave no cover of its own.
+        own_front = own_pictures or source is None
+        _crop(ffmpeg, front, scene, base, crop, framed(front, scene, own_front), band, contrast, luminosity)
+        _crop(ffmpeg, front, cover_size, square, crop, framed(front, cover_size, own_front), band, contrast, luminosity)
         # The whole cover behind the lettering. A grey card is flattened with the
         # lettering, once: flattening twice would push every grey up a level.
         shutil.copyfile(base, card_base)
@@ -1148,7 +1173,9 @@ def write_cover(
                 if ground is None:
                     picture = _lif_png(own[index], scratch, f"lif{len(cut)}")
                     ground = scratch / f"ground{len(cut)}.png"
-                    _crop(ffmpeg, picture, scene, ground, crop, framed(picture, scene), band, contrast, luminosity)
+                    _crop(
+                        ffmpeg, picture, scene, ground, crop, framed(picture, scene, True), band, contrast, luminosity
+                    )
                     cut[own[index]] = ground
             Image.alpha_composite(
                 ground_of(ground),

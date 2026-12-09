@@ -1029,8 +1029,9 @@ def convert(
             # A pack that ships the print book's cover as one of its own files needs
             # no lookup at all. A story pack is not one of those: its pictures are the
             # cards, and each part keeps the one its own card carries.
+            shipped: Path | None = None
             if cover is None and story is None:
-                cover = covers.in_pack(pack.root)
+                shipped = cover = covers.in_pack(pack.root)
                 if cover is not None:
                     log.info("cover: the pack's own %s", cover.name)
             if cover is None and find_cover:
@@ -1038,6 +1039,10 @@ def convert(
             # Nothing was asked for in the user's place: the story's own cards were
             # drawn over its own pictures, so each part keeps the one it carries.
             carried = story is not None and cover is None
+            # The cover the pack carries itself - a story's own, or the print cover it
+            # ships among its files - fills the screen it is drawn onto. A cover named
+            # in the user's place, or brought back by a search, keeps the frame's crop.
+            own_front = carried or shipped is not None
             if carried:
                 cover = story.cover
                 if cover is not None:
@@ -1050,7 +1055,7 @@ def convert(
                 )
                 return 2
             if cover_original:
-                log.info("cover: the picture the pack carries, framed as this run was asked to frame it")
+                log.info("cover: the picture the pack carries, filled onto this player's screen")
             if drop:
                 book = chapters.drop_chapters(book, chapters.parse_selection(drop))
                 log.info("dropped %s: converting %d chapter(s)", drop, len(book.chapters))
@@ -1154,6 +1159,7 @@ def convert(
                             negative=negative,
                             pictures=pictures,
                             keep_cover_audio=cover_audio_original,
+                            own_pictures=own_front,
                         )
                         archive = write_studio_zip(target, image_dir=grey)
                 else:
@@ -1172,6 +1178,7 @@ def convert(
                         captions_upper=captions_upper,
                         pictures=pictures,
                         keep_cover_audio=cover_audio_original,
+                        own_pictures=own_front,
                     )
                     if fmt == "lunii-pk":
                         archive = write_pack(target)

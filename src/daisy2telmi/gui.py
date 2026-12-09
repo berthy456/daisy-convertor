@@ -2747,11 +2747,15 @@ class App:
                         log.info("already a story: it was written for %s", PLAYER[player])
                         own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
                         self._own_scenes = self._picture_count > 1
+                        # A story's silent stages - the screens that only offer a choice -
+                        # carry no sound of their own by design. The pack is already a
+                        # story when it carries a picture per part and sounds for the
+                        # parts that speak, not for every one of its stages.
                         self._own_built = bool(
                             self._own_scenes
                             and book is not None
                             and book.chapters
-                            and all(chapter.segments for chapter in book.chapters)
+                            and any(chapter.segments for chapter in book.chapters)
                         )
                     else:
                         shipped = self._pack_pictures(opened.root, dest.parent)

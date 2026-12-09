@@ -5741,6 +5741,42 @@ def test_a_pack_that_is_already_a_story_keeps_what_it_carries(
     assert app.announce().show_osd is False
 
 
+def _silent_story(app: gui.App, monkeypatch, root: Path, speaking: list[bool]) -> StoryPack:
+    """The story folder above, read as a book whose parts speak - or keep silent - as listed."""
+    pack = _built_story_folder(root)
+    book = Book(
+        "Le tresor de Calico Jack",
+        tuple(
+            Chapter(f"Part {n}", (AudioSegment(root / f"part{n}.mp3"),) if speaks else ())
+            for n, speaks in enumerate(speaking, start=1)
+        ),
+    )
+    monkeypatch.setattr(gui, "open_pack", lambda path: contextlib.nullcontext(pack))
+    monkeypatch.setattr(gui, "extract", lambda pack, level="chapter": book)
+    monkeypatch.setattr(gui.audio, "duration", lambda src: 12.5)
+    return pack
+
+
+def test_a_story_with_silent_stages_is_kept_as_it_is(app: gui.App, tmp_path, monkeypatch) -> None:
+    """A Telmi interactive story has stages that carry no sound of their own: the screens
+    that only offer a choice. A pack carrying a picture per part and a sound for the parts
+    that speak is already a story, whatever its silent stages in between."""
+    _silent_story(app, monkeypatch, tmp_path, [True, False, False, True])
+    _read_pack(app, tmp_path / "pack.zip")
+
+    assert app.cover_original_var.get() is True, "the silent stages do not make it an unfinished pack"
+    assert app.cover_audio_original_var.get() is True
+
+
+def test_a_story_folder_carrying_no_sound_of_its_own_is_not_kept(app: gui.App, tmp_path, monkeypatch) -> None:
+    """With no sound anywhere in it, the pack is not one to be kept: the converter is the
+    one that has to make the sound it is missing."""
+    _silent_story(app, monkeypatch, tmp_path, [False, False, False])
+    _read_pack(app, tmp_path / "pack.zip")
+
+    assert app.cover_audio_original_var.get() is False
+
+
 def _drawn_story_folder(root: Path, colour: str) -> StoryPack:
     """The same story, with pictures a window can draw: one colour per pack, so the cover
     of one pack is visibly not the cover of the next."""

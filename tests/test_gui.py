@@ -30,6 +30,9 @@ def app(tmp_path, monkeypatch):
     # A page that saves on close would otherwise leave its options in the config
     # folder the rest of the suite reads.
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    # A first start fetches the story names from the stores: a window test answers for
+    # the machine instead, so no window test reaches the network.
+    monkeypatch.setattr(gui.story_names, "ensure", lambda: None)
     try:
         root = gui.make_root()
     except tk.TclError as exc:  # headless CI
@@ -4205,7 +4208,7 @@ def _two_stories(machine: str) -> list:
             module.Story("9a36cccd-1111-2222-3333-444444444444", "", 900),
         ]
     return [
-        module.Story("daaa7c6b-1111-2222-3333-444444444444", "DAAA7C6B", 1_048_576),
+        module.Story("daaa7c6b-1111-2222-3333-444444444444", "DAAA7C6B", 1_048_576, "L'épreuve du Lunii"),
         module.Story("9a36cccd-1111-2222-3333-444444444444", "9A36CCCD", 900),
     ]
 
@@ -4220,7 +4223,9 @@ def _stories_window(app: gui.App, monkeypatch, tmp_path, machine: str, stories: 
     card = tmp_path / machine.upper()
     card.mkdir(exist_ok=True)
     monkeypatch.setattr(module, "find_mounts", lambda: [card])
-    monkeypatch.setattr(module, "stories", lambda _root: _two_stories(machine) if stories is None else stories)
+    monkeypatch.setattr(
+        module, "stories", lambda _root, _language=None: _two_stories(machine) if stories is None else stories
+    )
     monkeypatch.setattr(module, "free_space", lambda _root: 4 * 1024 * 1024)
     app.format_var.set(machine)
     app._show_formats()
@@ -4259,8 +4264,8 @@ def test_the_stories_window_lists_each_story_the_card_holds(
     rows = page.rows.get_children()
     assert len(rows) == 2
     titled, nameless = _two_stories(machine)
-    assert page.rows.item(rows[0], "values") == ("☒", titled.name, titled.uuid, "1.0 MB")
-    assert page.rows.item(rows[1], "values") == ("☒", nameless.name, nameless.uuid, "900 B")
+    assert page.rows.item(rows[0], "values") == ("☒", titled.title, titled.uuid, "1.0 MB")
+    assert page.rows.item(rows[1], "values") == ("☒", app.t("story_name_unknown"), nameless.uuid, "900 B")
     assert page.space_line.cget("text") == app.t("stories_space").format(
         card=tmp_path / machine.upper(), size="4.0 MB"
     )
@@ -4287,13 +4292,15 @@ def test_the_stories_window_says_why_it_holds_no_line(app: gui.App, monkeypatch,
     card = tmp_path / machine.upper()
     card.mkdir()
     monkeypatch.setattr(module, "find_mounts", lambda: [card])
-    monkeypatch.setattr(module, "stories", lambda _root: [])
+    monkeypatch.setattr(module, "stories", lambda _root, _language=None: [])
     page.refresh()
     assert page.space_line.cget("text") == app.t("stories_empty").format(machine=app.t(f"machine_{machine}"))
     assert str(page.space_line.cget("foreground")) == gui.ALERT
 
     monkeypatch.setattr(
-        module, "stories", lambda _root: (_ for _ in ()).throw(_device_error(machine)("no keys here"))
+        module,
+        "stories",
+        lambda _root, _language=None: (_ for _ in ()).throw(_device_error(machine)("no keys here")),
     )
     page.refresh()
     assert page.space_line.cget("text") == "no keys here"
@@ -4482,6 +4489,85 @@ def test_the_stories_window_is_rebuilt_when_the_machine_changes(app: gui.App, mo
     app.root.update()
     assert app.stories_windows["flam"] is flam, "one window per machine, not one per click"
     assert flam.window.winfo_viewable(), "and the Flam window came back where it stood"
+
+
+def test_the_stories_list_asks_the_card_for_the_window_language(app: gui.App, monkeypatch, tmp_path) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    asked: list = []
+
+    def stories(_root, language=None):
+        asked.append(language)
+        return _two_stories("flam")
+
+    monkeypatch.setattr(gui.CARD_DEVICES["flam"], "stories", stories)
+    app.language_var.set("fr")
+    page.refresh()
+    assert asked == ["fr"]
+
+
+def test_the_story_names_follow_the_window_language(app: gui.App, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(gui.settings, "data_dir", lambda: tmp_path / "cache")
+    gui.story_names._write(
+        {"daaa7c6b-1111-2222-3333-444444444444": {"title": "Treasure", "locales": {"fr_FR": "Le trésor"}}}
+    )
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    monkeypatch.setattr(
+        gui.CARD_DEVICES["flam"],
+        "stories",
+        lambda _root, language=None: [
+            gui.flam_device.Story(story.uuid, gui.story_names.title(story.uuid, language), story.bytes)
+            for story in _two_stories("flam")
+        ],
+    )
+
+    page.refresh()
+    assert page.rows.item(page.rows.get_children()[0], "values")[1] == "Treasure"
+    app.language_var.set("fr")
+    page.relabel()
+    assert page.rows.item(page.rows.get_children()[0], "values")[1] == "Le trésor"
+    assert page.rows.item(page.rows.get_children()[1], "values")[1] == app.t("story_name_unknown")
+
+
+def test_the_options_page_says_no_story_name_has_been_read(app: gui.App) -> None:
+    page = gui.Options(app)
+    page.grid.update()
+    assert page.names_state.cget("text") == app.t("story_names_none")
+    assert page.names_button.winfo_viewable(), "the page offers the button that reads them again"
+    page.top.destroy()
+
+
+def test_the_options_page_counts_the_names_the_machine_keeps(app: gui.App, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(gui.settings, "data_dir", lambda: tmp_path)
+    gui.story_names._write({"a": {"title": "One"}, "b": {"title": "Two"}})
+    written = gui.story_names.count()[1][:10]
+    page = gui.Options(app)
+    assert page.names_state.cget("text") == app.t("story_names_count").format(names=2, written=written)
+    page.top.destroy()
+
+
+def test_the_story_names_button_reads_both_lists_and_says_what_it_found(
+    app: gui.App, monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(gui.settings, "data_dir", lambda: tmp_path)
+    monkeypatch.setitem(gui.story_names.FETCHERS, "official", lambda: {"u-1": {"title": "One"}})
+    monkeypatch.setitem(gui.story_names.FETCHERS, "community", lambda: {"u-2": {"title": "Two"}})
+    page = gui.Options(app)
+
+    page._update_story_names()
+    assert page.names_button.cget("text") == app.t("story_names_updating")
+    _settled(app, page.names_button)
+    assert app.t("story_names_found").format(official=1, community=1) in app.log_view.get("1.0", "end")
+    assert page.names_state.cget("text") == app.t("story_names_count").format(
+        names=2, written=gui.story_names.count()[1][:10]
+    )
+    page.top.destroy()
+
+
+def test_the_window_reports_the_names_it_fetched_at_start(app: gui.App, monkeypatch) -> None:
+    monkeypatch.setattr(gui.story_names, "ensure", lambda: {"official": 3, "community": 4})
+    found = app.t("story_names_found").format(official=3, community=4)
+    app._fetch_story_names()
+    _settled_window(app, lambda: found in app.log_view.get("1.0", "end"), "the fetch never reported")
 
 
 def test_an_mp3_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:

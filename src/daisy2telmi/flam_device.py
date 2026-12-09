@@ -23,7 +23,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import aes, mounts
+from . import aes, mounts, story_names
 from .mounts import mount_roots
 
 log = logging.getLogger(__name__)
@@ -500,15 +500,17 @@ def backup(card: Path, uuid: str, dest: Path) -> Path:
     return out
 
 
-def stories(card: Path) -> list[Story]:
+def stories(card: Path, language: str | None = None) -> list[Story]:
     """Every story under `str`, each with the title its ciphered `info` carries.
 
     Only `info` is opened: the scripts, the pictures and the sounds stay where they are.
-    A folder whose `info` this card's keys cannot open is listed with no title, which is
-    what a story another tool wrote looks like.
+    A folder whose `info` this card's keys cannot open - a story the card's own store
+    sold, which keeps no title a foreign key can read - is named from the story lists
+    this app fetched instead.
     """
     card = Path(card)
     device = read_mdf(card / MDF_FILE)
+    known = story_names.names(language)
     entries: list[Story] = []
     for uuid in story_folders(card):
         folder = _story_dir(card, uuid)
@@ -516,7 +518,7 @@ def stories(card: Path) -> list[Story]:
             title = _title(device.decrypt((folder / INFO_FILE).read_bytes()))
         except (OSError, ValueError):
             title = ""
-        entries.append(Story(uuid, title, _size(folder)))
+        entries.append(Story(uuid, title or known.get(uuid.lower(), ""), _size(folder)))
     return entries
 
 

@@ -10,7 +10,7 @@ from uuid import UUID as record
 
 import pytest
 
-from daisy2telmi import lunii_device, tea
+from daisy2telmi import lunii_device, settings, story_names, tea
 
 UUID = bytes.fromhex("3f2a1b4c5d6e7f8091a2b3c4d5e6f708")
 FOLDER = "D5E6F708"
@@ -328,6 +328,28 @@ def test_the_stories_list_names_each_story_the_card_can_play(tmp_path: Path) -> 
         entry.stat().st_size for entry in (card / ".content" / FOLDER).rglob("*") if entry.is_file()
     )
     assert lunii_device.free_space(card) == shutil.disk_usage(card).free
+
+
+def test_a_lunii_story_is_named_by_the_story_lists(tmp_path: Path, monkeypatch) -> None:
+    """A Lunii card keeps no title, so the lists the stores publish are the only name it has."""
+    card = _card(tmp_path)
+    lunii_device.install(_pack(tmp_path / "story.lunii.pk", _story_entries()), _device(), card)
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+    story_names._write(
+        {str(record(bytes=UUID)).lower(): {"title": "Treasure", "locales": {"fr_FR": "Le trésor"}}}
+    )
+
+    assert lunii_device.stories(card, "fr")[0].name == "Le trésor"
+    assert lunii_device.stories(card)[0].name == "Treasure"
+
+
+def test_a_lunii_story_no_list_names_keeps_its_folder(tmp_path: Path, monkeypatch) -> None:
+    card = _card(tmp_path)
+    lunii_device.install(_pack(tmp_path / "story.lunii.pk", _story_entries()), _device(), card)
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+
+    story = lunii_device.stories(card)[0]
+    assert story.title == "" and story.name == FOLDER
 
 
 @pytest.mark.parametrize("missing", ["uuid.bin", "li.plain", "ni", "ri.plain", "si.plain"])

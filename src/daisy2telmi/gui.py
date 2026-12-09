@@ -42,6 +42,7 @@ from . import (
     merlin_device,
     ombres,
     settings,
+    story_names,
     story_reader,
     tts,
 )
@@ -1234,6 +1235,10 @@ class App:
         # nothing closes the window without the work it holds being said first.
         root.protocol("WM_DELETE_WINDOW", self._quit)
         root.after(100, self._drain)
+        # A card's stories are named by the lists the stores publish, and a machine that
+        # has never run this app has none of them: they are fetched once, off the
+        # window's thread, and kept afterwards.
+        self._fetch_story_names()
 
     def t(self, key: str) -> str:
         return text(self.language_var.get(), key)
@@ -4570,6 +4575,8 @@ class App:
                 self._offer_install(item[1])
             elif item[0] == "card":
                 self._announced(item[1])
+            elif item[0] == "story_names":
+                self._took_story_names(item[1])
             else:
                 self._append(item)
 
@@ -4599,6 +4606,25 @@ class App:
         if job != self._cover_job:
             return
         self._offer_levels(rows)
+
+    def _fetch_story_names(self) -> None:
+        """The story lists the stores publish, fetched on a machine that has never had them.
+
+        Two web requests, off the window's thread. A machine with no network gets a
+        warning in the journal and asks again at the next start: nothing is written when
+        neither list answered.
+        """
+        threading.Thread(target=self._story_names_answers, daemon=True).start()
+
+    def _story_names_answers(self) -> None:
+        counts = story_names.ensure()
+        if counts is not None:
+            self.events.put(("story_names", counts))
+
+    def _took_story_names(self, counts: dict[str, int]) -> None:
+        self._append(self.t("story_names_found").format(**counts))
+        for page in self.stories_windows.values():
+            page.refresh()
 
     def _took_cover(self, job: int, path: str, title: str, author: str, own: bool = False) -> None:
         """Put a looked-up cover in the Image box.
@@ -5131,9 +5157,10 @@ class CardStories:
     """The stories a mounted card holds, and the packs they can be saved as.
 
     The list is read off the card each time the window opens, so a story sent by another
-    tool shows up without a restart. A Flam names its stories by the uuid of their folder
-    and keeps their title in the ciphered `info`; a Lunii names them by the uuid of its
-    story list and holds no title at all, so its lines are named by the folder.
+    tool shows up without a restart. A line is named by the title the card itself carries
+    - a Flam keeps one in the ciphered `info` of a story this tool wrote - then by the
+    story lists the stores publish, which is the only name a Lunii story can have. A
+    story neither knows is said to be unknown, and its uuid is on the line beside it.
 
     A card is a slow disk, so reading it and writing packs out of it run on a thread of
     their own, and the answers come back through the window's own queue.
@@ -5212,7 +5239,7 @@ class CardStories:
         unread = ""
         if self.mount is not None:
             try:
-                self.stories = self.module.stories(self.mount)
+                self.stories = self.module.stories(self.mount, self.app.language_var.get())
             except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
                 unread = str(exc)
         self.ticked = [True] * len(self.stories)
@@ -5220,7 +5247,12 @@ class CardStories:
         for index, story in enumerate(self.stories):
             self.rows.insert(
                 "", "end", iid=str(index),
-                values=(self._mark(self.ticked[index]), story.name, story.uuid, format_bytes(story.bytes)),
+                values=(
+                    self._mark(self.ticked[index]),
+                    story.title or self.app.t("story_name_unknown"),
+                    story.uuid,
+                    format_bytes(story.bytes),
+                ),
             )
         if self.mount is None:
             self._foot(self.app.t(f"{self.machine}_not_mounted"), ALERT)
@@ -5584,8 +5616,23 @@ class Options(Settings):
         )
         self._show_cover_state()
 
+        # The names a card's stories go by are published by the stores that sold them,
+        # and a store adds stories: the lists are fetched once on their own, and can be
+        # asked for again here.
+        names = ttk.Labelframe(self.grid, text=app.t("story_names_section"), padding=(10, 6))
+        names.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        names.columnconfigure(1, weight=1)
+        self.names_state = ttk.Label(names, text="")
+        self.names_state.grid(row=0, column=0, columnspan=2, sticky="w")
+        self.names_button = ttk.Button(names, text=app.t("story_names_update"), command=self._update_story_names)
+        self.names_button.grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(names, text=app.t("story_names_hint"), style="Brand.TLabel", wraplength=380).grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(6, 0)
+        )
+        self._show_story_names()
+
         folders = ttk.Labelframe(self.grid, text=app.t("opt_section_folders"), padding=(10, 6))
-        folders.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(14, 0))
+        folders.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(14, 0))
         folders.columnconfigure(1, weight=1)
         self.input_box = self._folder(folders, "opt_input_dir", 0, app.options["input_dir"])
         self.output_box = self._folder(folders, "output_label", 1, app.options["output_dir"])
@@ -5615,7 +5662,7 @@ class Options(Settings):
         self.folders_hint.grid(row=9, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
-            row=4, column=0, columnspan=2, sticky="e", pady=(12, 0)
+            row=5, column=0, columnspan=2, sticky="e", pady=(12, 0)
         )
 
     def _telmi_stories(self) -> None:
@@ -5731,7 +5778,31 @@ class Options(Settings):
             return self.app.t("cover_no_python")
         return self.app.t("cover_missing")
 
+    def _show_story_names(self) -> None:
+        known, written = story_names.count()
+        self.names_state.configure(
+            text=self.app.t("story_names_none") if not known else self.app.t("story_names_count").format(
+                names=known, written=written[:10]
+            )
+        )
+
+    def _update_story_names(self) -> None:
+        """Both stores, on a thread of their own: the official list is a token and a
+        catalogue, and neither is something the window sits still for."""
+        self.names_button.configure(text=self.app.t("story_names_updating"), state="disabled")
+        threading.Thread(target=self._story_names_answers, daemon=True).start()
+
+    def _story_names_answers(self) -> None:
+        self.events.put(("story_names", story_names.refresh()))
+
     def finished(self, kind: str, result: object) -> None:
+        if kind == "story_names":
+            self.names_button.configure(text=self.app.t("story_names_update"), state="!disabled")
+            self._show_story_names()
+            self.app._append(self.app.t("story_names_found").format(**result))
+            for page in self.app.stories_windows.values():
+                page.refresh()
+            return
         if kind == "cover":
             token, found, version, has_python = result
             if token != self._cover_probe:

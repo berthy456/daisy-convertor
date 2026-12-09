@@ -1,6 +1,6 @@
 # Work to resume
 
-State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the twenty-four commits since it are local, waiting for the user's card test before they are pushed.
+State as of 2026-12-09. Version 1.8.5. `origin/main` is at `0c326ad`; the one commit since it is local, waiting for the user's card test before it is pushed.
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ State as of 2026-12-08. Version 1.8.5. `origin/main` is at `b03f47b`; the twenty
 | Version | `1.8.5` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.5` published 2026-12-05T16:33:08Z from `04d9f2c`, its tag's message opens with a beta-test warning |
-| Python tests | 1156 pass + 3 skip without the GUI file on this Mac (286 s), 1504 pass + 11 skip for the whole suite in the `gate` container (440 s) |
+| Python tests | 1187 pass + 3 skip without the GUI file on this Mac (296 s), 380 pass + 4 skip for the GUI file in the `gate` container (69 s) |
 | Browser tests | 374: 373 pass, 1 skip |
 | CI | run 47541476859 (`v1.8.5`): every job success, `release` published the five assets. Run 47541476696 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.5 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
@@ -479,6 +479,7 @@ Open in other repositories, none open in `daisy-convertor`:
 | `64862e9` | a story pack read back in keeps the parts that say nothing — a picture, an inventory change, a wheel — and the choices that lead to them; such a part gets no MP3 and its stage names no `audio`, and the MP3 playlist and the two DAISY packs skip it, having nothing to put on a track |
 | #36 | a pack this tool wrote keeps each part's own picture when it is converted again: `story_reader._stage_picture` no longer drops a scene stage's `sK` picture as a converter's card, so Calico reads back 240 pictures of 395 parts (its source pack's own 240) and a Flam story reconverted to Telmi draws its cards over the story's own pictures instead of over the cover; `web/story.js` mirrors it |
 | `8a56821` | one copy of the three typefaces: `web/fonts/` is written by `tools/make_web_fonts.py` from `src/daisy2telmi/assets/` and is no longer tracked, the `test` and `web` jobs run the script, and `tests/test_make_web_fonts.py` holds the two sides to the same three names — 9,5 MB untracked |
+| #57 | `story_names.py` fetches the two lists the stores answer with — the Lunii catalogue, through `server-auth-prod.lunii.com/guest/create` and `server-data-prod.lunii.com/v2/packs`, and the community list `o-daneel/Lunii.QT` keeps at `res/unofficial.json` — once at the window's first start, merged into `story_names.json` under the data folder. `flam_device.stories` and `lunii_device.stories` name each story from it, in the interface language where the store sells one for it; a uuid neither list knows is **Unknown story**. **Options** gains a **Story names** section: how many names the machine holds, when they were last read, and **Update the story lists** |
 | #37 | a Flam pack's chapter book holds its parts, not twice as many entries: `build_nodes(card_role=...)` marks every card `role = "title"`, `build_story` passes it for a Flam player, and the launcher — which already left a title out of `totalChapters` and out of the gauge — stops counting the card beside the part it announces. The gon pack's `totalChapters` goes 12 → 6, the epreuve's 18 → 9. `web/telmi.js` and `web/convert.js` mirror it, and re-running `tools/make_web_flam_fixture.py` found the page missing `79279e3`'s opening action: `opening()` in `web/flam.js` mirrors `_opening`, so the page's pack no longer opens on a wheel of every chapter |
 
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.

@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from . import mounts, tea
+from . import mounts, story_names, tea
 from .mounts import mount_roots
 
 log = logging.getLogger(__name__)
@@ -69,7 +69,8 @@ class LuniiDeviceError(RuntimeError):
 
 @dataclass(frozen=True)
 class Story:
-    """A story on the card: its uuid, the folder it sits in, and its size on disk.
+    """A story on the card: its uuid, the folder it sits in, its size on disk, and the
+    name a story list gave its uuid when the card itself had none.
 
     A Lunii card holds no title. `li` is a list of stage indices, and the words a story
     is named by stay in the app that wrote the card, so the folder is the only name the
@@ -79,10 +80,11 @@ class Story:
     uuid: str
     folder: str
     bytes: int
+    title: str = ""
 
     @property
     def name(self) -> str:
-        return self.folder
+        return self.title or self.folder
 
 
 class Device:
@@ -390,19 +392,22 @@ def backup(root: Path, uuid: UUID | str, dest: Path) -> Path:
     return out
 
 
-def stories(root: Path) -> list[Story]:
+def stories(root: Path, language: str | None = None) -> list[Story]:
     """Every story the card's own list names: its uuid, its folder, its size on disk.
 
     A uuid on the list with no folder under `.content` is left out: the menu would show a
-    story the card cannot play.
+    story the card cannot play. The card holds no title for any of them, so each is named
+    from the story lists this app fetched, when one has that uuid.
     """
+    known = story_names.names(language)
     entries: list[Story] = []
     for uuid in read_index(root):
         try:
             folder = _story_dir(root, story_folder(uuid.bytes))
         except LuniiDeviceError:
             continue
-        entries.append(Story(str(uuid), folder.name, _size(folder)))
+        name = str(uuid)
+        entries.append(Story(name, folder.name, _size(folder), known.get(name.lower(), "")))
     return entries
 
 

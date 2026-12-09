@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import aes, flam_device
+from daisy2telmi import aes, flam_device, settings, story_names
 
 UUID = bytes.fromhex("3f2a1b4c5d6e7f8091a2b3c4d5e6f708")
 UUID_TEXT = "3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708"
@@ -413,6 +413,20 @@ def test_a_card_lists_the_stories_it_holds(tmp_path: Path) -> None:
 
     assert flam_device.story_folders(card) == [other, UUID_TEXT]
     assert flam_device.story_folders(tmp_path) == []
+
+
+def test_a_card_names_the_stories_its_own_keys_cannot_read(tmp_path: Path, monkeypatch) -> None:
+    """A story the card's own store sold keeps no title these keys can open: the lists name it."""
+    card = _card(tmp_path)
+    flam_device.install(_pack(tmp_path / "story.plain.pk", _story_entries()), _device(), card)
+    foreign = "00112233-4455-6677-8899-aabbccddeeff"
+    (card / "str" / foreign).mkdir()
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+    story_names._write({foreign: {"title": "A store story", "locales": {"fr_FR": "Une histoire"}}})
+
+    named = {story.uuid: story.title for story in flam_device.stories(card, "fr")}
+    assert named[foreign] == "Une histoire"
+    assert named[UUID_TEXT] == "Le loup et le renard"
 
 
 def test_a_story_folder_is_known_by_its_launcher_and_its_key(tmp_path: Path) -> None:

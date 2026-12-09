@@ -27,6 +27,7 @@ from . import (
     settings,
     story_reader,
     tts,
+    yoto_export,
 )
 from .chapters import ChapterError
 from .detector import DaisyPackError, StoryPack, open_pack
@@ -51,6 +52,7 @@ from .telmi_builder import (
     story_uuid,
     write_story_zip,
 )
+from .yoto_export import YotoError
 
 log = logging.getLogger(__name__)
 
@@ -59,12 +61,14 @@ log = logging.getLogger(__name__)
 # redrawn. The Merlin has no screen and no story graph: it takes a card of flat files.
 # The mp3 pack and the DAISY pack have no story graph and no pictures either: one is
 # for an ordinary audio player, the other for a DAISY player, which reads the book off
-# its own table of contents. They are the formats written without a card.
-FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "flam-pk", "merlin", "mp3", "daisy2", "daisy3")
-NO_CARDS = ("mp3", "daisy2", "daisy3")
+# its own table of contents. The Yoto export has no pictures either: its card is a link
+# the player scans, and the story behind it lives on Yoto's servers. These three are the
+# formats written without a card.
+FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "flam-pk", "merlin", "mp3", "daisy2", "daisy3", "yoto")
+NO_CARDS = ("mp3", "daisy2", "daisy3", "yoto")
 CARD_FORMATS = tuple(fmt for fmt in FORMATS if fmt not in NO_CARDS)
 # Keyed by the formats above, and by the players a story read back in was drawn for:
-# "yoto" is one of those, not a format this tool writes.
+# "yoto" is both — the Yoto player is one of those, and the Yoto export is one of these.
 PLAYER = {
     "telmi": "Telmi Sync",
     "lunii": "the Lunii",
@@ -459,7 +463,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "text and four playlists, a DAISY 2.02 pack: ncc.html, one .smil and one "
         ".mp3 per chapter, or a DAISY 3 pack: a package document, an outline, the "
         "book's text as a DTBook, and one .smil and one .mp3 per chapter, for a "
-        "DAISY player",
+        "DAISY player, or a Yoto export: the card's own JSON beside one mp3 per "
+        "chapter, which is what --send-yoto puts on a Yoto card",
     )
     parser.add_argument(
         "--merlin-merge",
@@ -671,7 +676,7 @@ def inspect(
         with open_pack(input_path) as pack:
             log.info("pack root: %s", pack.root)
             if isinstance(pack, StoryPack):
-                log.info("already a story: its pictures were drawn for %s", PLAYER[story_reader.player_of(pack)])
+                log.info("already a story: it was written for %s", PLAYER[story_reader.player_of(pack)])
             books = {level: extract(pack, level) for level in CUT_LEVELS}
             book = books[cut]
             if not book.chapters:
@@ -965,7 +970,7 @@ def convert(
         with open_pack(input_path) as pack, tempfile.TemporaryDirectory(prefix="daisy-convertor-cover-") as scratch:
             log.info("pack root: %s", pack.root)
             if isinstance(pack, StoryPack):
-                log.info("already a story: its pictures were drawn for %s", PLAYER[story_reader.player_of(pack)])
+                log.info("already a story: it was written for %s", PLAYER[story_reader.player_of(pack)])
             book = extract(pack, cut)
             if not book.chapters:
                 log.error("no chapter with audio or text found in %s", input_path)
@@ -1069,6 +1074,14 @@ def convert(
                     str(target.parent / f"{target.name}-mp3"), "zip", target.parent, base_dir=target.name
                 )
                 log.info("wrote %d file(s) to %s", len(written), target)
+            elif fmt == "yoto":
+                # No cards and no pictures either: a Yoto card is a link, and this is the
+                # export its servers keep the story in.
+                written = yoto_export.export(book, target, cover=cover, announce=announce)
+                archive = shutil.make_archive(
+                    str(target.parent / f"{target.name}-yoto"), "zip", target.parent, base_dir=target.name
+                )
+                log.info("wrote %d file(s) to %s", len(written), target)
             elif fmt in ("daisy2", "daisy3"):
                 # No cards, no story graph either: the pack is the book itself, in the
                 # layout a DAISY player reads off its own table of contents.
@@ -1157,7 +1170,15 @@ def convert(
     except ChapterError as exc:
         log.error("%s", exc)
         return 2
-    except (DaisyPackError, StoryError, images.ImageError, audio.AudioError, MerlinError, ombres.CoverError) as exc:
+    except (
+        DaisyPackError,
+        StoryError,
+        images.ImageError,
+        audio.AudioError,
+        MerlinError,
+        YotoError,
+        ombres.CoverError,
+    ) as exc:
         log.error("%s", exc)
         _unfinished(target)
         return 1

@@ -2732,7 +2732,7 @@ class App:
                     if isinstance(opened, StoryPack):
                         player = story_reader.player_of(opened)
                         own_grey = player == "lunii"
-                        log.info("already a story: its pictures were drawn for %s", PLAYER[player])
+                        log.info("already a story: it was written for %s", PLAYER[player])
                         own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
                         self._own_scenes = self._picture_count > 1
                         self._own_built = bool(

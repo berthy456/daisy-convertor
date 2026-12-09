@@ -330,7 +330,9 @@ def install(pack_path: Path, device: Device, root: Path) -> Path:
 
     The folder is built whole under a `.partiel-` name and moved in at the end,
     so the device never holds half a story. Its uuid then joins
-    `etc/library/list`, without which the story stays out of the story menu.
+    `etc/library/list`, without which the story stays out of the story menu, and
+    the firmware's cache is dropped whatever the list did - a story the device
+    already lists keeps its line, yet its title and its cover just changed.
     """
     pack_path = Path(pack_path)
     root = Path(root)
@@ -369,6 +371,7 @@ def install(pack_path: Path, device: Device, root: Path) -> Path:
         else:
             staging.rename(final)
     add_story(root, uuid)
+    drop_cache(root)
     log.info("installed %s in %s", pack_path.name, uuid)
     return final
 
@@ -587,6 +590,17 @@ def _write_verified(path: Path, body: bytes) -> None:
         raise FlamDeviceError(f"{path.name} was not written back as it was written")
 
 
+def drop_cache(root: Path) -> None:
+    """Remove the firmware's story-menu cache, which the firmware then rebuilds.
+
+    The cache is what the story menu reads. A story folder that was just rewritten
+    can carry another title and another cover, so the cache is stale even when
+    `etc/library/list` came out unchanged - which is every install over a story the
+    device already lists.
+    """
+    (Path(root) / LIBRARY_CACHE).unlink(missing_ok=True)
+
+
 def _write_index(root: Path, entries: list[str]) -> bool:
     """Replace `etc/library/list`, keeping a usable index on the device at every step."""
     root = Path(root)
@@ -611,9 +625,7 @@ def _write_index(root: Path, entries: list[str]) -> bool:
         shutil.copyfile(backup, list_path)
         backup.unlink(missing_ok=True)
         raise FlamDeviceError(f"{INDEX_FILE} was not replaced as expected: the old list is back")
-    cache = root / LIBRARY_CACHE
-    if cache.is_file():
-        cache.unlink()
+    drop_cache(root)
     backup.unlink(missing_ok=True)
     return True
 

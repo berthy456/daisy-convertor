@@ -346,7 +346,8 @@ async function addFlamStory(root, uuid) {
  * Write `pack`, the `.plain.pk` this page just built, onto the Flam whose folder was picked.
  *
  * The story folder lands in `str/<uuid>`, its uuid joins `etc/library/list`, and the
- * firmware's `usr/0/library.cache` is dropped so the menu rebuilds.
+ * firmware's `usr/0/library.cache` is dropped so the menu rebuilds - even when the
+ * uuid was already listed, because the story's title and cover just changed.
  */
 export async function installFlam(pack, root) {
   const mdf = await existingFile(root, MDF_FILE);
@@ -370,6 +371,7 @@ export async function installFlam(pack, root) {
     throw error;
   }
   await addFlamStory(root, uuid);
+  await removePath(root, FLAM_LIBRARY_CACHE);
   return uuid;
 }
 

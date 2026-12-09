@@ -202,6 +202,16 @@ test("installing a flam story twice replaces the folder and leaves the list alon
   assert.equal(new TextDecoder().decode(await read(card, "etc/library/list")).split("\n").filter(Boolean).length, 2);
 });
 
+test("installing a flam story over a listed one drops the cache again", async () => {
+  const card = await flamCard();
+  const built = await pack(flamEntries());
+  await installFlam(built, card);
+  await seed(card, "usr/0/library.cache", new TextEncoder().encode("rebuilt by the firmware"));
+  await installFlam(built, card);
+  const zero = await card.getDirectoryHandle("usr").then((usr) => usr.getDirectoryHandle("0"));
+  assert.equal(zero.files.has("library.cache"), false);
+});
+
 test("an incomplete flam pack is refused", async () => {
   const card = await flamCard();
   for (const missing of ["uuid.bin", "info.plain", "main.lua", "version"]) {

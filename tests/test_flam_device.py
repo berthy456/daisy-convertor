@@ -328,6 +328,19 @@ def test_installing_twice_replaces_the_folder_and_leaves_the_list_alone(tmp_path
     assert (card / "etc" / "library" / "list").read_text() == f"{UUID_TEXT}\n"
 
 
+def test_installing_over_a_listed_story_drops_the_cache_again(tmp_path: Path) -> None:
+    """The story menu reads the firmware's cache. A story the device already lists keeps
+    its line in `list`, yet its title and its cover just changed, so the cache goes again."""
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.plain.pk", _story_entries())
+    flam_device.install(pack, _device(), card)
+    (card / "usr" / "0" / "library.cache").write_bytes(b"rebuilt by the firmware")
+
+    flam_device.install(pack, _device(), card)
+    assert (card / "etc" / "library" / "list").read_text() == f"{UUID_TEXT}\n"
+    assert not (card / "usr" / "0" / "library.cache").exists()
+
+
 @pytest.mark.parametrize(
     "missing", ["uuid.bin", "info.plain", "main.lua", "version"]
 )

@@ -7,10 +7,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { CardError, installFlam, installLunii } = await import("../../web/card.js");
+const { CardError, flamStories, installFlam, installLunii, luniiStories, saveFlamStory, saveLuniiStory } =
+  await import("../../web/card.js");
 const { cbcEncrypt, pad } = await import("../../web/aes.js");
 const { cipherHead, encrypt: teaEncrypt } = await import("../../web/tea.js");
-const { writeZip } = await import("../../web/zip.js");
+const { readZip, writeZip } = await import("../../web/zip.js");
 
 const hex = (data) => [...data].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const bytes = (text) => Uint8Array.from(text.match(/../g).map((pair) => parseInt(pair, 16)));
@@ -19,12 +20,16 @@ const range = (size, seed = 0) => Uint8Array.from(Array.from({ length: size }, (
 class FakeFile {
   constructor(name) {
     this.name = name;
+    this.kind = "file";
     this.bytes = new Uint8Array(0);
   }
 
   async getFile() {
     const data = this.bytes;
-    return { arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) };
+    return {
+      size: data.length,
+      arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+    };
   }
 
   async createWritable() {
@@ -42,8 +47,14 @@ class FakeFile {
 class FakeFolder {
   constructor(name) {
     this.name = name;
+    this.kind = "directory";
     this.folders = new Map();
     this.files = new Map();
+  }
+
+  async *entries() {
+    for (const [name, child] of this.folders) yield [name, child];
+    for (const [name, file] of this.files) yield [name, file];
   }
 
   async getDirectoryHandle(name, { create = false } = {}) {
@@ -91,6 +102,13 @@ async function held(folder, prefix = "") {
   for (const [name, child] of folder.folders) out.push(...(await held(child, `${prefix}${name}/`)));
   for (const name of folder.files.keys()) out.push(`${prefix}${name}`);
   return out.sort();
+}
+
+async function heldBytes(folder) {
+  let total = 0;
+  for (const child of folder.files.values()) total += child.bytes.length;
+  for (const child of folder.folders.values()) total += await heldBytes(child);
+  return total;
 }
 
 async function pack(entries) {
@@ -376,4 +394,167 @@ test("a name the lunii cannot hold is refused", async () => {
     const entries = [...luniiEntries(), [name, new TextEncoder().encode("x")]];
     await assert.rejects(async () => installLunii(await pack(entries), card), CardError, name);
   }
+});
+
+// Reading a card back.
+
+const FOREIGN = "00112233-4455-6677-8899-aabbccddeeff";
+const SECOND_KEY = bytes("11111111222222223333333344444444");
+
+async function flamStoryFolder(card) {
+  return card.getDirectoryHandle("str").then((str) => str.getDirectoryHandle(UUID_TEXT));
+}
+
+test("the flam stories are listed with the title their ciphered info carries", async () => {
+  const card = await flamCard();
+  await installFlam(await pack(flamEntries()), card);
+  assert.deepEqual(await flamStories(card), [
+    { uuid: UUID_TEXT, title: "Le loup et le renard", bytes: await heldBytes(await flamStoryFolder(card)) },
+  ]);
+});
+
+test("a flam story this card's keys cannot open is named from the story lists", async () => {
+  const card = await flamCard();
+  await installFlam(await pack(flamEntries()), card);
+  await seed(card, `str/${FOREIGN}/version`, new TextEncoder().encode("1"));
+  await seed(card, `str/${FOREIGN}/info`, range(64));
+
+  const named = await flamStories(card, { [FOREIGN]: "Une histoire" });
+  assert.deepEqual(
+    named.map((story) => [story.uuid, story.title]),
+    [
+      [FOREIGN, "Une histoire"],
+      [UUID_TEXT, "Le loup et le renard"],
+    ],
+  );
+  // No list knows the other folder either: it keeps its uuid, which is all the card has.
+  assert.equal((await flamStories(card)).find((story) => story.uuid === FOREIGN).title, "");
+});
+
+test("a story folder is named only when it is a story id", async () => {
+  const card = await flamCard();
+  await seed(card, `str/${UUID_TEXT}/version`, new TextEncoder().encode("1"));
+  await seed(card, "str/.remplace-old/version", new TextEncoder().encode("1"));
+  await seed(card, `str/${FOREIGN.slice(0, -1)}z/version`, new TextEncoder().encode("1"));
+  assert.deepEqual((await flamStories(card)).map((story) => story.uuid), [UUID_TEXT]);
+});
+
+test("a folder that is not a mounted flam gives no story list", async () => {
+  const root = new FakeFolder("SD");
+  await assert.rejects(async () => flamStories(root), /not a mounted Flam/);
+  const noStories = new FakeFolder("FLAM");
+  await seed(noStories, ".mdf", mdf());
+  await assert.rejects(async () => flamStories(noStories), /no str folder/);
+});
+
+test("a flam story saved off the card is the pack it was written from", async () => {
+  const card = await flamCard();
+  const entries = flamEntries();
+  await installFlam(await pack(entries), card);
+
+  const saved = await saveFlamStory(card, UUID_TEXT);
+  assert.equal(saved.name, "Le_loup_et_le_renard.flam.3F2A1B4C.plain.pk");
+  const back = new Map((await readZip(saved.bytes)).map((entry) => [entry.name, entry.data]));
+  assert.deepEqual([...back.keys()], [
+    "img/a.lif",
+    "info.plain",
+    "main.lua",
+    "script/nodes.lua",
+    "sounds/a.mp3",
+    "sounds/a.mp3map",
+    "uuid.bin",
+    "version",
+  ]);
+  for (const [name, data] of entries) assert.equal(hex(back.get(name)), hex(data), name);
+  assert.equal(hex(await read(card, `str/${UUID_TEXT}/key`)).length, 64, "the card's own key came along");
+});
+
+test("a flam story saved off one card installs on another", async () => {
+  const first = await flamCard();
+  await installFlam(await pack(flamEntries()), first);
+  const saved = await saveFlamStory(first, UUID_TEXT);
+
+  const second = await flamCard({ serial: "ffeeddccbbaa99", key: range(16, 64), iv: range(16, 80) });
+  assert.equal(await installFlam(saved, second), UUID_TEXT);
+  assert.deepEqual((await flamStories(second)).map((story) => story.title), ["Le loup et le renard"]);
+});
+
+test("a flam folder holding no story graph is not saved", async () => {
+  const card = await flamCard();
+  await seed(card, `str/${UUID_TEXT}/version`, new TextEncoder().encode("1"));
+  await assert.rejects(async () => saveFlamStory(card, UUID_TEXT), /not a story graph/);
+  await assert.rejects(async () => saveFlamStory(card, "not-a-story-id"), CardError);
+  await assert.rejects(async () => saveFlamStory(new FakeFolder("SD"), UUID_TEXT), /not a mounted Flam/);
+});
+
+test("the lunii stories are the ones its own list names", async () => {
+  const card = await luniiCard();
+  await installLunii(await pack(luniiEntries()), card);
+
+  // `.pi` holds two uuids; only the story this page wrote has a folder under `.content`.
+  const stories = await luniiStories(card);
+  assert.deepEqual(stories.map((story) => [story.uuid, story.folder]), [[UUID_TEXT, FOLDER]]);
+  const content = await card.getDirectoryHandle(".content");
+  assert.equal(
+    stories[0].bytes,
+    await heldBytes(await content.getDirectoryHandle(FOLDER)),
+  );
+});
+
+test("a lunii story is named by the story lists", async () => {
+  const card = await luniiCard();
+  await installLunii(await pack(luniiEntries()), card);
+  assert.equal((await luniiStories(card, { [UUID_TEXT]: "Le trésor" }))[0].title, "Le trésor");
+  assert.equal((await luniiStories(card))[0].title, "");
+});
+
+test("a lunii story saved off the card is the pack it was written from", async () => {
+  const card = await luniiCard();
+  const entries = luniiEntries();
+  await installLunii(await pack(entries), card);
+
+  const saved = await saveLuniiStory(card, UUID_TEXT);
+  assert.equal(saved.name, `story.lunii.${FOLDER}.plain.pk`);
+  const back = new Map((await readZip(saved.bytes)).map((entry) => [entry.name, entry.data]));
+  assert.deepEqual([...back.keys()], [
+    "li.plain",
+    "ni",
+    "nm",
+    ...[...STEMS].sort().map((stem) => `rf/000/${stem.toUpperCase()}.bmp`),
+    "ri.plain",
+    ...[...STEMS].sort().map((stem) => `sf/000/${stem.toUpperCase()}.mp3`),
+    "si.plain",
+    "uuid.bin",
+  ]);
+  const plain = Object.fromEntries(entries);
+  for (const [name, data] of back) {
+    // The card's names are the pack's, but for the eight characters of a media uuid.
+    const want = name === "uuid.bin" ? UUID : plain[name.toLowerCase()];
+    assert.equal(hex(data), hex(want), name);
+  }
+  assert.equal(back.has("bt"), false, "the card's own save slot came along");
+  assert.equal(Buffer.from(saved.bytes).includes(Buffer.from(DEVICE_KEY)), false, "the card's key is in the pack");
+});
+
+test("a lunii story saved off one card installs on another", async () => {
+  const first = await luniiCard();
+  await installLunii(await pack(luniiEntries()), first);
+  const saved = await saveLuniiStory(first, UUID_TEXT);
+
+  const second = await luniiCard({ key: SECOND_KEY });
+  assert.equal(await installLunii(saved, second), FOLDER);
+  const ri = await read(second, `.content/${FOLDER}/ri`);
+  assert.equal(hex(await read(second, `.content/${FOLDER}/bt`)), hex(teaEncrypt(ri.subarray(0, 0x40), SECOND_KEY)));
+  assert.notEqual(
+    hex(await read(first, `.content/${FOLDER}/bt`)),
+    hex(await read(second, `.content/${FOLDER}/bt`)),
+    "the second card was given the first card's save slot",
+  );
+});
+
+test("a folder that is not a mounted lunii gives no story list", async () => {
+  const root = new FakeFolder("SD");
+  await assert.rejects(async () => luniiStories(root), /not a mounted Lunii/);
+  await assert.rejects(async () => saveLuniiStory(root, UUID_TEXT), /not a mounted Lunii/);
+  await assert.rejects(async () => saveLuniiStory(await luniiCard(), FOREIGN), /holds no story/);
 });

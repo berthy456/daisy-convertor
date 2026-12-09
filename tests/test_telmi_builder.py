@@ -648,6 +648,12 @@ def test_a_card_the_player_reaches_by_choosing_never_runs_on() -> None:
     assert [nodes["stages"][f"m{k}"]["control"]["autoplay"] for k in range(3)] == [True, False, False]
 
 
+def test_a_chosen_card_waits_even_when_it_speaks_nothing() -> None:
+    nodes = build_nodes(SAMPLE, card_autoplay=True, chapter_next=[(1, 2), (2,), ()])
+    assert validate_nodes(nodes) == []
+    assert [nodes["stages"][f"m{k}"]["control"]["autoplay"] for k in range(3)] == [True, False, False]
+
+
 def test_the_card_clip_is_as_long_as_the_window_asks_for_by_default() -> None:
     """The box on the audio card and the clip a story is built with start at one length."""
     from daisy2telmi import settings
@@ -789,6 +795,19 @@ def test_a_silent_card_silences_the_one_the_story_brought(tmp_path, monkeypatch)
     assert report.cards == 0
 
 
+def test_a_story_with_nothing_to_say_never_stops_on_a_card(tmp_path, monkeypatch) -> None:
+    """A card with no audio is not a stop: it would be a silent screen to press through."""
+    from daisy2telmi import audio
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    out = tmp_path / "story"
+    build_story(carried_card_book(tmp_path), out, Announce(mode="off"))
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert [nodes["stages"][f"m{k}"]["control"]["autoplay"] for k in range(2)] == [True, True]
+
+
 def test_a_card_the_story_runs_through_keeps_no_sound(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio, tts
 
@@ -861,6 +880,8 @@ def test_keeping_the_chapter_sounds_makes_no_card_speak(tmp_path, monkeypatch) -
     nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
     assert card_audio_of(out) == ["c0.mp3", None], "the card the pack speaks keeps its own sound"
     assert nodes["stages"]["m1"]["image"] == "m1.png", "and the silent card is still drawn"
+    assert nodes["stages"]["m0"]["control"]["autoplay"] is False, "the card that speaks still waits"
+    assert nodes["stages"]["m1"]["control"]["autoplay"] is True, "the silent one is run through"
     assert report.cards == 1
 
 

@@ -190,6 +190,10 @@ test("a silent card is given no audio at all", async () => {
 
   assert.equal(story.files.some((file) => file.name.includes("/audios/c")), false);
   assert.ok(story.book.chapters.every((_, k) => nodes.stages[`m${k}`].audio === null));
+  assert.ok(
+    story.book.chapters.every((_, k) => nodes.stages[`m${k}`].control.autoplay),
+    "a card with nothing to play is not a stop",
+  );
 });
 
 test("a story cut at sentences carries a picture of each part's own words", async () => {

@@ -793,10 +793,6 @@ def build_story(
     autoplay = bool(announce.autoplay) if announce is not None else False
     pauses = pause_points(book.chapters, cut, announce.pause_after if autoplay and announce else "chapter")
     pauses = [stop and k in card_at for stop, k in zip(pauses, range(count))]
-    stops = sum(1 for stop in pauses if stop)
-    log.info(
-        "the story stops after %s of the %d part(s)", f"{stops} card(s)" if stops else "nothing", count
-    )
 
     chapter_card_audio = [chapter.card_audio for chapter in book.chapters]
     cards = [None] * count
@@ -843,6 +839,11 @@ def build_story(
             made = build_snippets(book.chapters, audios, announce.seconds, waiting)
             cards = [carried or fresh for carried, fresh in zip(cards, made)]
         spoken = sum(1 for card in cards if card)
+
+    # A card the story stops on carries its card audio. A card left with nothing to say
+    # is not a stop: `--announce off` and a kept chapter sound both leave one behind at
+    # every part, and each would be a silent screen to press through.
+    pauses = [stop and card is not None for stop, card in zip(pauses, cards)]
 
     # The player plays title.mp3 when the story is selected, so the pack's own
     # spoken title belongs there rather than in a second stage inside the story.
@@ -1020,28 +1021,29 @@ def build_story(
     (out_dir / "metadata.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    nodes = build_nodes(
+        chapter_names,
+        cards,
+        [not stop for stop in pauses],
+        chapter_images,
+        book.inventory,
+        [chapter.items for chapter in book.chapters],
+        [chapter.inventory_reset for chapter in book.chapters],
+        [chapter.next for chapter in book.chapters],
+        [chapter.autoplay for chapter in book.chapters],
+        [chapter.hidden for chapter in book.chapters],
+        [chapter.back for chapter in book.chapters],
+        scene_audio,
+        card_role="title" if player in FLAM_PLAYERS else None,
+    )
+    # Counted from the graph rather than from `pauses`: a card several branches begin on
+    # waits for OK whatever it carries, so that the wheel can be scrolled onto it.
+    waiting = sum(
+        1 for name, stage in nodes["stages"].items() if name.startswith("m") and not stage["control"]["autoplay"]
+    )
+    log.info("the story stops after %s of the %d part(s)", f"{waiting} card(s)" if waiting else "nothing", count)
     (out_dir / "nodes.json").write_text(
-        json.dumps(
-            build_nodes(
-                chapter_names,
-                cards,
-                [not stop for stop in pauses],
-                chapter_images,
-                book.inventory,
-                [chapter.items for chapter in book.chapters],
-                [chapter.inventory_reset for chapter in book.chapters],
-                [chapter.next for chapter in book.chapters],
-                [chapter.autoplay for chapter in book.chapters],
-                [chapter.hidden for chapter in book.chapters],
-                [chapter.back for chapter in book.chapters],
-                scene_audio,
-                card_role="title" if player in FLAM_PLAYERS else None,
-            ),
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+        json.dumps(nodes, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
     )
     if book.inventory:
         log.info(

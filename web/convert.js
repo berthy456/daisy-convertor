@@ -328,6 +328,13 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     step(`${k + 1}/${partCount}: ${chapter.title}`);
   }
 
+  // A card the story stops on carries its card audio. A card left with nothing to say is
+  // not a stop: off card audio and a kept chapter sound both leave one behind at every
+  // part, and each would be a silent screen to press through.
+  pauses.forEach((stop, k) => {
+    pauses[k] = stop && cards[k] !== null;
+  });
+
   const body = bookText(book);
   if (body) files.push({ name: `${dirName}/text/book.txt`, data: utf8(body) });
 

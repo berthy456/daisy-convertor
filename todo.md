@@ -9,8 +9,8 @@ State as of 2026-12-09. Version 1.8.6, released on the user's word after the bet
 | Version | `1.8.6` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
 | Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.6` published 2026-12-09T09:42:34Z from `0504e68`: the dmg pair, the setup exe, the AppImage and the deb |
-| Python tests | 1193 pass + 3 skip without the GUI file on this Mac (320 s), 382 pass + 4 skip for the GUI file in the `gate` container (71 s) |
-| Browser tests | 380: 379 pass, 1 skip |
+| Python tests | 1197 pass + 3 skip without the GUI file on this Mac (338 s), 382 pass + 4 skip for the GUI file in the `gate` container (71 s) |
+| Browser tests | 407: 406 pass, 1 skip |
 | CI | run 48271257707 (`v1.8.6`): every job success, `release` published the five assets. Run 48271216853 (`main`): every job success, `release` skipped. The Pages deploy ran on the `main` push: the live page reads 1.8.6 |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
@@ -356,9 +356,14 @@ Measured on this Mac over the 276-part Calico pack, chapter level, the story's o
 
 ## 7. Remaining features
 
-### Read and write the Yoto and Tonies formats (#393)
+### Read and write the Yoto formats (#393 → tasks #64, #65, #66)
 
-Not started, and it starts with research, not code: the container each player reads (Yoto's card format and its audio/chapter packaging, Tonies' container and its UID/key handling), the official sources to read them off, and which of the two the user actually owns. Expect one study task (like #347 for the Flam, which preceded #348–#366) before any writer.
+Asked again 2026-12-09, with a sample in hand: "you will begin looking at yoto stories and yoto player support… looking at https://yoto.dev/api/ there should be a possibily to even convert interactive stories on a yoto format. i just put a yoto story pack in the ~/yoto folder as a sample ( but it is not to share as there is copyrights on it.)"
+
+- `~/yoto/` holds one bought Yoto story pack, on this Mac only. It is **not** to be committed, pushed, copied into the repo or shared: it is copyrighted material the user owns. Only my own derived notes and code go in the repository, and any test that needs it must skip when it is not there.
+- The research order is the Flam's: read the card first (#64), then write onto one (#65), then the branching (#66). https://yoto.dev/api/ is the unofficial Yoto API documentation to read first — it is what makes an interactive story on a Yoto card look possible, since the player takes its chapter and audio layout from a JSON the card carries.
+- The user will bring a separate image workflow (AI-generated "nice arrays" of pictures) later; nothing about the cover pipeline depends on it yet.
+- Tonies is dropped from this entry: the user named Yoto only.
 
 ### Sign the Windows setup and app exe (#317)
 
@@ -494,9 +499,12 @@ Open in other repositories, none open in `daisy-convertor`:
 | #57 | `story_names.py` fetches the two lists the stores answer with — the Lunii catalogue, through `server-auth-prod.lunii.com/guest/create` and `server-data-prod.lunii.com/v2/packs`, and the community list `o-daneel/Lunii.QT` keeps at `res/unofficial.json` — once at the window's first start, merged into `story_names.json` under the data folder. `flam_device.stories` and `lunii_device.stories` name each story from it, in the interface language where the store sells one for it; a uuid neither list knows is **Unknown story**. **Options** gains a **Story names** section: how many names the machine holds, when they were last read, and **Update the story lists** |
 | #37 | a Flam pack's chapter book holds its parts, not twice as many entries: `build_nodes(card_role=...)` marks every card `role = "title"`, `build_story` passes it for a Flam player, and the launcher — which already left a title out of `totalChapters` and out of the gauge — stops counting the card beside the part it announces. The gon pack's `totalChapters` goes 12 → 6, the epreuve's 18 → 9. `web/telmi.js` and `web/convert.js` mirror it, and re-running `tools/make_web_flam_fixture.py` found the page missing `79279e3`'s opening action: `opening()` in `web/flam.js` mirrors `_opening`, so the page's pack no longer opens on a wheel of every chapter |
 
+| #58 | `web/names.js` is the browser's copy of `story_names.py`: the same two lists, the same guest token, the same merge order, held in `localStorage` under `daisy2telmi.story_names`, read once when the page opens and asked again only by **Update the story lists**. `names(language)` picks the store's locale for the page's language where it sells one. Read live from the page: 605 names from the Lunii store, 688 from the community list |
+| #48 #49 | a **Stories on a card** section on the page: **Read the card** asks the browser for the card's folder, `cardMachine()` tells a Flam from a Lunii by the `.mdf` or the `.md` at its root, the list ticks each story with its name (from the card, or from the two lists), its uuid and its size, **Save the ticked stories** writes them out as packs into a folder the browser is asked for, and **Send a pack onto the card** installs a `.pk` picked off the disk onto it, refusing one named for the other machine |
+
 Proven since then: `--install-cover` on the Debian box (exit 0, 1.9 s, naming `~/.local/share/daisy2telmi/ombres/bin/python`); the cover install and the model download inside the Windows build job; the chapter-tick reset corrective (`tests/test_gui.py:1016`); the Flam corrective end to end on the Debian box and on the user's own card, with a story that carries an inventory.
 
-Not proven on a real card: the Merlin export and its install are written from the record layout read off `merlinator` and `pinpin`, and from nothing else. `web/card.js` is proven against a card held in memory and the Python suites' own cipher vectors; no browser has yet written onto a card. The laptop does enumerate USB mass storage now — a Flam shows as `sda1`, `vfat`, label `FLAM` — but no Merlin card has been plugged in.
+Not proven on a real card: the Merlin export and its install are written from the record layout read off `merlinator` and `pinpin`, and from nothing else. `web/card.js` is proven against a card held in memory and the Python suites' own cipher vectors; no browser has yet written onto a card. The page's **Stories on a card** section is the same: its list, its names and its two guards are tested, but `showDirectoryPicker` answers only a real click, so reading a mounted card and writing one back has to be done by the user in Chrome or Edge. The laptop does enumerate USB mass storage now — a Flam shows as `sda1`, `vfat`, label `FLAM` — but no Merlin card has been plugged in.
 
 ## Rules this project runs on
 

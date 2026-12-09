@@ -146,13 +146,38 @@ def _windows_language() -> str:
     return "en"
 
 
+def _account_records() -> tuple[Path, ...]:
+    """The record a Linux desktop writes the user's own choices into.
+
+    GNOME's Region & Language panel changes the account and not the machine: a box
+    installed from an English disc and switched to French leaves `/etc/default/locale`
+    English, and the login reads French back out of this record. AccountsService names
+    it after the user; the older spelling of its folder is kept beside it.
+    """
+    try:
+        import pwd  # not a Windows module, and this is a Linux-only source
+
+        name = pwd.getpwuid(os.getuid()).pw_name
+    except (ImportError, KeyError):
+        return ()
+    return (Path("/var/lib/AccountsService/users") / name, Path("/var/lib/accounts") / name)
+
+
 def _locale_files() -> tuple[Path, ...]:
     """The Linux files a desktop language is written in, most personal first.
 
-    `~/.config/user-dirs.locale` is what the GNOME and KDE sessions write for the user;
-    `/etc/default/locale` is what Debian's installer wrote for the machine.
+    `~/.config/user-dirs.locale` and `~/.config/plasma-localerc` are what the GNOME and
+    KDE sessions wrote for this user, the account record what the user changed in their
+    own settings, and `/etc/default/locale` and `/etc/locale.conf` what the installer
+    wrote for the machine. Elsewhere none of them exists.
     """
-    return (Path.home() / ".config" / "user-dirs.locale", Path("/etc/default/locale"))
+    return (
+        Path.home() / ".config" / "user-dirs.locale",
+        Path.home() / ".config" / "plasma-localerc",
+        *_account_records(),
+        Path("/etc/default/locale"),
+        Path("/etc/locale.conf"),
+    )
 
 
 def _locale_codes(text: str) -> list[str]:
@@ -168,10 +193,25 @@ def _locale_codes(text: str) -> list[str]:
     return codes
 
 
-def _linux_language() -> str:
-    """The language the machine's own files name, for a launcher that starts the app
-    without passing its locale on - which is how an AppImage opened from the desktop
-    reaches us on Debian. Elsewhere neither file exists."""
+def machine_language() -> tuple[str, str]:
+    """The language the machine is set to, and the place it was read from.
+
+    A window opened from a terminal sees LANG; one opened from the desktop does not, so
+    each system is asked its own way. The files are the last resort, and the one that
+    answers on a machine whose desktop was switched after it was installed.
+    """
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        found = re.match(r"([a-z][a-z])", (os.environ.get(name) or "").lower())
+        if found and found.group(1) in LANGUAGES:
+            return found.group(1), name
+    if sys.platform == "win32":
+        return _windows_language(), "Windows"
+    if sys.platform == "darwin":
+        # Finder starts an app from launchd, which knows the user's language but
+        # leaves it out of the environment.
+        found = re.search(r'"([a-z][a-z])', _apple_languages().lower())
+        if found and found.group(1) in LANGUAGES:
+            return found.group(1), "AppleLanguages"
     for path in _locale_files():
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -179,29 +219,13 @@ def _linux_language() -> str:
             continue
         for code in _locale_codes(text):
             if code in LANGUAGES:
-                return code
-    return ""
+                return code, str(path)
+    return "en", ""
 
 
 def system_language() -> str:
-    """The language the machine itself is set to, when the app has words for it.
-
-    A window opened from a terminal sees LANG; one opened from the desktop does not,
-    so each system is asked its own way.
-    """
-    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
-        found = re.match(r"([a-z][a-z])", (os.environ.get(name) or "").lower())
-        if found and found.group(1) in LANGUAGES:
-            return found.group(1)
-    if sys.platform == "win32":
-        return _windows_language()
-    if sys.platform == "darwin":
-        # Finder starts an app from launchd, which knows the user's language but
-        # leaves it out of the environment.
-        found = re.search(r'"([a-z][a-z])', _apple_languages().lower())
-        if found and found.group(1) in LANGUAGES:
-            return found.group(1)
-    return _linux_language() or "en"
+    """The language the machine itself is set to, when the app has words for it."""
+    return machine_language()[0]
 
 
 def config_dir() -> Path:

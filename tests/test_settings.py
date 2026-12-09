@@ -113,6 +113,58 @@ def test_a_locale_file_naming_no_language_the_app_reads_leaves_english(tmp_path,
     assert settings.system_language() == "en"
 
 
+def test_the_account_record_answers_when_the_machine_still_says_english(tmp_path, monkeypatch) -> None:
+    """A box installed from an English disc and switched to French in the desktop's own
+    settings: `/etc/default/locale` stayed English, and the account record is where the
+    change was written."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "_apple_languages", lambda: "")
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    account = tmp_path / "freebox"
+    account.write_text("[User]\nLanguage=fr_FR.UTF-8\nXSession=gnome\n", encoding="utf-8")
+    machine = tmp_path / "locale"
+    machine.write_text("LANG=en_US.UTF-8\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "_locale_files", lambda: (account, machine))
+    assert settings.system_language() == "fr"
+
+
+def test_the_kde_session_file_answers_when_the_environment_is_silent(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "_apple_languages", lambda: "")
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    kde = tmp_path / "plasma-localerc"
+    kde.write_text("[Locale]\nLANG=nl_NL.UTF-8\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "_locale_files", lambda: (kde,))
+    assert settings.system_language() == "nl"
+
+
+def test_an_account_record_naming_no_language_the_app_reads_leaves_the_machine_answer(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "_apple_languages", lambda: "")
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    account = tmp_path / "freebox"
+    account.write_text("[User]\nLanguage=cy_GB.UTF-8\n", encoding="utf-8")
+    machine = tmp_path / "locale"
+    machine.write_text("LANG=de_DE.UTF-8\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "_locale_files", lambda: (account, machine))
+    assert settings.system_language() == "de"
+
+
+def test_the_files_asked_for_are_the_ones_a_linux_desktop_writes(monkeypatch, tmp_path) -> None:
+    """The real walk, not a stand-in: the account record and both machine files are named."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    paths = [str(path) for path in settings._locale_files()]
+    assert str(tmp_path / ".config" / "user-dirs.locale") in paths
+    assert str(tmp_path / ".config" / "plasma-localerc") in paths
+    assert any("AccountsService" in path for path in paths), "the record the desktop settings write"
+    assert "/etc/default/locale" in paths and "/etc/locale.conf" in paths
+
+
 def test_nothing_pinned_for_the_cards_leaves_the_book_s_own_language(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     _machine_language(monkeypatch, "de_DE.UTF-8")

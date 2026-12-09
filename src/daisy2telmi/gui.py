@@ -5619,8 +5619,15 @@ class Options(Settings):
         self._answered = 0
         self._cover_probe = 0
 
-        self.language_box = self._combo(self.grid, self.language_keys, app.options["language"])
-        self._row(self.grid, "opt_language", 0, self.language_box)
+        # The language row keeps a frame of its own, so the line naming the machine it
+        # was read off stands under the box it belongs to and not in the page's rows.
+        language = ttk.Frame(self.grid)
+        language.grid(row=0, column=0, columnspan=2, sticky="ew")
+        language.columnconfigure(1, weight=1)
+        self.language_box = self._combo(language, self.language_keys, app.options["language"])
+        self._row(language, "opt_language", 0, self.language_box)
+        self.machine_language = ttk.Label(language, text=self._machine_line(), style="Brand.TLabel")
+        self.machine_language.grid(row=1, column=0, columnspan=2, sticky="w")
         # The bar is not asked for here: the system's own bar is kept everywhere Tk can
         # only lose it by handing the window back to the app, and macOS is the one
         # system where it can be hidden and leave the window managed. Autoplay is not
@@ -5729,6 +5736,17 @@ class Options(Settings):
         ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
             row=5, column=0, columnspan=2, sticky="e", pady=(12, 0)
         )
+
+    def _machine_line(self) -> str:
+        """The language the machine was read as, and the file or setting it was read from.
+
+        A window that starts in the wrong language on a machine set to another one is a
+        question about this line: it names what the app could actually see.
+        """
+        code, source = settings.machine_language()
+        if not source:
+            return ""
+        return self.app.t("opt_language_machine").format(language=LANGUAGES[code].name, source=source)
 
     def _telmi_stories(self) -> None:
         stories = Path.home() / ".telmi" / "stories"

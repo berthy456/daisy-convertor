@@ -1,11 +1,16 @@
 # Beta
 
-Builds from runs of the `build` workflow, before they are a release. Each build keeps its own folder, numbered up from `beta1`; an older beta is never overwritten. Only `beta10` and later are kept; older folders were deleted.
+Builds made before a release: from runs of the `build` workflow, or built on this machine. Each build keeps its own folder, numbered up from `beta1`; an older beta is never overwritten. Only `beta10` and later are kept; older folders were deleted.
 
 | Beta | Commit | Build run |
 | :--- | :--- | :--- |
 | `beta10` | `7606b98` | [46236342209](https://github.com/berthy456/daisy-convertor/actions/runs/46236342209), except its AppImage |
 | `beta11` | `d555dc5` | [46289077945](https://github.com/berthy456/daisy-convertor/actions/runs/46289077945) |
+| `beta13` | `09590ca` | built on this machine |
+| `beta14` | `0c326ad` | [48177444685](https://github.com/berthy456/daisy-convertor/actions/runs/48177444685) |
+| `beta15` | `e44b374` | built on this machine |
+| `beta16` | `bf9867f` | built on this machine |
+| `beta17` | `a3501a2` | built on this machine |
 
 | File in `beta10` | Size |
 | :--- | :--- |
@@ -20,6 +25,35 @@ Builds from runs of the `build` workflow, before they are a release. Each build 
 | `daisy-convertor-0.0.0-dev-d555dc5-x86_64.AppImage` | 133567680 bytes, in two parts |
 | `daisy-convertor-0.0.0-dev-d555dc5-macos-arm64.dmg` | 61142539 bytes |
 | `daisy-convertor-0.0.0-dev-d555dc5-macos-x86_64.dmg` | 63532771 bytes |
+
+| File in `beta13` | Size |
+| :--- | :--- |
+| `daisy-convertor-0.0.0-dev-09590ca-macos-arm64.dmg` | 63688781 bytes |
+
+| File in `beta14` | Size |
+| :--- | :--- |
+| `appimage/daisy-convertor-0.0.0-dev-0c326ad-x86_64.AppImage` | 134010048 bytes |
+| `windows/daisy-convertor-1.8.5-setup.exe` | 149484988 bytes |
+| `linux-deb/daisy-convertor_0.0.0~dev.0c326ad_amd64.deb` | 133776472 bytes |
+| `macos-x86_64/daisy-convertor-0.0.0-dev-0c326ad-macos-x86_64.dmg` | 63962123 bytes |
+| `macos-arm64/daisy-convertor-0.0.0-dev-0c326ad-macos-arm64.dmg` | 61850842 bytes |
+
+| File in `beta15` | Size |
+| :--- | :--- |
+| `daisy-convertor-0.0.0-dev-e44b374-x86_64.AppImage` | 122029248 bytes |
+| `daisy-convertor_0.0.0~dev.e44b374_amd64.deb` | 121792452 bytes |
+
+| File in `beta16` | Size |
+| :--- | :--- |
+| `daisy-convertor-0.0.0-dev-bf9867f-x86_64.AppImage` | 122033344 bytes |
+| `daisy-convertor-0.0.0-dev-bf9867f-macos-arm64.dmg` | 64250431 bytes |
+
+| File in `beta17` | Size |
+| :--- | :--- |
+| `daisy-convertor-0.0.0-dev-a3501a2-x86_64.AppImage` | 122057920 bytes |
+| `daisy-convertor-0.0.0-dev-a3501a2-macos-arm64.dmg` | 63913458 bytes |
+
+`beta13` and later are kept on this machine only: they are not committed, and none is split into parts. Their AppImage and deb were built in the Ubuntu 22.04 container `adbuild`, whose newest glibc symbol `tools/check_glibc.py` holds at 2.35; their macOS arm64 image was frozen by `build_binary.py` and packed by `hdiutil` on this Mac. `beta14`'s files are the artifacts of the run named beside it, one folder per artifact.
 
 `beta10`'s AppImage was built on this machine instead of by the workflow; its Windows setup and its two macOS images are the artifacts of the run named beside it.
 

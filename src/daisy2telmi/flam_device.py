@@ -5,10 +5,12 @@ named after its `uuid.bin` written as a dashed uuid, and it shows in the story
 list only when that uuid is a line of `etc/library/list` and the firmware's
 `usr/0/library.cache` is gone so the firmware rebuilds it.
 
-Inside the folder, `info` and every script are AES-128-CBC encrypted with the
-key and the IV the device carries in its `.mdf`, and a 32-byte `key` derived
-from the device serial tells the device the story was written for it. The
-pictures and the sounds are copied as they are.
+Inside the folder, `info` and every script are AES-128-CBC encrypted. A story
+this tool wrote uses the key and the IV the device carries in its `.mdf`, and a
+32-byte `key` derived from the device serial tells the device the story was
+written for it. A story the device's own store sold is ciphered with the
+32-byte `bt` its folder carries: the key is its first half, the IV its second.
+The pictures and the sounds are copied as they are.
 """
 
 from __future__ import annotations
@@ -141,6 +143,17 @@ def _serial(field: bytes) -> bytes:
     return bytes.fromhex(text)
 
 
+@dataclass(frozen=True)
+class Cipher:
+    """The AES-128-CBC key and IV one story folder's ciphered files were written with."""
+
+    key: bytes
+    iv: bytes
+
+    def decrypt(self, data: bytes) -> bytes:
+        return aes.unpad(aes.cbc_decrypt(data, self.key, self.iv))
+
+
 class Device:
     """The keys one Flam writes its stories with."""
 
@@ -160,11 +173,16 @@ class Device:
         text = self.serial.hex()
         return (text + "\x00" * KEY_FILE_GAP + text[:KEY_FILE_TAIL]).encode("ascii")
 
+    @property
+    def cipher(self) -> Cipher:
+        """The card's own keys: what this tool writes a story with."""
+        return Cipher(self._key, self._iv)
+
     def encrypt(self, plain: bytes) -> bytes:
         return aes.cbc_encrypt(aes.pad(plain), self._key, self._iv)
 
-    def decrypt(self, cipher: bytes) -> bytes:
-        return aes.unpad(aes.cbc_decrypt(cipher, self._key, self._iv))
+    def decrypt(self, data: bytes) -> bytes:
+        return self.cipher.decrypt(data)
 
     def __repr__(self) -> str:
         return f"Device(firmware={self.firmware}, serial={self.serial.hex()})"
@@ -412,6 +430,22 @@ def _story_dir(card: Path, uuid: str) -> Path:
     raise FlamDeviceError(f"{card} holds no story {uuid} under {STORIES_DIR}")
 
 
+def story_cipher(folder: Path, device: Device) -> Cipher:
+    """The keys one story folder's ciphered files were written with.
+
+    A story this tool wrote carries no `bt` and is ciphered with the card's own `.mdf`
+    keys. A story the device's store sold carries a 32-byte `bt`, and the card's keys
+    open nothing in it: the key is the first half of `bt`, the IV the second.
+    """
+    try:
+        raw = (folder / SAVE_FILE).read_bytes()
+    except OSError:
+        return device.cipher
+    if len(raw) != 2 * aes.BLOCK:
+        raise FlamDeviceError(f"{folder} holds a {len(raw)}-byte {SAVE_FILE}, not {2 * aes.BLOCK}")
+    return Cipher(raw[: aes.BLOCK], raw[aes.BLOCK :])
+
+
 def _unplan(name: str) -> tuple[str, bool] | None:
     """The pack entry a file of the story folder came from: (name, encrypted), `None` to skip.
 
@@ -434,7 +468,8 @@ def _unplan(name: str) -> tuple[str, bool] | None:
 def unpack(card: Path, uuid: str, dest: Path) -> Path:
     """The story installed under `str/<uuid>`, written back as the pack folder it came from.
 
-    `info` and the scripts are read through the keys the card's `.mdf` carries, so the
+    `info` and the scripts are read through the keys the story itself was written with -
+    the card's `.mdf` keys, or the `bt` a story the device's store sold carries - so the
     card has to be there: a story folder copied out on its own cannot be opened. The card
     never holds `uuid.bin` — the story folder is named after it — so it is written back
     from the folder's name.
@@ -443,7 +478,7 @@ def unpack(card: Path, uuid: str, dest: Path) -> Path:
     if not is_uuid(uuid):
         raise FlamDeviceError(f"{uuid!r} is not a story folder name")
     folder = _story_dir(card, uuid)
-    device = read_mdf(card / MDF_FILE)
+    keys = story_cipher(folder, read_mdf(card / MDF_FILE))
     dest = Path(dest)
     for source in sorted(folder.rglob("*")):
         if not source.is_file():
@@ -454,14 +489,14 @@ def unpack(card: Path, uuid: str, dest: Path) -> Path:
         name, encrypted = entry
         raw = source.read_bytes()
         try:
-            data = device.decrypt(raw) if encrypted else raw
+            data = keys.decrypt(raw) if encrypted else raw
         except ValueError as exc:
             raise FlamDeviceError(f"{source} is not a file this tool wrote: {exc}") from exc
         target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-    if not (dest / "script" / "nodes.lua").is_file():
-        raise FlamDeviceError(f"{folder} holds no script/nodes.lua: it is not a story graph")
+    if not (dest / "main.lua").is_file():
+        raise FlamDeviceError(f"{folder} holds no main.lsf: it is not a story this tool can read back")
     (dest / "uuid.bin").write_bytes(bytes.fromhex(uuid.replace("-", "")))
     log.info("read the story %s off %s into %s", uuid, card, dest)
     return dest
@@ -476,15 +511,33 @@ def _title(info: bytes) -> str:
     return lines[0].strip() if lines else ""
 
 
-def backup(card: Path, uuid: str, dest: Path) -> Path:
+def _digest(uuid: str) -> bytes:
+    """The story's own four bytes, read out of the folder name it is saved under."""
+    return bytes.fromhex(uuid.replace("-", ""))[:4]
+
+
+def save_name(story: Story) -> str:
+    """The pack name the story is written under when nothing was typed for it: its own
+    title, or the name a story list gave it when the card could not say one."""
+    from .flam_pk import pack_name
+
+    return pack_name(story.title, _digest(story.uuid))
+
+
+def backup(card: Path, uuid: str, dest: Path, name: str = "") -> Path:
     """The story installed under `str/<uuid>`, written out as a pack any Flam can take back.
 
-    The card has to be there to take the backup — `unpack` reads the keys out of its
-    `.mdf` to open `info` and the scripts — but nothing after that does. The pack holds
-    those files decrypted, each other file as the card holds it, and no `key`: that file
-    is the card's serial written out, the one thing that ties a story folder to the
-    machine it was written on. `install` writes the target card's own `key` and re-opens
+    The card has to be there to take the backup — `unpack` reads the story's keys out of
+    the card's `.mdf`, or out of the `bt` a story the device's store sold carries — but
+    nothing after that does. The pack holds those files decrypted, each other file as the
+    card holds it, and neither `key` nor `bt`: `key` is the card's serial written out, the
+    one thing that ties a story folder to the machine it was written on, and `bt` is the
+    selling account's own key. `install` writes the target card's own `key` and re-opens
     the story with its own keys, so the same pack goes onto any Flam.
+
+    `name` is the name to save it under, when the caller has one; without it the title
+    the card's own `info` carries is used. Either way the name ends the way the launcher
+    reads one.
     """
     from .flam_pk import pack_name
 
@@ -492,8 +545,9 @@ def backup(card: Path, uuid: str, dest: Path) -> Path:
     dest = Path(dest)
     with tempfile.TemporaryDirectory(prefix="flam-backup-") as tmp:
         story = unpack(card, uuid, Path(tmp) / "story")
-        name = pack_name(_title((story / f"{INFO_FILE}.plain").read_bytes()), bytes.fromhex(uuid.replace("-", "")))
-        out = dest if dest.suffix.lower() == ".pk" else dest / name
+        title = name.strip() or _title((story / f"{INFO_FILE}.plain").read_bytes())
+        file = pack_name(title, _digest(uuid))
+        out = dest if dest.suffix.lower() == ".pk" else dest / file
         out.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
             for entry in sorted(story.rglob("*")):
@@ -507,9 +561,9 @@ def stories(card: Path, language: str | None = None) -> list[Story]:
     """Every story under `str`, each with the title its ciphered `info` carries.
 
     Only `info` is opened: the scripts, the pictures and the sounds stay where they are.
-    A folder whose `info` this card's keys cannot open - a story the card's own store
-    sold, which keeps no title a foreign key can read - is named from the story lists
-    this app fetched instead.
+    A folder whose `info` no key here can open - a story bought on another machine's
+    account, whose `bt` did not come with it - is named from the story lists this app
+    fetched instead.
     """
     card = Path(card)
     device = read_mdf(card / MDF_FILE)
@@ -518,8 +572,8 @@ def stories(card: Path, language: str | None = None) -> list[Story]:
     for uuid in story_folders(card):
         folder = _story_dir(card, uuid)
         try:
-            title = _title(device.decrypt((folder / INFO_FILE).read_bytes()))
-        except (OSError, ValueError):
+            title = _title(story_cipher(folder, device).decrypt((folder / INFO_FILE).read_bytes()))
+        except (OSError, ValueError, FlamDeviceError):
             title = ""
         entries.append(Story(uuid, title or known.get(uuid.lower(), ""), _size(folder)))
     return entries

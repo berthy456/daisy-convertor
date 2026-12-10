@@ -66,6 +66,29 @@ def _card(tmp_path: Path) -> Path:
     return root
 
 
+STORE_BT = bytes(range(32, 64))
+STORE_TITLE = "L'Hôtel Fantastique"
+
+
+def _store_folder(card: Path, uuid: str = UUID_TEXT, bt: bytes = STORE_BT) -> Path:
+    """A story the device's own store sold: ciphered with the `bt` its folder carries."""
+    keys = flam_device.Cipher(bt[:16], bt[16:])
+    story = card / "str" / uuid
+    (story / "script").mkdir(parents=True)
+    (story / "img").mkdir()
+    for name, plain in (
+        ("info", f"{STORE_TITLE}\n{STORE_TITLE}\n123345\n{STORE_TITLE}".encode()),
+        ("main.lsf", b"return require('script/story.lua')\n"),
+        ("script/story.lsf", b"-- the store's own script\n"),
+    ):
+        (story / name).write_bytes(aes.cbc_encrypt(aes.pad(plain), keys.key, keys.iv))
+    (story / "version").write_bytes(b"1")
+    (story / "img" / "a.lif").write_bytes(b"liff" + bytes(range(256)) * 2)
+    (story / "key").write_bytes(_device().key_file)
+    (story / "bt").write_bytes(bt)
+    return story
+
+
 # The cipher.
 
 
@@ -428,8 +451,17 @@ def test_a_card_lists_the_stories_it_holds(tmp_path: Path) -> None:
     assert flam_device.story_folders(tmp_path) == []
 
 
+def test_a_store_story_is_named_by_the_keys_in_its_own_folder(tmp_path: Path, monkeypatch) -> None:
+    card = _card(tmp_path)
+    _store_folder(card)
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+
+    assert [story.title for story in flam_device.stories(card)] == [STORE_TITLE]
+
+
 def test_a_card_names_the_stories_its_own_keys_cannot_read(tmp_path: Path, monkeypatch) -> None:
-    """A story the card's own store sold keeps no title these keys can open: the lists name it."""
+    """A story bought on another machine's account keeps no title these keys can open: the
+    lists name it. Its own `bt` did not come with it."""
     card = _card(tmp_path)
     flam_device.install(_pack(tmp_path / "story.plain.pk", _story_entries()), _device(), card)
     foreign = "00112233-4455-6677-8899-aabbccddeeff"
@@ -463,15 +495,71 @@ def test_the_card_sits_two_levels_above_its_story(tmp_path: Path) -> None:
     assert flam_device.card_of(tmp_path) is None
 
 
-def test_a_story_that_holds_no_graph_is_refused(tmp_path: Path) -> None:
+def test_a_story_that_holds_no_launcher_is_refused(tmp_path: Path) -> None:
     card = _card(tmp_path)
-    story = card / "str" / UUID_TEXT
-    (story / "img").mkdir(parents=True)
-    for name in ("info", "key", "version", "main.lsf"):
-        (story / name).write_bytes(b"1")
+    story = _store_folder(card)
+    (story / "main.lsf").unlink()
 
-    with pytest.raises(flam_device.FlamDeviceError):
+    with pytest.raises(flam_device.FlamDeviceError, match="no main.lsf"):
         flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
+
+
+def test_a_folder_the_tool_wrote_is_read_with_the_card_keys(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    flam_device.install(_pack(tmp_path / "story.plain.pk", _story_entries()), _device(), card)
+
+    assert flam_device.story_cipher(card / "str" / UUID_TEXT, _device()) == _device().cipher
+
+
+def test_a_folder_the_store_sold_is_read_with_the_bt_it_carries(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    story = _store_folder(card)
+    keys = flam_device.story_cipher(story, _device())
+
+    assert keys == flam_device.Cipher(STORE_BT[:16], STORE_BT[16:])
+    assert keys != _device().cipher, "the card's own keys open nothing a store story holds"
+
+
+def test_a_story_the_card_sold_is_read_back_as_a_pack(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _store_folder(card)
+
+    out = flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
+    read = {p.relative_to(out).as_posix(): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    assert read["main.lua"] == b"return require('script/story.lua')\n"
+    assert read["script/story.lua"] == b"-- the store's own script\n"
+    assert read["info.plain"] == f"{STORE_TITLE}\n{STORE_TITLE}\n123345\n{STORE_TITLE}".encode()
+    assert read["img/a.lif"] == b"liff" + bytes(range(256)) * 2, "the pictures are not ciphered"
+    assert read["uuid.bin"] == UUID
+    assert "key" not in read and "bt" not in read, "neither key belongs in a pack going to another card"
+
+
+def test_a_bt_that_is_not_two_blocks_is_refused(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    story = _store_folder(card)
+    (story / "bt").write_bytes(STORE_BT[:16])
+
+    with pytest.raises(flam_device.FlamDeviceError, match="not 32"):
+        flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
+
+
+def test_a_store_story_saved_off_one_card_goes_onto_another(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _store_folder(card)
+    pack = flam_device.backup(card, UUID_TEXT, tmp_path / "packs")
+
+    other = tmp_path / "OTHER"
+    (other / "str").mkdir(parents=True)
+    (other / ".mdf").write_bytes(_mdf(key=bytes(range(64, 80)), iv=bytes(range(80, 96))))
+    device = flam_device.read_mdf(other / ".mdf")
+    folder = flam_device.install(pack, device, other)
+    keys = flam_device.story_cipher(folder, device)
+
+    assert pack.name == "L_H_tel_Fantastique.flam.3F2A1B4C.plain.pk"
+    assert keys == device.cipher, "the story is re-opened with the keys of the card it lands on"
+    assert keys.decrypt((folder / "main.lsf").read_bytes()) == b"return require('script/story.lua')\n"
+    assert (folder / "key").read_bytes() == device.key_file
+    assert not (folder / "bt").is_file()
 
 
 def test_a_uuid_that_is_not_a_folder_name_is_refused(tmp_path: Path) -> None:

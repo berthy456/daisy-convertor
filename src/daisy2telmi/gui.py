@@ -849,8 +849,9 @@ class Browser:
     WIDTH = 1100
     HEIGHT = 680
 
-    def __init__(self, app: App, *, title: str, folder: Path, pick: str) -> None:
-        """`pick` says which of the two the window hands back: a file or a folder."""
+    def __init__(self, app: App, *, title: str, folder: Path, pick: str, name: str = "") -> None:
+        """`pick` says which of the three the window hands back: a file, a folder, or the
+        name typed under `name` joined onto the folder it is standing in."""
         self.app = app
         self.pick = pick
         self.current = folder
@@ -915,20 +916,35 @@ class Browser:
         foot = ttk.Frame(self.top, padding=(12, 0, 12, 12))
         foot.grid(row=2, column=0, sticky="ew")
         foot.columnconfigure(0, weight=1)
+        row = 0
+        self.name_entry: ttk.Entry | None = None
+        if pick == "save":
+            # The pack being read off a card has a name already; it is handed back typed
+            # out, so it can be kept or changed before anything is written.
+            named = ttk.Frame(foot)
+            named.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(0, 8))
+            named.columnconfigure(1, weight=1)
+            ttk.Label(named, text=app.t("browser_save_name")).grid(row=0, column=0, sticky="w")
+            self.name_entry = ttk.Entry(named)
+            self.name_entry.grid(row=0, column=1, sticky="ew", padx=(8, 0))
+            self.name_entry.insert(0, name)
+            self.name_entry.select_range(0, "end")
+            self.name_entry.bind("<Return>", lambda _event: self._accept())
+            row = 1
         self.status = ttk.Label(foot, foreground=ALERT)
-        self.status.grid(row=0, column=0, sticky="w")
+        self.status.grid(row=row, column=0, sticky="w")
         self.choose = ttk.Button(
             foot,
-            text=app.t("browser_open" if pick == "file" else "browser_pick_folder"),
+            text=app.t({"file": "browser_open", "folder": "browser_pick_folder", "save": "browser_save"}[pick]),
             command=self._accept,
         )
-        self.choose.grid(row=0, column=1, padx=(8, 0))
-        if pick == "folder":
-            self.choose.state(["!disabled"])
-        else:
+        self.choose.grid(row=row, column=1, padx=(8, 0))
+        if pick == "file":
             self.choose.state(["disabled"])
+        else:
+            self.choose.state(["!disabled"])
         ttk.Button(foot, text=app.t("browser_cancel"), command=self.top.destroy).grid(
-            row=0, column=2, padx=(6, 0)
+            row=row, column=2, padx=(6, 0)
         )
 
         self.top.bind("<Escape>", lambda _event: self.top.destroy())
@@ -1054,7 +1070,8 @@ class Browser:
         return self.current / self.tree.item(chosen[0], "values")[0]
 
     def _pick_selected(self) -> None:
-        """A folder is walked into; a file ends the window when the app asked for one."""
+        """A folder is walked into; a file ends the window when the app asked for one, and
+        only lends its name when the app asked for a name."""
         path = self._selected()
         if path is None:
             return
@@ -1063,10 +1080,21 @@ class Browser:
         elif self.pick == "file":
             self.chosen = str(path)
             self.top.destroy()
+        else:
+            self.name_entry.delete(0, "end")
+            self.name_entry.insert(0, path.name)
 
     def _accept(self) -> None:
         if self.pick == "folder":
             self.chosen = str(self.current)
+            self.top.destroy()
+            return
+        if self.pick == "save":
+            typed = self.name_entry.get().strip()
+            if not typed:
+                self.status.configure(text=self.app.t("browser_name_needed"))
+                return
+            self.chosen = str(self.current / typed)
             self.top.destroy()
             return
         path = self._selected()
@@ -1264,6 +1292,11 @@ class App:
 
     def _button(self, parent: tk.Widget, key: str, command, **kwargs) -> ttk.Button:
         widget = ttk.Button(parent, text=self.t(key), command=command, **kwargs)
+        self._labels[key] = widget
+        return widget
+
+    def _check(self, parent: tk.Widget, key: str, variable, command=None, **kwargs) -> ttk.Checkbutton:
+        widget = ttk.Checkbutton(parent, text=self.t(key), variable=variable, command=command, **kwargs)
         self._labels[key] = widget
         return widget
 
@@ -2534,13 +2567,17 @@ class App:
                 return str(remembered)
         return str(Path.home())
 
-    def _browse(self, key: str, current: str, pick: str, at: Path | None = None, first: tuple[str, ...] = ()) -> str:
+    def _browse(
+        self, key: str, current: str, pick: str, at: Path | None = None, first: tuple[str, ...] = (), name: str = ""
+    ) -> str:
         """Open the app's own file list and wait for it, as Tk's dialogs do.
 
         The folder it was last showing is kept, whether or not something was
         chosen: the next one opens where the user was looking.
         """
-        window = Browser(self, title=self.t(key), folder=Path(self._start_dir(current, at, first)), pick=pick)
+        window = Browser(
+            self, title=self.t(key), folder=Path(self._start_dir(current, at, first)), pick=pick, name=name
+        )
         chosen = window.run()
         self._remember_dir(window.current)
         return chosen
@@ -5271,16 +5308,19 @@ class CardStories:
 
         footer = ttk.Frame(self.window)
         footer.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        for column in range(3):
+        for column in range(4):
             footer.columnconfigure(column, uniform="stories")
         self.space_line = ttk.Label(footer, text="", wraplength=REPORT_WIDTH)
-        self.space_line.grid(row=0, column=0, columnspan=3, sticky="w")
+        self.space_line.grid(row=0, column=0, columnspan=4, sticky="w")
+        self.all_var = tk.BooleanVar(value=True)
+        self.all_button = app._check(footer, "stories_all", self.all_var, self._set_all)
+        self.all_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.save_button = app._button(footer, "stories_save", self._save)
-        self.save_button.grid(row=1, column=0, sticky="ew", padx=(0, 8), pady=(6, 0))
+        self.save_button.grid(row=1, column=1, sticky="ew", padx=(0, 8), pady=(6, 0))
         self.backup_button = app._button(footer, f"stories_backup_{machine}", self._backup_all)
-        self.backup_button.grid(row=1, column=1, sticky="ew", padx=(0, 8), pady=(6, 0))
+        self.backup_button.grid(row=1, column=2, sticky="ew", padx=(0, 8), pady=(6, 0))
         self.send_button = app._button(footer, "stories_send", self._send, style="Work.TButton")
-        self.send_button.grid(row=1, column=2, sticky="ew", pady=(6, 0))
+        self.send_button.grid(row=1, column=3, sticky="ew", pady=(6, 0))
 
         self.window.after(200, self._drain)
         self.refresh()
@@ -5308,6 +5348,7 @@ class CardStories:
             except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
                 unread = str(exc)
         self.ticked = [True] * len(self.stories)
+        self.all_var.set(bool(self.stories))
         self.rows.delete(*self.rows.get_children())
         for index, story in enumerate(self.stories):
             self.rows.insert(
@@ -5343,6 +5384,14 @@ class CardStories:
     def _toggle(self, index: int) -> None:
         self.ticked[index] = not self.ticked[index]
         self.rows.set(str(index), "pick", self._mark(self.ticked[index]))
+        self.all_var.set(all(self.ticked))
+
+    def _set_all(self) -> None:
+        """The tick under the list is the state of every line at once."""
+        value = bool(self.all_var.get())
+        self.ticked = [value] * len(self.stories)
+        for index in range(len(self.stories)):
+            self.rows.set(str(index), "pick", self._mark(value))
 
     def _click(self, event) -> str:
         """A click on the tick changes that story; anywhere else it just selects the line."""
@@ -5360,12 +5409,22 @@ class CardStories:
         return [story for index, story in enumerate(self.stories) if self.ticked[index]]
 
     def _save(self) -> None:
-        """The ticked stories, each written out as a pack, into a folder the user picks."""
+        """The ticked stories, each written out as a pack. One story is asked for a name of
+        its own, under the folder it is saved into; several go into a folder as they are
+        named on the card."""
         if not self._card_ready():
             return
         chosen = self._chosen()
         if not chosen:
+            self._foot(self.app.t("stories_none"), ALERT)
             self.app._append(self.app.t("stories_none"))
+            return
+        if len(chosen) == 1:
+            story = chosen[0]
+            file = self.app._browse("stories_save", "", "save", name=self.module.save_name(story))
+            if file:
+                target = Path(file)
+                self._start(lambda: self._backup([story], target.parent, target.name))
             return
         folder = self.app._browse("stories_save", "", "folder")
         if folder:
@@ -5376,6 +5435,7 @@ class CardStories:
         if not self._card_ready():
             return
         if not self.stories:
+            self._foot(self.app.t("stories_empty").format(machine=self.app.t(f"machine_{self.machine}")), ALERT)
             self.app._append(self.app.t("stories_empty").format(machine=self.app.t(f"machine_{self.machine}")))
             return
         asked = self.app.t("stories_backup_ask").format(
@@ -5383,7 +5443,7 @@ class CardStories:
         )
         if not messagebox.askokcancel(self.app.t(f"stories_backup_{self.machine}"), asked):
             return
-        folder = self.app._browse("stories_save", "", "folder")
+        folder = self.app._browse(f"stories_backup_{self.machine}", "", "folder")
         if folder:
             self._start(lambda: self._backup(list(self.stories), Path(folder)))
 
@@ -5396,9 +5456,11 @@ class CardStories:
             return
         pack = Path(path)
         if not self.module.is_pack(pack):
-            self.app._append(
-                f"ERROR: {self.app.t('stories_wrong_format').format(pack=pack.name, machine=self.app.t(f'machine_{self.machine}'))}"
+            refused = self.app.t("stories_wrong_format").format(
+                pack=pack.name, machine=self.app.t(f"machine_{self.machine}")
             )
+            self.app._append(f"ERROR: {refused}")
+            self._foot(refused, ALERT)
             self._offer_job(pack)
             return
         self._start(lambda: self._install(pack))
@@ -5434,11 +5496,11 @@ class CardStories:
             return False
         return True
 
-    def _backup(self, chosen: list, dest: Path) -> tuple:
+    def _backup(self, chosen: list, dest: Path, name: str = "") -> tuple:
         written, failed = 0, []
         for story in chosen:
             try:
-                self.module.backup(self.mount, story.uuid, dest)
+                self.module.backup(self.mount, story.uuid, dest, name or story.title)
                 written += 1
             except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
                 failed.append(f"{story.name}: {exc}")
@@ -5456,8 +5518,12 @@ class CardStories:
     def _guard(self, work) -> None:
         try:
             self.events.put(("result", work()))
-        except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
-            self.events.put(("error", str(exc)))
+        except Exception as exc:
+            # The buttons were handed to this thread, and only an event gives them back.
+            # A fault the card modules never name - on a card nobody here has seen - has
+            # to reach the window, or the job ends with greyed buttons and no word said.
+            log.error("%s: %s", type(exc).__name__, exc, exc_info=True)
+            self.events.put(("error", f"{type(exc).__name__}: {exc}"))
 
     def _drain(self) -> None:
         if not self.window.winfo_exists():
@@ -5472,16 +5538,25 @@ class CardStories:
             if item[0] == "error":
                 self.app._append(f"ERROR: {item[1]}")
                 self.refresh()
+                self._foot(str(item[1]), ALERT)
                 continue
             result = item[1]
             if result[0] == "sent":
-                self.app._append(self.app.t("stories_sent").format(name=result[1]))
-            else:
-                _, written, dest, failed = result
-                for line in failed:
-                    self.app._append(f"ERROR: {line}")
-                self.app._append(self.app.t("stories_saved").format(n=written, path=dest))
+                answer = self.app.t("stories_sent").format(name=result[1])
+                self.app._append(answer)
+                self.refresh()
+                self._foot(answer, INK)
+                continue
+            _, written, dest, failed = result
+            for line in failed:
+                self.app._append(f"ERROR: {line}")
+            answer = self.app.t("stories_saved").format(n=written, path=dest)
+            self.app._append(answer)
             self.refresh()
+            # The line under the list is the only answer this window shows, and it is the
+            # one the user is looking at: the report it also writes lands in the main
+            # window, behind this one.
+            self._foot(failed[0] if failed else answer, ALERT if failed else INK)
         self.window.after(200, self._drain)
 
 

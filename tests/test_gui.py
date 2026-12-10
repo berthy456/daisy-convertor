@@ -1571,6 +1571,52 @@ def test_the_folder_button_hands_back_the_folder_being_shown(app: gui.App, tmp_p
             window.top.destroy()
 
 
+@pytest.fixture()
+def save_browser(app: gui.App, tmp_path: Path) -> gui.Browser:
+    (tmp_path / "pack.plain.pk").write_bytes(b"PK")
+    window = gui.Browser(app, title="test", folder=tmp_path, pick="save", name="LHotel-Fantastique-2e710ecb.pk")
+    try:
+        yield window
+    finally:
+        if window.top.winfo_exists():
+            window.top.destroy()
+
+
+def test_the_save_window_hands_back_the_name_typed_under_the_folder_it_stands_in(save_browser: gui.Browser, tmp_path: Path) -> None:
+    assert save_browser.name_entry.get() == "LHotel-Fantastique-2e710ecb.pk", "the name the card gave starts typed"
+    assert save_browser.choose.cget("text") == save_browser.app.t("browser_save")
+
+    save_browser.name_entry.delete(0, "end")
+    save_browser.name_entry.insert(0, "Mon hotel")
+    save_browser._accept()
+    assert save_browser.chosen == str(tmp_path / "Mon hotel")
+    assert not save_browser.top.winfo_exists()
+
+
+def test_an_empty_name_is_refused_where_it_was_typed(save_browser: gui.Browser) -> None:
+    save_browser.name_entry.delete(0, "end")
+    save_browser._accept()
+    assert save_browser.chosen is None, "nothing is written under a name nobody typed"
+    assert save_browser.top.winfo_exists()
+    assert save_browser.status.cget("text") == save_browser.app.t("browser_name_needed")
+
+
+def test_a_row_picked_in_the_save_list_lends_its_name(save_browser: gui.Browser) -> None:
+    """Walking the list to another folder is how a different save folder is chosen; a file
+    on the way is a name worth keeping, not an answer to a window that asked for a name."""
+    save_browser.tree.selection_set(save_browser.tree.get_children()[0])
+    save_browser._pick_selected()
+    assert save_browser.name_entry.get() == "pack.plain.pk"
+    assert save_browser.chosen is None, "the name is offered, the window is not closed"
+
+
+def test_the_save_window_still_walks_the_folder_it_saves_into(save_browser: gui.Browser, tmp_path: Path) -> None:
+    (tmp_path / "Stories").mkdir()
+    save_browser._show(tmp_path / "Stories")
+    save_browser._accept()
+    assert save_browser.chosen == str(tmp_path / "Stories" / "LHotel-Fantastique-2e710ecb.pk")
+
+
 def test_the_last_line_asks_in_the_order_the_work_is_done(app: gui.App) -> None:
     """A look at the story before it is written, the settings, then the button that writes
     it, with the wheel at the line's right end. Whether an old story may be replaced reads
@@ -4334,8 +4380,10 @@ def test_the_ticked_stories_are_the_ones_saved(app: gui.App, monkeypatch, tmp_pa
     module = gui.CARD_DEVICES[machine]
     page = _stories_window(app, monkeypatch, tmp_path, machine)
     written: list[str] = []
-    monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
-    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
+    monkeypatch.setattr(
+        module, "backup", lambda _card, uuid, _dest, _name="": written.append(str(uuid)) or Path("p.pk")
+    )
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "Stories" / "pack.pk"))
 
     page._toggle(1)
     assert page.rows.item(page.rows.get_children()[1], "values")[0] == "☐"
@@ -4344,7 +4392,7 @@ def test_the_ticked_stories_are_the_ones_saved(app: gui.App, monkeypatch, tmp_pa
     page._save()
     _settled(app, page.send_button)
     assert written == ["daaa7c6b-1111-2222-3333-444444444444"], "only the ticked line was read off the card"
-    assert app.t("stories_saved").format(n=1, path=tmp_path / "backup") in app.log_view.get("1.0", "end")
+    assert app.t("stories_saved").format(n=1, path=tmp_path / "Stories") in app.log_view.get("1.0", "end")
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
@@ -4352,7 +4400,9 @@ def test_saving_no_story_says_so(app: gui.App, monkeypatch, tmp_path, machine: s
     module = gui.CARD_DEVICES[machine]
     page = _stories_window(app, monkeypatch, tmp_path, machine)
     written: list[str] = []
-    monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
+    monkeypatch.setattr(
+        module, "backup", lambda _card, uuid, _dest, _name="": written.append(str(uuid)) or Path("p.pk")
+    )
     monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
 
     page._toggle(0)
@@ -4363,12 +4413,132 @@ def test_saving_no_story_says_so(app: gui.App, monkeypatch, tmp_path, machine: s
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_tick_under_the_list_ticks_every_line_at_once(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    written: list[str] = []
+    monkeypatch.setattr(
+        module, "backup", lambda _card, uuid, _dest, _name="": written.append(str(uuid)) or Path("p.pk")
+    )
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "Stories"))
+    marks = lambda: [page.rows.item(row, "values")[0] for row in page.rows.get_children()]
+
+    assert page.all_var.get(), "a card holding stories starts with every line ticked"
+    page.all_var.set(False)
+    page._set_all()
+    assert marks() == ["☐", "☐"]
+    assert page._chosen() == []
+    page._save()
+    assert written == [], "nothing ticked is nothing saved"
+
+    page.all_var.set(True)
+    page._set_all()
+    assert marks() == ["☒", "☒"]
+    page._save()
+    _settled(app, page.send_button)
+    assert len(written) == 2, "the tick saved every line on the card"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_tick_all_keeps_step_with_the_lines(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    page._toggle(0)
+    assert not page.all_var.get(), "one line left out is not every line"
+    page._toggle(0)
+    assert page.all_var.get(), "the last line back ticks the tick again"
+
+
+def test_the_save_button_names_what_it_saves(app: gui.App, monkeypatch, tmp_path) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    assert page.save_button.cget("text") == "Save selected", "it saves the ticked lines, not every pack"
+    assert page.all_button.cget("text") == "All"
+    assert page.all_button.master is page.save_button.master, "the tick stands in the same row as the buttons"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_saving_one_story_asks_for_a_name_under_the_folder_it_goes_in(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    story = _two_stories(machine)[0]
+    asked: list[tuple] = []
+    monkeypatch.setattr(
+        app,
+        "_browse",
+        lambda *args, **kwargs: asked.append((args, kwargs)) or str(tmp_path / "Stories" / "Mon hotel.plain.pk"),
+    )
+    written: list[tuple] = []
+    monkeypatch.setattr(
+        module, "backup", lambda _card, uuid, dest, name="": written.append((str(uuid), str(dest), name)) or Path("p.pk")
+    )
+
+    page._toggle(1)
+    page._save()
+    _settled(app, page.send_button)
+    assert asked[0][0][2] == "save", "one story is asked for a file, not a folder"
+    assert asked[0][1]["name"] == module.save_name(story), "the name it offers is the one the card suggests"
+    assert written == [(story.uuid, str(tmp_path / "Stories"), "Mon hotel.plain.pk")]
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_saving_several_stories_still_asks_for_a_folder(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    asked: list[tuple] = []
+    monkeypatch.setattr(app, "_browse", lambda *args, **kwargs: asked.append((args, kwargs)) or str(tmp_path / "Stories"))
+    monkeypatch.setattr(module, "backup", lambda *_args, **_kwargs: Path("p.pk"))
+
+    page._save()
+    _settled(app, page.send_button)
+    assert asked[0][0][2] == "folder"
+    assert "name" not in asked[0][1], "several stories keep the names the card gave them"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_window_says_under_the_list_what_it_wrote(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    monkeypatch.setattr(module, "backup", lambda *_args, **_kwargs: Path("p.pk"))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "Stories"))
+
+    page._save()
+    _settled(app, page.send_button)
+    assert page.space_line.cget("text") == app.t("stories_saved").format(n=2, path=tmp_path / "Stories")
+    assert str(page.space_line.cget("foreground")) == gui.INK
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_fault_no_one_named_still_answers_and_hands_the_buttons_back(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """A fault the card modules never named - on a card nobody here has seen - must not
+    end the job with greyed buttons and no word said."""
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "Stories"))
+    monkeypatch.setattr(
+        module, "backup", lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("no keys here"))
+    )
+
+    page._save()
+    _settled(app, page.send_button)
+    assert page.space_line.cget("text") == "ValueError: no keys here"
+    assert str(page.space_line.cget("foreground")) == gui.ALERT
+    assert "ValueError: no keys here" in app.log_view.get("1.0", "end")
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
 def test_backing_up_the_whole_card_is_asked_first(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
     module = gui.CARD_DEVICES[machine]
     page = _stories_window(app, monkeypatch, tmp_path, machine)
     asked: list[tuple[str, str]] = []
     written: list[str] = []
-    monkeypatch.setattr(module, "backup", lambda _card, uuid, _dest: written.append(str(uuid)) or Path("p.pk"))
+    monkeypatch.setattr(
+        module, "backup", lambda _card, uuid, _dest, _name="": written.append(str(uuid)) or Path("p.pk")
+    )
     monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
     monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: asked.append((title, body)) or False)
 
@@ -4391,7 +4561,7 @@ def test_a_story_that_cannot_be_read_does_not_stop_the_others(
     module = gui.CARD_DEVICES[machine]
     page = _stories_window(app, monkeypatch, tmp_path, machine)
 
-    def half(card, uuid, _dest):
+    def half(card, uuid, _dest, _name=""):
         if str(uuid).startswith("9a36"):
             raise _device_error(machine)("no keys here")
         return Path("p.pk")
@@ -4404,6 +4574,10 @@ def test_a_story_that_cannot_be_read_does_not_stop_the_others(
     shown = app.log_view.get("1.0", "end")
     assert f"ERROR: {_two_stories(machine)[1].name}: no keys here" in shown
     assert app.t("stories_saved").format(n=1, path=tmp_path / "backup") in shown
+    assert page.space_line.cget("text") == f"{_two_stories(machine)[1].name}: no keys here", (
+        "the story that failed is what the window the user is looking at says"
+    )
+    assert str(page.space_line.cget("foreground")) == gui.ALERT
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
@@ -4492,6 +4666,7 @@ def test_the_stories_window_follows_the_language(app: gui.App, monkeypatch, tmp_
     assert page.window.title() == i18n.text("fr", "stories_list")
     assert page.rows.heading("name")["text"] == i18n.text("fr", "stories_name")
     assert page.rows.heading("size")["text"] == i18n.text("fr", "stories_size")
+    assert page.all_button.cget("text") == i18n.text("fr", "stories_all")
     assert page.save_button.cget("text") == i18n.text("fr", "stories_save")
     assert page.backup_button.cget("text") == i18n.text("fr", "stories_backup_flam")
     assert page.space_line.cget("text") == i18n.text("fr", "stories_space").format(

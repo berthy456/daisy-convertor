@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from daisy2telmi import aes, flam_device, settings, story_names
+import flam_store_story
+from daisy2telmi import aes, detector, flam_device, settings, story_names, story_origin, story_reader
 
 UUID = bytes.fromhex("3f2a1b4c5d6e7f8091a2b3c4d5e6f708")
 UUID_TEXT = "3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708"
@@ -84,6 +85,23 @@ def _store_folder(card: Path, uuid: str = UUID_TEXT, bt: bytes = STORE_BT) -> Pa
         (story / name).write_bytes(aes.cbc_encrypt(aes.pad(plain), keys.key, keys.iv))
     (story / "version").write_bytes(b"1")
     (story / "img" / "a.lif").write_bytes(b"liff" + bytes(range(256)) * 2)
+    (story / "key").write_bytes(_device().key_file)
+    (story / "bt").write_bytes(bt)
+    return story
+
+
+def _sold_folder(card: Path, uuid: str = UUID_TEXT, bt: bytes = STORE_BT) -> Path:
+    """A story the store sold, with the scripts its own launcher runs, ciphered with its `bt`."""
+    keys = flam_device.Cipher(bt[:16], bt[16:])
+    story = card / "str" / uuid
+    for name, data in flam_store_story.files().items():
+        if name == "info.plain":
+            name, data = "info", aes.cbc_encrypt(aes.pad(data), keys.key, keys.iv)
+        elif name.endswith(".lua"):
+            name, data = f"{name[:-4]}.lsf", aes.cbc_encrypt(aes.pad(data), keys.key, keys.iv)
+        target = story / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
     (story / "key").write_bytes(_device().key_file)
     (story / "bt").write_bytes(bt)
     return story
@@ -474,6 +492,51 @@ def test_a_card_names_the_stories_its_own_keys_cannot_read(tmp_path: Path, monke
     assert named[UUID_TEXT] == "Le loup et le renard"
 
 
+def test_each_story_is_marked_by_the_tool_that_wrote_it(tmp_path: Path, monkeypatch) -> None:
+    card = _card(tmp_path)
+    flam_device.install(_pack(tmp_path / "story.plain.pk", _story_entries()), _device(), card)
+    sold = "00112233-4455-6677-8899-aabbccddeeff"
+    _store_folder(card, sold)
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+
+    assert {story.uuid: story.origin for story in flam_device.stories(card)} == {
+        UUID_TEXT: story_origin.CONVERTER,
+        sold: story_origin.FLAM,
+    }
+
+
+def test_a_story_in_the_lunii_layout_is_named_by_the_list_that_knows_it(tmp_path: Path, monkeypatch) -> None:
+    """The Lunii-layout folders a Flam card holds are the stories the Lunii app wrote onto it."""
+    card = _card(tmp_path)
+    sold = "00112233-4455-6677-8899-aabbccddeeff"
+    kept = "11223344-5566-7788-99aa-bbccddeeff00"
+    for uuid in (sold, kept):
+        folder = card / "str" / uuid / "rf" / "000"
+        folder.mkdir(parents=True)
+        for name in ("li", "ni", "nm", "ri", "si"):
+            (card / "str" / uuid / name).write_bytes(b"1")
+        (folder / "00000000").write_bytes(b"1")
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+    story_names._write(
+        {
+            sold: {"title": "A sold story", "source": "official"},
+            kept: {"title": "A shared story", "source": "community"},
+        }
+    )
+
+    assert {story.uuid: story.origin for story in flam_device.stories(card)} == {
+        sold: story_origin.LUNII,
+        kept: story_origin.UNOFFICIAL,
+    }
+
+
+def test_a_story_folder_no_tool_is_known_for_is_marked_as_nothing(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    (card / "str" / "00112233-4455-6677-8899-aabbccddeeff").mkdir()
+
+    assert [story.origin for story in flam_device.stories(card)] == [story_origin.UNKNOWN]
+
+
 def test_a_story_folder_is_known_by_its_launcher_and_its_key(tmp_path: Path) -> None:
     story = tmp_path / UUID_TEXT
     story.mkdir()
@@ -543,10 +606,25 @@ def test_a_bt_that_is_not_two_blocks_is_refused(tmp_path: Path) -> None:
         flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
 
 
+def test_a_story_the_tool_wrote_is_saved_as_the_card_holds_it(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    flam_device.install(_pack(tmp_path / "story.plain.pk", _story_entries()), _device(), card)
+
+    pack = flam_device.backup(card, UUID_TEXT, tmp_path / "packs")
+    with zipfile.ZipFile(pack) as archive:
+        names = archive.namelist()
+
+    assert pack.name == "Le_loup_et_le_renard.flam.3F2A1B4C.plain.pk"
+    assert {"info.plain", "version", "main.lua", "script/nodes.lua", "img/a.lif"} <= set(names)
+    assert not {"key", "bt"} & set(names), "neither key belongs in a pack going to another card"
+
+
 def test_a_store_story_saved_off_one_card_goes_onto_another(tmp_path: Path) -> None:
     card = _card(tmp_path)
-    _store_folder(card)
+    _sold_folder(card)
     pack = flam_device.backup(card, UUID_TEXT, tmp_path / "packs")
+    with zipfile.ZipFile(pack) as archive:
+        main = archive.read("main.lua")
 
     other = tmp_path / "OTHER"
     (other / "str").mkdir(parents=True)
@@ -555,11 +633,50 @@ def test_a_store_story_saved_off_one_card_goes_onto_another(tmp_path: Path) -> N
     folder = flam_device.install(pack, device, other)
     keys = flam_device.story_cipher(folder, device)
 
-    assert pack.name == "L_H_tel_Fantastique.flam.3F2A1B4C.plain.pk"
+    assert pack.name == "Le_loup_et_le_renard.flam.3F2A1B4C.plain.pk"
     assert keys == device.cipher, "the story is re-opened with the keys of the card it lands on"
-    assert keys.decrypt((folder / "main.lsf").read_bytes()) == b"return require('script/story.lua')\n"
+    assert keys.decrypt((folder / "main.lsf").read_bytes()) == main
     assert (folder / "key").read_bytes() == device.key_file
     assert not (folder / "bt").is_file()
+
+
+def test_a_story_the_store_sold_is_rewritten_as_a_pack_of_our_own(tmp_path: Path) -> None:
+    """The store's own scripts are read back into the graph this tool's launcher walks."""
+    card = _card(tmp_path)
+    _sold_folder(card)
+
+    pack = flam_device.backup(card, UUID_TEXT, tmp_path / "packs")
+    with zipfile.ZipFile(pack) as archive:
+        names = archive.namelist()
+
+    assert "script/nodes.lua" in names and "main.lua" in names
+    assert not any(name.endswith(".lsf") for name in names), "the store's own scripts do not travel"
+    chapters = range(len(flam_store_story.CHAPTERS))
+    assert all(f"sounds/s{n}.mp3" in names for n in chapters), "each chapter plays its own sound"
+    assert all(f"img/m{n}.lif" in names for n in chapters), "each card carries a picture"
+    assert "sounds/c0.mp3" in names, "the chapter title the store spoke is kept as the card's own"
+    assert "sounds/title.mp3" in names and "img/title.lif" in names
+
+
+def test_the_rewritten_story_reads_back_as_a_story_of_its_own(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _sold_folder(card)
+
+    with detector.open_pack(flam_device.backup(card, UUID_TEXT, tmp_path / "packs")) as story:
+        book = story_reader.read_story(story)
+
+    assert book.title == flam_store_story.TITLE
+    assert [chapter.title for chapter in book.chapters] == list(flam_store_story.CHAPTERS)
+    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
+        "c0.mp3",
+        None,
+        "c2.mp3",
+        "c3.mp3",
+        "c4.mp3",
+    ], "each chapter card keeps the title the store spoke for it"
+    assert book.chapters[1].next == (2, 3), "the wheel the store drew is still a choice"
+    assert book.chapters[3].items[0].type == 2, "the item the store handed over is still granted"
+    assert book.inventory[0].name == flam_store_story.ITEM_TITLE
 
 
 def test_a_uuid_that_is_not_a_folder_name_is_refused(tmp_path: Path) -> None:

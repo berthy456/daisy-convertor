@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
-from . import images, lua_table, yoto
+from . import flam_store, images, lua_table, yoto
 from .detector import DaisyPackError, StoryPack, child_ci
 from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span, renumber_targets
 from .flam_device import story_folder
@@ -662,7 +662,15 @@ def _pack_uuid(root: Path) -> str | None:
 
 
 def _plain_story(root: Path, folder: str | None) -> _Story:
-    graph = _read_lua(root / "script" / "nodes.lua")
+    return _graph_story(root, _read_lua(root / "script" / "nodes.lua"), folder)
+
+
+def _flam_store_story(root: Path, folder: str | None) -> _Story:
+    return _graph_story(root, flam_store.read_graph(root), folder)
+
+
+def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
+    """The story a stage graph describes, reading its pictures and sounds off the folder."""
     meta = graph.get("meta") if isinstance(graph.get("meta"), dict) else {}
     title = graph.get("title") if isinstance(graph.get("title"), dict) else {}
     lands = _graph_lands(graph.get("stages"), graph.get("actions"))
@@ -723,6 +731,8 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
         story = _telmi_story(pack.root, pack.folder)
     elif pack.layout == "plain":
         story = _plain_story(pack.root, pack.folder)
+    elif pack.layout == "flam-store":
+        story = _flam_store_story(pack.root, pack.folder)
     else:
         story = _studio_story(pack.root, pack.folder)
     chapters: list[Chapter] = []
@@ -793,7 +803,7 @@ def player_of(pack: StoryPack) -> str:
     """
     if pack.layout == "studio":
         return "lunii"
-    if pack.layout == "plain":
+    if pack.layout in ("plain", "flam-store"):
         return "flam"
     if pack.layout == "yoto":
         # The Yoto player shows a 16x16 icon and nothing else: the export carries no

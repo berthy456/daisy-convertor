@@ -1,0 +1,132 @@
+"""Reading a story the Flam's own store sold out of the scripts it ships."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+import flam_store_story as mini
+from daisy2telmi import detector, flam_store, story_reader
+
+
+@pytest.fixture
+def story(tmp_path: Path) -> Path:
+    """The story folder, as `unpack` hands it over: every file plain."""
+    return mini.folder(tmp_path / "Mini-Story")
+
+
+def _graph(story: Path) -> dict:
+    return flam_store.read_graph(story)
+
+
+# The screens, and where they lead.
+
+
+def test_the_story_opens_on_the_chapter_the_store_numbered_first(story: Path) -> None:
+    graph = _graph(story)
+
+    assert graph["start"] == {"action": "A01_c", "index": 0}
+    assert graph["stages"]["A01_c"]["text"] == "Autour de la maison"
+    assert graph["stages"]["A01_c"]["audio"] == "titre_A01.mp3"
+    assert graph["stages"]["A01_c"]["image"] == "titre_chapitre.lif"
+
+
+def test_the_chapter_title_the_store_showed_becomes_the_card_that_introduces_it(story: Path) -> None:
+    graph = _graph(story)
+
+    assert graph["stages"]["A01_c"]["ok"] == {"action": "A01", "index": 0}
+    assert graph["stages"]["A01_list_0"]["ok"] == {"action": "A02_c", "index": 0}, (
+        "the option leads to the chapter's title card, not past it"
+    )
+    assert graph["stages"]["A02_hnotif"]["ok"] == {"action": "A03_c", "index": 0}
+
+
+def test_a_wheel_of_options_becomes_a_question_and_one_card_per_option(story: Path) -> None:
+    graph = _graph(story)
+
+    assert graph["stages"]["A01_list"]["ok"] == {"action": "A01_list_ch", "index": 0}
+    assert [entry["stage"] for entry in graph["actions"]["A01_list_ch"]] == ["A01_list_0", "A01_list_1"]
+    assert graph["stages"]["A01_list_0"]["text"] == "Le pont"
+    assert graph["stages"]["A01_list_0"]["audio"] == "A01_list_ch1.mp3"
+    assert graph["stages"]["A01_list_0"]["image"] == "A01_list_ch1.lif"
+    assert not graph["stages"]["A01_list_0"]["ctrl"]["home"], "an option is not a place to come back to"
+
+
+def test_an_item_the_story_handed_over_is_granted_on_the_part_it_ran_on_to(story: Path) -> None:
+    graph = _graph(story)
+
+    assert not graph["stages"]["A02_hnotif"].get("home"), "the notification is a card, not a part"
+    assert graph["stages"]["A03"]["items"] == [{"type": 2, "item": 0, "number": 1}]
+    assert graph["inventory"] == [
+        {"name": mini.ITEM_TITLE, "init": 0, "max": 1, "image": "titre_inv_clef.lif"}
+    ]
+
+
+def test_a_test_calling_a_test_is_written_as_one_action(story: Path) -> None:
+    """The graph has no name a second test could be reached by, so its screens stand in its place."""
+    graph = _graph(story)
+
+    assert [entry["stage"] for entry in graph["actions"]["Condition_A03"]] == ["A03_hnotif", "Fin"]
+    assert "Condition_A03_bis" not in graph["stages"]
+    assert graph["stages"]["A03"]["ok"] == {"action": "Condition_A03", "index": 0}
+
+
+def test_the_closing_modal_sends_the_player_back_to_the_first_chapter(story: Path) -> None:
+    graph = _graph(story)
+
+    assert graph["stages"]["Fin"]["ok"] == {"action": "RestartStory", "index": 0}
+    assert [entry["stage"] for entry in graph["actions"]["RestartStory"]] == ["A01_c"]
+    assert graph["stages"]["Fin"]["home"] == {"action": "A01", "index": 0}
+
+
+def test_the_player_s_own_menu_is_not_part_of_the_story(story: Path) -> None:
+    graph = _graph(story)
+
+    for name in ("Start", "DisplayInventory", "EndStory", "IntroCard", "setup"):
+        assert name not in graph["stages"]
+    assert graph["title"] == {"audio": "title_card.mp3", "image": "title_card.lif"}
+    assert graph["meta"] == {"title": mini.TITLE, "subtitle": mini.SUBTITLE}
+
+
+def test_scripts_that_open_on_no_chapter_are_refused(tmp_path: Path) -> None:
+    root = tmp_path / "No-Chapter"
+    root.mkdir()
+    (root / "info.plain").write_text("Rien\n", encoding="utf-8")
+    (root / "version").write_bytes(b"1")
+    (root / "main.lua").write_text("function setup() Global.init() end\n", encoding="utf-8")
+
+    with pytest.raises(flam_store.FlamStoreError, match="no chapter"):
+        flam_store.read_graph(root)
+
+
+# The story the graph describes.
+
+
+def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
+    with detector.open_pack(story) as pack:
+        assert pack.layout == "flam-store"
+        assert pack.cover is not None and pack.cover.name == "cover.png"
+        assert story_reader.player_of(pack) == "flam"
+        book = story_reader.read_story(pack)
+
+    assert book.title == mini.TITLE
+    assert [chapter.title for chapter in book.chapters] == list(mini.CHAPTERS)
+    assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == [
+        "titre_chapitre.lif",
+        None,
+        "titre_chapitre.lif",
+        "titre_chapitre.lif",
+        "fin.lif",
+    ], "each part keeps the picture the store drew the chapter title over"
+    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
+        "titre_A01.mp3",
+        None,
+        "titre_A02.mp3",
+        "titre_A03.mp3",
+        "ajout_meule.mp3",
+    ]
+    assert book.chapters[1].next == (2, 3)
+    assert book.chapters[3].items[0].type == 2
+    assert [item.name for item in book.inventory] == [mini.ITEM_TITLE]
+    assert book.front_matter[0].src.name == "title_card.mp3", "the store's own spoken title"

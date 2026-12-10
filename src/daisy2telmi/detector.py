@@ -98,6 +98,9 @@ _STUDIO_MARKER = "story.json"
 # The Flam launcher's pack: what it lists the story under, and the Lua graph it runs.
 _PLAIN_MARKERS = ("info.plain", "version")
 _PLAIN_GRAPH = "script/nodes.lua"
+# The same launcher running a story the store sold it: the launcher's own `main.lua` and the
+# story's Lua under `script/`, where a pack this tool wrote keeps its graph.
+_PLAIN_MAIN = "main.lua"
 # A Yoto export: the card's own JSON beside the audio its player fetched. The card is a
 # link, not a container, so this is the only shape a Yoto story arrives in.
 YOTO_DATA_DIR = "data"
@@ -107,19 +110,24 @@ YOTO_CARD_FILES = ("card-data.json", "resolved-card-data.json", "simplified-card
 
 
 def _story_layout(directory: Path) -> str | None:
-    """Which story layout this folder holds: "telmi", "studio", "plain", "flam", "yoto",
-    or None.
+    """Which story layout this folder holds: "telmi", "studio", "plain", "flam-store",
+    "flam", "yoto", or None.
 
     "flam" is the story as it sits on the card: the same pack, with its scripts and its
-    `info` encrypted under the card's keys and renamed `.lsf`.
+    `info` encrypted under the card's keys and renamed `.lsf`. "flam-store" is a story the
+    Flam store sold, decrypted: the launcher runs it from its own Lua instead of the graph
+    this tool writes.
     """
     names = {p.name.lower() for p in directory.iterdir() if p.is_file()}
     if _STUDIO_MARKER in names:
         return "studio"
     if all(marker in names for marker in _TELMI_MARKERS):
         return "telmi"
-    if all(marker in names for marker in _PLAIN_MARKERS) and (directory / _PLAIN_GRAPH).is_file():
-        return "plain"
+    if all(marker in names for marker in _PLAIN_MARKERS):
+        if (directory / _PLAIN_GRAPH).is_file():
+            return "plain"
+        if (directory / _PLAIN_MAIN).is_file():
+            return "flam-store"
     if (directory / YOTO_AUDIO_DIR).is_dir() and any(
         (directory / YOTO_DATA_DIR / name).is_file() for name in YOTO_CARD_FILES
     ):
@@ -135,10 +143,11 @@ def _story_cover(root: Path, layout: str) -> Path | None:
     metadata.json names it; a story written by hand does not always, so the two names
     this tool writes are tried after it.
     """
-    if layout in ("plain", "flam"):
+    if layout in ("plain", "flam", "flam-store"):
         # The pack holds the cover only as the two cards it was drawn into; the story's
-        # own card is the bigger of them.
-        for name in ("img/thumbnail.lif", "img/title.lif"):
+        # own card is the bigger of them. A story the store sold names its own title card.
+        names = ("img/title_card.lif",) if layout == "flam-store" else ()
+        for name in names + ("img/thumbnail.lif", "img/title.lif"):
             found = root / name
             if found.is_file():
                 return found
@@ -218,7 +227,9 @@ def _flam_pack(card: Path, uuid: str) -> Iterator[StoryPack]:
     """
     with tempfile.TemporaryDirectory(prefix="daisy2telmi-") as tmp:
         mirror = flam_device.unpack(card, uuid, Path(tmp) / "story")
-        yield _story_pack(mirror, "plain", folder=uuid, cover_dir=Path(tmp))
+        yield _story_pack(
+            mirror, _story_layout(mirror) or "plain", folder=uuid, cover_dir=Path(tmp)
+        )
 
 
 def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
@@ -299,7 +310,7 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                 with _flam_pack(card, root.name) as story_pack:
                     yield story_pack
                 return
-            if layout != "plain":
+            if layout not in ("plain", "flam-store"):
                 yield _story_pack(root, layout, folder=root.name)
                 return
             # The folder is the user's own, so the PNG its `.lif` cover redraws into

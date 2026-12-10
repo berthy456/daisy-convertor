@@ -532,16 +532,58 @@ def save_name(story: Story) -> str:
     return pack_name(story.title, _digest(story.uuid))
 
 
+def _copy_pack(story: Path, out: Path) -> None:
+    """Every file of the unpacked story, as the card holds it, into one `.pk`."""
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for entry in sorted(story.rglob("*")):
+            if entry.is_file():
+                archive.write(entry, entry.relative_to(story).as_posix())
+
+
+def _rewrite_pack(story: Path, out: Path) -> None:
+    """A story the store sold, rebuilt as the pack this tool writes.
+
+    The store's own scripts describe the story screen by screen; `flam_store` reads them
+    back into the graph `script/nodes.lua` holds, and the conversion runs over that story
+    like over any other, keeping the pictures and the sounds the store shipped with it.
+
+    The store spoke its own chapter titles and its own title card, so the conversion is
+    told to keep the sounds the story carries and to make none of its own: nothing here
+    has to be said that the store did not already say.
+    """
+    from .cli import convert
+    from .telmi_builder import Announce
+
+    with tempfile.TemporaryDirectory(prefix="flam-rewrite-") as work:
+        if convert(
+            story,
+            Path(work),
+            fmt="flam-pk",
+            announce=Announce(mode="chapter"),
+            cover_audio_original=True,
+        ) != 0:
+            raise FlamDeviceError(f"{story.parent.name}: the story could not be rewritten")
+        built = next((path for path in sorted(Path(work).glob("*.pk"))), None)
+        if built is None:
+            raise FlamDeviceError(f"{story.parent.name}: the rewrite wrote no pack")
+        shutil.move(str(built), out)
+
+
 def backup(card: Path, uuid: str, dest: Path, name: str = "") -> Path:
     """The story installed under `str/<uuid>`, written out as a pack any Flam can take back.
 
     The card has to be there to take the backup — `unpack` reads the story's keys out of
     the card's `.mdf`, or out of the `bt` a story the device's store sold carries — but
-    nothing after that does. The pack holds those files decrypted, each other file as the
-    card holds it, and neither `key` nor `bt`: `key` is the card's serial written out, the
-    one thing that ties a story folder to the machine it was written on, and `bt` is the
-    selling account's own key. `install` writes the target card's own `key` and re-opens
-    the story with its own keys, so the same pack goes onto any Flam.
+    nothing after that does. The pack holds neither `key` nor `bt`: `key` is the card's
+    serial written out, the one thing that ties a story folder to the machine it was
+    written on, and `bt` is the selling account's own key. `install` writes the target
+    card's own `key` and re-opens the story with its own keys, so the same pack goes onto
+    any Flam.
+
+    A story this tool installed is copied file for file. A story the store sold is
+    rewritten first: the launcher runs it from its own Lua, which no other Flam can be
+    asked to carry, so its screens are read back into this tool's graph and its pictures
+    and sounds rebuilt from it.
 
     `name` is the name to save it under, when the caller has one; without it the title
     the card's own `info` carries is used. Either way the name ends the way the launcher
@@ -557,10 +599,10 @@ def backup(card: Path, uuid: str, dest: Path, name: str = "") -> Path:
         file = pack_name(title, _digest(uuid))
         out = dest if dest.suffix.lower() == ".pk" else dest / file
         out.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-            for entry in sorted(story.rglob("*")):
-                if entry.is_file():
-                    archive.write(entry, entry.relative_to(story).as_posix())
+        if (story / OWN_GRAPH).is_file():
+            _copy_pack(story, out)
+        else:
+            _rewrite_pack(story, out)
     log.info("backed up the story %s off %s to %s", uuid, card, out)
     return out
 

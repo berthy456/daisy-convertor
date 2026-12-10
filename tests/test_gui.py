@@ -4646,6 +4646,107 @@ def test_a_pack_the_card_can_take_goes_onto_it(
     assert len(page.rows.get_children()) == 2, "the list was read again off the card"
 
 
+def _blocked(release: threading.Event):
+    """A card that answers only when the test lets it, so the job can be looked at."""
+
+    def slow(*_args):
+        release.wait(10)
+        return Path("p.pk")
+
+    return slow
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_wheel_turns_while_the_card_is_worked_on(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    assert not page.progress.turning, "an idle window has a wheel standing still"
+
+    release = threading.Event()
+    monkeypatch.setattr(module, "backup", _blocked(release))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "Stories"))
+
+    page._save()
+    for _ in range(200):
+        app.root.update()
+        if page.progress.turning:
+            break
+        time.sleep(0.01)
+    assert page.progress.turning, "the wheel turns while the card is being read"
+    assert page.save_button.instate(["disabled"])
+
+    release.set()
+    _settled(app, page.send_button)
+    assert not page.progress.turning, "and it stops when the job is done"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_line_under_the_list_names_the_story_being_saved(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    titled = _two_stories(machine)[0]
+
+    release = threading.Event()
+
+    def slow(_card, uuid, _dest, _name=""):
+        if str(uuid) == titled.uuid:
+            release.wait(10)
+        return Path("p.pk")
+
+    monkeypatch.setattr(module, "backup", slow)
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "Stories"))
+
+    page._save()
+    wanted = app.t("stories_saving").format(story=titled.name, n=1, total=2)
+    _settled_window(app, lambda: page.space_line.cget("text") == wanted, "the window never said what it was on")
+    release.set()
+    _settled(app, page.send_button)
+    assert page.space_line.cget("text") == app.t("stories_saved").format(n=2, path=tmp_path / "Stories")
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_saving_one_story_says_only_that_story_is_being_saved(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    story = _two_stories(machine)[0]
+    release = threading.Event()
+    monkeypatch.setattr(module, "backup", _blocked(release))
+    monkeypatch.setattr(
+        app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "Stories" / "Mon hotel.plain.pk")
+    )
+
+    page._toggle(1)
+    page._save()
+    wanted = app.t("stories_saving_one").format(story=story.name)
+    _settled_window(app, lambda: page.space_line.cget("text") == wanted, "the window never said what it was saving")
+    release.set()
+    _settled(app, page.send_button)
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_journal_names_every_pack_the_card_copy_wrote(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    monkeypatch.setattr(module, "backup", lambda _c, uuid, _d, _n="": Path(f"{str(uuid)[:8]}.pk"))
+    monkeypatch.setattr(app, "_browse", lambda *_args, **_kwargs: str(tmp_path / "backup"))
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, _body: True)
+
+    page._backup_all()
+    _settled(app, page.send_button)
+    shown = app.log_view.get("1.0", "end")
+    for story in _two_stories(machine):
+        assert app.t("stories_saved_one").format(pack=f"{story.uuid[:8]}.pk") in shown
+    assert app.t("stories_saved").format(n=2, path=tmp_path / "backup") in shown
+
+
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
 def test_a_card_pulled_out_while_the_window_is_open_is_said_so(
     app: gui.App, monkeypatch, tmp_path, machine: str

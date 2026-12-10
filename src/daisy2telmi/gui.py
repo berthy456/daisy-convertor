@@ -5321,6 +5321,11 @@ class CardStories:
         self.backup_button.grid(row=1, column=2, sticky="ew", padx=(0, 8), pady=(6, 0))
         self.send_button = app._button(footer, "stories_send", self._send, style="Work.TButton")
         self.send_button.grid(row=1, column=3, sticky="ew", pady=(6, 0))
+        # A card is a slow disk: without the wheel, a backup that takes a minute reads as
+        # a window that stopped answering. It stands at the end of the button row, so it
+        # reads as those three buttons' own state.
+        self.progress = Wheel(footer, max(WORK_WHEEL, self.send_button.winfo_reqheight()))
+        self.progress.grid(row=1, column=4, padx=(12, 0), pady=(6, 0))
 
         self.window.after(200, self._drain)
         self.refresh()
@@ -5463,7 +5468,7 @@ class CardStories:
             self._foot(refused, ALERT)
             self._offer_job(pack)
             return
-        self._start(lambda: self._install(pack))
+        self._start(lambda: self._install([pack]))
 
     def _offer_job(self, pack: Path) -> None:
         """A story written for another card is a story to convert, so the refused file is
@@ -5498,21 +5503,35 @@ class CardStories:
 
     def _backup(self, chosen: list, dest: Path, name: str = "") -> tuple:
         written, failed = 0, []
-        for story in chosen:
+        for index, story in enumerate(chosen, start=1):
+            self.events.put(("saving", story.name, index, len(chosen)))
             try:
-                self.module.backup(self.mount, story.uuid, dest, name or story.title)
-                written += 1
+                out = self.module.backup(self.mount, story.uuid, dest, name or story.title)
             except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
                 failed.append(f"{story.name}: {exc}")
+                continue
+            written += 1
+            self.events.put(("pack", out.name))
         return ("saved", written, str(dest), failed)
 
-    def _install(self, pack: Path) -> tuple:
-        folder = self.module.install(pack, card_device(self.machine, self.mount), self.mount)
-        return ("sent", folder.name)
+    def _install(self, packs: list[Path]) -> tuple:
+        folders = []
+        for pack in packs:
+            self.events.put(("sending", pack.name))
+            folder = self.module.install(pack, card_device(self.machine, self.mount), self.mount)
+            folders.append(folder.name)
+            self.events.put(("sent", folder.name))
+        return ("sent", folders)
+
+    def _saving(self, story: str, index: int, total: int) -> str:
+        if total == 1:
+            return self.app.t("stories_saving_one").format(story=story)
+        return self.app.t("stories_saving").format(story=story, n=index, total=total)
 
     def _start(self, work) -> None:
         for button in (self.save_button, self.backup_button, self.send_button):
             button.state(["disabled"])
+        self.progress.start()
         threading.Thread(target=self._guard, args=(work,), daemon=True).start()
 
     def _guard(self, work) -> None:
@@ -5533,8 +5552,23 @@ class CardStories:
                 item = self.events.get_nowait()
             except queue.Empty:
                 break
+            # The job names what it is on but never words it: a Tk variable read from the
+            # worker thread is an error, so the window puts the words on here.
+            if item[0] == "saving":
+                self._foot(self._saving(item[1], item[2], item[3]), INK)
+                continue
+            if item[0] == "sending":
+                self._foot(self.app.t("stories_sending").format(pack=item[1]), INK)
+                continue
+            if item[0] == "pack":
+                self.app._append(self.app.t("stories_saved_one").format(pack=item[1]))
+                continue
+            if item[0] == "sent":
+                self.app._append(self.app.t("stories_sent").format(name=item[1]))
+                continue
             for button in (self.save_button, self.backup_button, self.send_button):
                 button.state(["!disabled"])
+            self.progress.stop()
             if item[0] == "error":
                 self.app._append(f"ERROR: {item[1]}")
                 self.refresh()
@@ -5542,8 +5576,12 @@ class CardStories:
                 continue
             result = item[1]
             if result[0] == "sent":
-                answer = self.app.t("stories_sent").format(name=result[1])
-                self.app._append(answer)
+                folders = result[1]
+                answer = (
+                    self.app.t("stories_sent").format(name=folders[0])
+                    if len(folders) == 1
+                    else self.app.t("stories_sent_many").format(n=len(folders))
+                )
                 self.refresh()
                 self._foot(answer, INK)
                 continue

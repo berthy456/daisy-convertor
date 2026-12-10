@@ -603,12 +603,22 @@ def _canonical(files: dict[str, bytes]) -> list[tuple[str, bytes]]:
     return entries
 
 
+PACK_SUFFIX = ".plain.pk"
+
+
 def pack_name(title: str, digest: bytes) -> str:
     """`<Title>.flam.<8 hex>.plain.pk`, the launcher's pack name with the format it
     holds written in it. The launcher only reads a name ending `.plain.pk`, so the
-    tag goes before that tail."""
-    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", title).strip("_")
-    return f"{clean or 'story'}.flam.{digest[:4].hex().upper()}.plain.pk"
+    tag goes before that tail.
+
+    A title that already carries the tail - a name someone typed out - has it taken
+    off first, so the story's own tail is put on once and the digest stays the
+    story's.
+    """
+    base = title.strip()
+    base = base[: -len(PACK_SUFFIX)].strip() if base.lower().endswith(PACK_SUFFIX) else base
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", base).strip("_")
+    return f"{clean or 'story'}.flam.{digest[:4].hex().upper()}{PACK_SUFFIX}"
 
 
 def write_pack(story_dir: Path, pk_path: Path | None = None, thumb_fit: str = THUMB_FIT) -> Path:

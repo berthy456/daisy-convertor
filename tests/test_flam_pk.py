@@ -146,6 +146,13 @@ def test_the_pack_is_named_after_its_title_and_its_id(tmp_path, story) -> None:
     assert pack.name.endswith(".plain.pk")
 
 
+def test_a_name_typed_with_the_launchers_tail_on_it_is_given_only_one(tmp_path) -> None:
+    """A name typed out with the tail already on it keeps the story's own digest."""
+    digest = bytes.fromhex("3f2a1b4c5d6e7f8091a2b3c4d5e6f708")
+    assert flam_pk.pack_name("Mon hotel.plain.pk", digest) == "Mon_hotel.flam.3F2A1B4C.plain.pk"
+    assert flam_pk.pack_name("Mon hotel.PLAIN.PK ", digest) == "Mon_hotel.flam.3F2A1B4C.plain.pk"
+
+
 def test_the_pack_can_be_written_where_the_caller_asks(tmp_path, story) -> None:
     wanted = tmp_path / "elsewhere" / "story.plain.pk"
     assert flam_pk.write_pack(story, wanted) == wanted

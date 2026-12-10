@@ -231,12 +231,21 @@ def _ni(story: dict, ri: dict[str, int], si: dict[str, int], order: dict[str, tu
     return head + bytes(nodes)
 
 
+PACK_SUFFIX = ".plain.pk"
+
+
 def pack_name(title: str, story_uuid: UUID) -> str:
     """`<Title>.lunii.<8 hex>.plain.pk`, the published packs' name with the format
     it holds written in it. The `.plain.pk` tail is the part the card reads, so the
-    tag goes before it."""
-    clean = re.sub(r"[^\w\- ]+", "", title, flags=re.UNICODE).strip()
-    return f"{clean or 'story'}.lunii.{story_uuid.hex[24:].upper()}.plain.pk"
+    tag goes before it.
+
+    A title that already carries the tail - a name someone typed out - has it taken
+    off first, so the story's own tail is put on once and the hex stays the story's.
+    """
+    base = title.strip()
+    base = base[: -len(PACK_SUFFIX)].strip() if base.lower().endswith(PACK_SUFFIX) else base
+    clean = re.sub(r"[^\w\- ]+", "", base, flags=re.UNICODE).strip()
+    return f"{clean or 'story'}.lunii.{story_uuid.hex[24:].upper()}{PACK_SUFFIX}"
 
 
 def write_pack(

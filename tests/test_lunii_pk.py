@@ -120,6 +120,13 @@ def test_the_pack_is_named_after_the_format_it_holds(tmp_path, story) -> None:
     assert pack.parent == story.parent
 
 
+def test_a_name_typed_with_the_launchers_tail_on_it_is_given_only_one() -> None:
+    """A name typed out with the tail already on it keeps the story's own hex."""
+    uuid = UUID("3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708")
+    assert pack_name("Mon hotel.plain.pk", uuid) == "Mon hotel.lunii.D5E6F708.plain.pk"
+    assert pack_name("Mon hotel.PLAIN.PK ", uuid) == "Mon hotel.lunii.D5E6F708.plain.pk"
+
+
 def test_the_card_is_listed_under_its_own_title(tmp_path, story) -> None:
     """Lunii.QT reads these two to name the story, and keeps them off the card."""
     metadata = read(story)[0]

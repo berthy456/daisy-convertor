@@ -355,13 +355,27 @@ def _unplan(name: str) -> tuple[str, bytes | None] | None:
     return name, GENERIC_KEY
 
 
-def backup(root: Path, uuid: UUID | str, dest: Path) -> Path:
+def save_name(story: Story) -> str:
+    """The pack name the story is written under when nothing was typed for it.
+
+    A Lunii card holds no title, so this is the name a story list gave the uuid - or the
+    folder name, when no list knows it either.
+    """
+    from .lunii_pk import pack_name
+
+    return pack_name(story.title, UUID(str(story.uuid)))
+
+
+def backup(root: Path, uuid: UUID | str, dest: Path, name: str = "") -> Path:
     """The story the card lists under `uuid`, written out as a `.plain.pk`.
 
     Each file is deciphered with the key every Lunii shares, except `ni` and `nm`, which
     the card keeps plain. `bt` is left out: it is cut with this device's own key, so it
     says only that this device may read this story. What is left is the story before any
     device ciphered it, which is what `install` writes onto any other Lunii.
+
+    `name` is the name to save it under, when the caller has one. The name always ends
+    the way a published pack does.
     """
     from .lunii_pk import pack_name
 
@@ -369,8 +383,8 @@ def backup(root: Path, uuid: UUID | str, dest: Path) -> Path:
     entry = uuid if isinstance(uuid, UUID) else UUID(str(uuid))
     folder = _story_dir(root, story_folder(entry.bytes))
     out = Path(dest)
-    name = pack_name("", entry)
-    out = out if out.suffix.lower() == ".pk" else out / name
+    file = pack_name(name.strip(), entry)
+    out = out if out.suffix.lower() == ".pk" else out / file
     out.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
         for source in sorted(folder.rglob("*")):

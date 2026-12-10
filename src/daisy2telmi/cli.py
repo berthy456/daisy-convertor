@@ -1365,7 +1365,7 @@ def backup_card(machine: str, mount: Path, dest: Path) -> int:
     written = 0
     for story in stories:
         try:
-            module.backup(mount, story.uuid, dest)
+            module.backup(mount, story.uuid, dest, story.title)
             written += 1
         except (FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
             log.error("%s: %s", story.uuid, exc)

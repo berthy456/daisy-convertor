@@ -8,6 +8,7 @@ import {
   pickCard,
   saveFlamStory,
   saveLuniiStory,
+  STORY_ORIGINS,
 } from "./card.js";
 import { CUT_LEVELS, cutChoices, extractBook, languageSample, normalizePath } from "./daisy.js";
 import { buildDaisyZip } from "./daisy2.js";
@@ -42,7 +43,7 @@ import { prepare } from "./fonts.js";
 import { LANGUAGES, NAMES, apply, chapterWords, pickLanguage, storyLanguage, text } from "./i18n.js";
 import { buildPlainPk, buildStudioZip, packName } from "./lunii.js";
 import { buildMerlinFiles } from "./merlin.js";
-import { count, ensure, names, refresh } from "./names.js";
+import { count, ensure, names, refresh, sources } from "./names.js";
 import { buildPlaylistZip } from "./playlist.js";
 import { findStoryCover } from "./story.js";
 import { cardAudio } from "./voices.js";
@@ -1462,7 +1463,11 @@ async function loadCardStories() {
   await ensure();
   drawNames();
   const named = names(lang);
-  cardStories = card.machine === "flam" ? await flamStories(card.root, named) : await luniiStories(card.root, named);
+  const listed = sources();
+  cardStories =
+    card.machine === "flam"
+      ? await flamStories(card.root, named, listed)
+      : await luniiStories(card.root, named, listed);
   cardTicked = cardStories.map(() => true);
   drawCardStories();
 }
@@ -1512,11 +1517,13 @@ function drawCardStories() {
     });
     const title = document.createElement("span");
     title.textContent = story.title || t("stories_unknown");
+    const origin = document.createElement("span");
+    origin.textContent = t(STORY_ORIGINS.includes(story.origin) ? `origin_${story.origin}` : "origin_unknown");
     const uuid = document.createElement("span");
     uuid.textContent = story.uuid;
     const size = document.createElement("span");
     size.textContent = sizeText(story.bytes);
-    line.append(box, title, uuid, size);
+    line.append(box, title, origin, uuid, size);
     storiesList.append(line);
   });
 }

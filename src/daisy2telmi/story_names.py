@@ -102,7 +102,13 @@ def refresh() -> dict[str, int]:
             counts[source] = 0
             continue
         counts[source] = len(found)
-        names.update(found)
+        for uuid, entry in found.items():
+            held = names.get(uuid) or {}
+            merged = {**held, **entry}
+            # A story the store sells stays the store's own even where the community list
+            # is the one whose title is shown.
+            merged["source"] = "official" if source == "official" else held.get("source") or source
+            names[uuid] = merged
     # A run with no network answered nothing: leaving the cache out means the next start
     # asks again, rather than keeping an empty file that says the app is done.
     if any(counts.values()):
@@ -167,6 +173,11 @@ def names(language: str | None = None) -> dict[str, str]:
 def title(uuid: str, language: str | None = None) -> str:
     """The name one story has in the cache, or nothing when no store knows it."""
     return names(language).get(str(uuid).lower(), "")
+
+
+def source(uuid: str) -> str:
+    """Which list names this story: "official", "community", or nothing when neither has it."""
+    return str((load().get(str(uuid).lower()) or {}).get("source") or "")
 
 
 def _write(names: dict[str, dict]) -> None:

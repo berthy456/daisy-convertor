@@ -84,6 +84,25 @@ def test_a_story_no_list_names_has_no_title(cache_dir, lists) -> None:
     assert story_names.title("dddd-4") == ""
 
 
+def test_a_name_says_which_list_gave_it(cache_dir, lists) -> None:
+    story_names.refresh()
+    assert story_names.source("AAAA-1") == "official"
+    assert story_names.source("cccc-3") == "community"
+    assert story_names.source("dddd-4") == ""
+
+
+def test_a_story_both_lists_name_stays_the_store_sells_it(cache_dir, monkeypatch) -> None:
+    """The community list may be the one whose title is shown, but the story was sold by the store."""
+    monkeypatch.setitem(
+        story_names.FETCHERS, "official", lambda: {"a-1": {"title": "Der Wolf", "locales": {"de_DE": "Der Wolf"}}}
+    )
+    monkeypatch.setitem(story_names.FETCHERS, "community", lambda: {"a-1": {"title": "A neighbour's title"}})
+    story_names.refresh()
+    assert story_names.title("a-1") == "A neighbour's title"
+    assert story_names.title("a-1", "de") == "Der Wolf", "the title the store sells it in is kept"
+    assert story_names.source("A-1") == "official"
+
+
 def test_ensure_fetches_once_and_never_again(cache_dir, lists) -> None:
     assert story_names.ensure() == {"official": 2, "community": 1}
     assert story_names.ensure() is None

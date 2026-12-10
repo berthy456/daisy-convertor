@@ -11,7 +11,7 @@ globalThis.localStorage = {
   },
 };
 
-const { SOURCES, count, ensure, load, names, refresh } = await import("../../web/names.js");
+const { SOURCES, count, ensure, load, names, refresh, sources } = await import("../../web/names.js");
 
 const FIRST = "00112233-4455-6677-8899-aabbccddeeff";
 const SECOND = "11223344-5566-7788-99aa-bbccddeeff00";
@@ -104,13 +104,38 @@ test("the community list names the stories no store sells, and wins where both s
   assert.equal(load()[SECOND].title, "Une histoire du village");
 });
 
+test("a name says which list gave it", async () => {
+  clear();
+  await refresh(stores().fetchText);
+  const given = sources();
+  assert.equal(given[FIRST], "official");
+  assert.equal(given[THIRD], "official");
+  assert.equal(given[FOURTH], "community");
+  assert.equal(given[FIFTH], undefined);
+});
+
+test("a story both lists name stays the story the store sells", async () => {
+  clear();
+  await refresh(stores().fetchText);
+  assert.equal(load()[SECOND].title, "Une histoire du village");
+  assert.equal(sources()[SECOND], "official");
+});
+
+test("a list read on its own says only what it knows", async () => {
+  clear();
+  await refresh(stores({ [OFFICIAL_URL]: new Error("no route to the store") }).fetchText);
+  assert.equal(sources()[FIRST], undefined);
+  assert.equal(sources()[FOURTH], "community");
+});
+
 test("a name is given in the language the page is written in", async () => {
   clear();
   await refresh(stores().fetchText);
   assert.equal(names("fr")[FIRST], "Le loup et le renard");
   assert.equal(names("en")[FIRST], "The wolf and the fox");
-  // The community entry won this one, and it carries no locales of its own.
-  assert.equal(names("de")[SECOND], "Une histoire du village");
+  // The community list gave this one its title, but the store carries it in German.
+  assert.equal(names("de")[SECOND], "Der Wolf");
+  assert.equal(names("fr")[SECOND], "Une histoire du village");
   assert.equal(names("de")[THIRD], "Der Rabe");
   // A language the stores do not carry takes the title they list first.
   assert.equal(names("zh")[FIRST], "Le loup et le renard");

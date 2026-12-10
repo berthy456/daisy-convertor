@@ -10,7 +10,7 @@ from uuid import UUID as record
 
 import pytest
 
-from daisy2telmi import lunii_device, settings, story_names, tea
+from daisy2telmi import lunii_device, settings, story_names, story_origin, tea
 
 UUID = bytes.fromhex("3f2a1b4c5d6e7f8091a2b3c4d5e6f708")
 FOLDER = "D5E6F708"
@@ -350,6 +350,24 @@ def test_a_lunii_story_no_list_names_keeps_its_folder(tmp_path: Path, monkeypatc
 
     story = lunii_device.stories(card)[0]
     assert story.title == "" and story.name == FOLDER
+
+
+def test_a_lunii_story_is_marked_by_the_list_that_knows_it(tmp_path: Path, monkeypatch) -> None:
+    """Every story here uses the layout the Lunii app writes, so only the lists tell the two
+    origins apart: the store's own catalogue, or the community list."""
+    card = _card(tmp_path)
+    lunii_device.install(_pack(tmp_path / "story.lunii.pk", _story_entries()), _device(), card)
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+    story_names._write({str(record(bytes=UUID)).lower(): {"title": "Treasure", "source": "official"}})
+
+    assert lunii_device.stories(card)[0].origin == story_origin.LUNII
+
+    story_names._write({str(record(bytes=UUID)).lower(): {"title": "Treasure", "source": "community"}})
+    assert lunii_device.stories(card)[0].origin == story_origin.UNOFFICIAL
+
+    # No list knows it: the card's own list is what put it there, so it stays the store's.
+    story_names._write({})
+    assert lunii_device.stories(card)[0].origin == story_origin.LUNII
 
 
 @pytest.mark.parametrize("missing", ["uuid.bin", "li.plain", "ni", "ri.plain", "si.plain"])

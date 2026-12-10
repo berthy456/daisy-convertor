@@ -285,10 +285,31 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
     assert.ok(js.includes(`const ${name} = document.getElementById("${id}")`), `#${id} is not held by the page`);
   }
   assert.ok(js.includes("startStories();"), "the story panel is never started");
-  assert.ok(js.includes("flamStories(card.root, named)") && js.includes("luniiStories(card.root, named)"), "the card's stories are never read");
+  assert.ok(
+    js.includes("flamStories(card.root, named, listed)") && js.includes("luniiStories(card.root, named, listed)"),
+    "the card's stories are never read",
+  );
   assert.ok(js.includes("saveFlamStory(card.root, story.uuid)") && js.includes("saveLuniiStory(card.root, story.uuid)"), "no story is saved back off the card");
   assert.ok(js.includes("installFlam(pack, card.root)") && js.includes("installLunii(pack, card.root)"), "no pack is sent onto the card");
   assert.ok(at('id="stories-list"') < at('id="names-update"'), "the story lists are not put under the card's own list");
+});
+
+test("the column naming where each story came from is in every language the page speaks", () => {
+  const keys = [
+    "stories_origin",
+    "origin_converter",
+    "origin_flam",
+    "origin_lunii",
+    "origin_unofficial",
+    "origin_unknown",
+  ];
+  for (const [language, words] of Object.entries(UI)) {
+    for (const key of keys) {
+      assert.ok(words[key], `${language} has no ${key}`);
+    }
+  }
+  assert.ok(html.includes('data-i18n="stories_origin"'), "the story list heads no column for it");
+  assert.ok(js.includes("origin_${story.origin}"), "the page never names where a story came from");
 });
 
 test("the story panel's words are in every language the page speaks", () => {

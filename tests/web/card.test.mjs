@@ -408,18 +408,74 @@ test("a name the lunii cannot hold is refused", async () => {
 // Reading a card back.
 
 const FOREIGN = "00112233-4455-6677-8899-aabbccddeeff";
+const SECOND = "99887766-5544-3322-1100-ffeeddccbbaa";
 const SECOND_KEY = bytes("11111111222222223333333344444444");
 
 async function flamStoryFolder(card) {
   return card.getDirectoryHandle("str").then((str) => str.getDirectoryHandle(UUID_TEXT));
 }
 
+const STORE_BT = bytes("0f0e0d0c0b0a09080706050403020100f0e1d2c3b4a5968778695a4b3c2d1e0f");
+
+/** A story folder the Flam's own store sold: ciphered on the `bt` it keeps, and no graph of ours. */
+async function storeStory(card, uuid, title) {
+  const key = STORE_BT.subarray(0, 16);
+  const iv = STORE_BT.subarray(16);
+  const ciphered = (text) => cbcEncrypt(pad(new TextEncoder().encode(text)), key, iv);
+  await seed(card, `str/${uuid}/bt`, STORE_BT);
+  await seed(card, `str/${uuid}/info`, ciphered(title));
+  await seed(card, `str/${uuid}/main.lsf`, ciphered("return require('script/story.lua')\n"));
+  await seed(card, `str/${uuid}/script/story.lsf`, ciphered("return {}\n"));
+  await seed(card, `str/${uuid}/version`, new TextEncoder().encode("1"));
+}
+
 test("the flam stories are listed with the title their ciphered info carries", async () => {
   const card = await flamCard();
   await installFlam(await pack(flamEntries()), card);
   assert.deepEqual(await flamStories(card), [
-    { uuid: UUID_TEXT, title: "Le loup et le renard", bytes: await heldBytes(await flamStoryFolder(card)) },
+    {
+      uuid: UUID_TEXT,
+      title: "Le loup et le renard",
+      origin: "converter",
+      bytes: await heldBytes(await flamStoryFolder(card)),
+    },
   ]);
+});
+
+test("each flam story is marked by the tool that wrote it", async () => {
+  const card = await flamCard();
+  await installFlam(await pack(flamEntries()), card);
+  await storeStory(card, FOREIGN, "L'hôtel fantastique");
+  await seed(card, `str/${SECOND}/li`, new TextEncoder().encode("x"));
+  await seed(card, `str/${SECOND}/ni`, new TextEncoder().encode("x"));
+
+  assert.deepEqual(
+    (await flamStories(card, {}, { [SECOND]: "community" })).map((story) => [story.uuid, story.origin]),
+    [
+      [FOREIGN, "flam"],
+      [UUID_TEXT, "converter"],
+      [SECOND, "unofficial"],
+    ],
+  );
+  // A story in the Lunii layout that the store's own list names is the store's own.
+  assert.deepEqual(
+    (await flamStories(card, {}, { [SECOND]: "official" })).map((story) => story.origin),
+    ["flam", "converter", "lunii"],
+  );
+});
+
+test("a story the flam store sold is opened on its own key, not the card's", async () => {
+  const card = await flamCard();
+  await storeStory(card, FOREIGN, "L'hôtel fantastique");
+  const [story] = await flamStories(card);
+  assert.equal(story.title, "L'hôtel fantastique");
+
+  const saved = await saveFlamStory(card, FOREIGN);
+  assert.equal(saved.name, "L_h_tel_fantastique.flam.00112233.plain.pk");
+  const back = new Map((await readZip(saved.bytes)).map((entry) => [entry.name, entry.data]));
+  assert.deepEqual([...back.keys()], ["info.plain", "main.lua", "script/story.lua", "uuid.bin", "version"]);
+  assert.equal(new TextDecoder().decode(back.get("main.lua")), "return require('script/story.lua')\n");
+  assert.equal(back.has("bt"), false, "the story's own key stays on the card");
 });
 
 test("a flam story this card's keys cannot open is named from the story lists", async () => {
@@ -488,10 +544,10 @@ test("a flam story saved off one card installs on another", async () => {
   assert.deepEqual((await flamStories(second)).map((story) => story.title), ["Le loup et le renard"]);
 });
 
-test("a flam folder holding no story graph is not saved", async () => {
+test("a flam folder holding no launcher is not saved", async () => {
   const card = await flamCard();
   await seed(card, `str/${UUID_TEXT}/version`, new TextEncoder().encode("1"));
-  await assert.rejects(async () => saveFlamStory(card, UUID_TEXT), /not a story graph/);
+  await assert.rejects(async () => saveFlamStory(card, UUID_TEXT), /holds no main\.lsf/);
   await assert.rejects(async () => saveFlamStory(card, "not-a-story-id"), CardError);
   await assert.rejects(async () => saveFlamStory(new FakeFolder("SD"), UUID_TEXT), /not a mounted Flam/);
 });

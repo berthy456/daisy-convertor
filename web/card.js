@@ -38,7 +38,12 @@ const FLAM_IGNORED = new Set(["uuid.bin", "_metadata.json", "_thumbnail.png", "b
 const FLAM_REQUIRED = ["uuid.bin", "info.plain", "main.lua", "version"];
 const FLAM_INFO_FILE = "info";
 const FLAM_SAVE_FILE = "bt";
-const FLAM_GRAPH_FILE = "script/nodes.lua";
+// What each tool leaves in a story folder on the card, used only to tell the three apart.
+const FLAM_GRAPH_CARD_FILE = "script/nodes.lsf";
+const FLAM_MAIN_CARD_FILE = "main.lsf";
+const LUNII_LAYOUT_FILES = new Set(["li", "ni", "nm", "ri", "si"]);
+const AES_BLOCK = 16;
+export const STORY_ORIGINS = ["converter", "flam", "lunii", "unofficial"];
 
 const MD_FILE = ".md";
 const MD_V1_SIZE = 512;
@@ -638,14 +643,55 @@ async function flamFolders(stories) {
 }
 
 /**
+ * The keys one story folder's ciphered files were written with.
+ *
+ * A story this tool wrote carries no `bt` and is ciphered with the card's own `.mdf` keys.
+ * A story the card's store sold carries a 32-byte `bt`, and the card's keys open nothing in
+ * it: the key is the first half, the IV the second.
+ */
+async function storyCipher(files, device) {
+  const save = files.find((entry) => entry.name.toLowerCase() === FLAM_SAVE_FILE);
+  if (save === undefined) return device;
+  const raw = await fileBytes(save.handle);
+  if (raw.length !== 2 * AES_BLOCK) {
+    throw new CardError(`${save.name} is ${raw.length} bytes, not ${2 * AES_BLOCK}`);
+  }
+  const key = raw.subarray(0, AES_BLOCK);
+  const iv = raw.subarray(AES_BLOCK);
+  return {
+    encrypt: (plain) => cbcEncrypt(pad(plain), key, iv),
+    decrypt: (cipher) => unpad(cbcDecrypt(cipher, key, iv)),
+  };
+}
+
+/**
+ * Which tool wrote this story folder, from the files it left behind.
+ *
+ * `listed` is which story list names the folder's uuid, when one does: a story in the Lunii
+ * layout is the store's own unless only the community list carries it.
+ */
+function flamOrigin(files, listed) {
+  const held = new Set(files.map((entry) => entry.name.toLowerCase()));
+  if (held.has(FLAM_GRAPH_CARD_FILE)) return "converter";
+  for (const marker of LUNII_LAYOUT_FILES) {
+    if (held.has(marker)) return listed === "community" ? "unofficial" : "lunii";
+  }
+  if (held.has(FLAM_MAIN_CARD_FILE)) return "flam";
+  return "";
+}
+
+/**
  * Every story under `str`, each with the title its ciphered `info` carries.
  *
  * Only `info` is opened: the scripts, the pictures and the sounds stay where they are. A
  * folder whose `info` this card's keys cannot open - a story the card's own store sold,
  * which keeps no title a foreign key can read - is named from `names`, the story lists the
  * page fetched; a story neither the card nor those lists names keeps its uuid.
+ *
+ * `sources`, from the same lists, says which of them knows each uuid, which is how a story
+ * in the Lunii layout is told from one the community lists.
  */
-export async function flamStories(root, names = {}) {
+export async function flamStories(root, names = {}, sources = {}) {
   const mdf = await existingFile(root, MDF_FILE);
   if (mdf === null) throw new CardError(`${root.name} has no ${MDF_FILE}: it is not a mounted Flam`);
   const device = flamDevice(mdf);
@@ -656,15 +702,21 @@ export async function flamStories(root, names = {}) {
     const folder = await stories.getDirectoryHandle(uuid);
     const files = await cardFiles(folder);
     const info = files.find((entry) => entry.name.toLowerCase() === FLAM_INFO_FILE);
+    const cipher = await storyCipher(files, device);
     let title = "";
     if (info !== undefined) {
       try {
-        title = flamTitle(device.decrypt(await fileBytes(info.handle)));
+        title = flamTitle(cipher.decrypt(await fileBytes(info.handle)));
       } catch {
         title = "";
       }
     }
-    entries.push({ uuid, title: title || names[uuid.toLowerCase()] || "", bytes: await cardSize(files) });
+    entries.push({
+      uuid,
+      title: title || names[uuid.toLowerCase()] || "",
+      bytes: await cardSize(files),
+      origin: flamOrigin(files, sources[uuid.toLowerCase()] ?? ""),
+    });
   }
   return entries;
 }
@@ -678,8 +730,10 @@ async function unpackFlam(root, uuid) {
   const stories = await existingFolder(root, FLAM_STORIES_DIR);
   if (stories === null) throw new CardError(`${root.name} has no ${FLAM_STORIES_DIR} folder: it is not a mounted Flam`);
   const folder = await storyFolderAt(stories, uuid, uuid.toLowerCase(), (one) => one.toLowerCase());
+  const files = await cardFiles(folder);
+  const cipher = await storyCipher(files, device);
   const entries = [];
-  for (const item of await cardFiles(folder)) {
+  for (const item of files) {
     const planned = flamUnplan(item.name);
     if (planned === null) continue;
     const raw = await fileBytes(item.handle);
@@ -688,13 +742,13 @@ async function unpackFlam(root, uuid) {
       continue;
     }
     try {
-      entries.push({ name: planned.name, data: device.decrypt(raw) });
+      entries.push({ name: planned.name, data: cipher.decrypt(raw) });
     } catch (error) {
       throw new CardError(`${item.name} is not a file this tool wrote: ${error.message}`);
     }
   }
-  if (!entries.some((entry) => entry.name === FLAM_GRAPH_FILE)) {
-    throw new CardError(`${folder.name} holds no ${FLAM_GRAPH_FILE}: it is not a story graph`);
+  if (!entries.some((entry) => entry.name === "main.lua")) {
+    throw new CardError(`${folder.name} holds no ${FLAM_MAIN_CARD_FILE}: it is not a story`);
   }
   // The card never holds `uuid.bin`: the story folder is named after it.
   entries.push({ name: "uuid.bin", data: uuidBytes(uuid) });
@@ -744,8 +798,11 @@ function luniiUnplan(name) {
  * A uuid on the list with no folder under `.content` is left out: the menu would show a
  * story the card cannot play. The card holds no title for any of them, so each is named
  * from `names`, the story lists the page fetched, when one has that uuid.
+ *
+ * Every story here uses the layout the Lunii app writes, so its origin is which list knows
+ * the uuid: the store's own, or the community list's.
  */
-export async function luniiStories(root, names = {}) {
+export async function luniiStories(root, names = {}, sources = {}) {
   const content = await existingFolder(root, LUNII_STORIES_DIR);
   if (content === null && (await existingFile(root, LUNII_INDEX_FILE)) === null) {
     throw new CardError(`${root.name} holds no ${LUNII_STORIES_DIR} folder and no ${LUNII_INDEX_FILE}: it is not a mounted Lunii`);
@@ -762,7 +819,14 @@ export async function luniiStories(root, names = {}) {
       continue;
     }
     const files = await cardFiles(folder);
-    entries.push({ uuid, folder: folder.name, title: names[uuid.toLowerCase()] || "", bytes: await cardSize(files) });
+    const listed = sources[uuid.toLowerCase()] ?? "";
+    entries.push({
+      uuid,
+      folder: folder.name,
+      title: names[uuid.toLowerCase()] || "",
+      bytes: await cardSize(files),
+      origin: listed === "community" ? "unofficial" : "lunii",
+    });
   }
   return entries;
 }

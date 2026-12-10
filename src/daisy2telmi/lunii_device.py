@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from . import mounts, story_names, tea
+from . import mounts, story_names, story_origin, tea
 from .mounts import mount_roots
 
 log = logging.getLogger(__name__)
@@ -81,6 +81,7 @@ class Story:
     folder: str
     bytes: int
     title: str = ""
+    origin: str = story_origin.UNKNOWN
 
     @property
     def name(self) -> str:
@@ -412,6 +413,9 @@ def stories(root: Path, language: str | None = None) -> list[Story]:
     A uuid on the list with no folder under `.content` is left out: the menu would show a
     story the card cannot play. The card holds no title for any of them, so each is named
     from the story lists this app fetched, when one has that uuid.
+
+    Every story here uses the layout the Lunii app writes, so the origin is which list
+    knows the uuid: the store's own, or the community list's.
     """
     known = story_names.names(language)
     entries: list[Story] = []
@@ -421,7 +425,9 @@ def stories(root: Path, language: str | None = None) -> list[Story]:
         except LuniiDeviceError:
             continue
         name = str(uuid)
-        entries.append(Story(name, folder.name, _size(folder), known.get(name.lower(), "")))
+        listed = story_names.source(name)
+        origin = story_origin.UNOFFICIAL if listed == "community" else story_origin.LUNII
+        entries.append(Story(name, folder.name, _size(folder), known.get(name.lower(), ""), origin))
     return entries
 
 

@@ -124,7 +124,14 @@ export async function refresh(fetchText = ask) {
     try {
       const found = await FETCHERS[source](fetchText);
       counts[source] = Object.keys(found).length;
-      Object.assign(names, found);
+      for (const [uuid, entry] of Object.entries(found)) {
+        const held = names[uuid];
+        const merged = { ...held, ...entry };
+        // A story the store sells stays the store's own even where the community list is
+        // the one whose title is shown.
+        merged.source = source === "official" ? "official" : held?.source || source;
+        names[uuid] = merged;
+      }
     } catch {
       counts[source] = 0;
     }
@@ -144,6 +151,13 @@ function stale() {
 /** Read both lists when this browser holds nothing, or holds a copy older than AGE. */
 export async function ensure(fetchText = ask) {
   return read(CACHE_KEY) === null || stale() ? refresh(fetchText) : null;
+}
+
+/** uuid -> which list names it: "official", "community", or nothing when neither has it. */
+export function sources() {
+  const out = {};
+  for (const [uuid, entry] of Object.entries(load())) out[uuid] = String(entry.source ?? "");
+  return out;
 }
 
 /** uuid -> title, in the language asked for wherever a store has one for it. */

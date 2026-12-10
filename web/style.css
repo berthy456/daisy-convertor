@@ -577,7 +577,7 @@ button:disabled {
 }
 
 /* The stories a card holds: a tick, its name, the id the card keeps it under, and the
-   room it takes. The head line shares the rows' four columns, its first left empty. */
+   room it takes. The head line shares the rows' five columns, its first left empty. */
 .stories-row {
   display: flex;
   flex-wrap: wrap;
@@ -589,7 +589,7 @@ button:disabled {
 .stories-head,
 .stories-list label {
   display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr) minmax(0, 20ch) auto;
+  grid-template-columns: 1.25rem minmax(0, 1fr) minmax(0, 14ch) minmax(0, 20ch) auto;
   gap: 0.5rem;
   align-items: center;
 }
@@ -623,7 +623,7 @@ button:disabled {
 }
 
 /* The id is read off the card, so it is written the way the card writes it. */
-.stories-list span:nth-child(3) {
+.stories-list span:nth-child(4) {
   font-family: var(--mono);
   font-size: 0.85rem;
 }

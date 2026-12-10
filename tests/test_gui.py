@@ -4273,11 +4273,11 @@ def _two_stories(machine: str) -> list:
     module = gui.CARD_DEVICES[machine]
     if machine == "flam":
         return [
-            module.Story("daaa7c6b-1111-2222-3333-444444444444", "L'épreuve du Flam", 1_048_576),
-            module.Story("9a36cccd-1111-2222-3333-444444444444", "", 900),
+            module.Story("daaa7c6b-1111-2222-3333-444444444444", "L'épreuve du Flam", 1_048_576, "converter"),
+            module.Story("9a36cccd-1111-2222-3333-444444444444", "", 900, "flam"),
         ]
     return [
-        module.Story("daaa7c6b-1111-2222-3333-444444444444", "DAAA7C6B", 1_048_576, "L'épreuve du Lunii"),
+        module.Story("daaa7c6b-1111-2222-3333-444444444444", "DAAA7C6B", 1_048_576, "L'épreuve du Lunii", "lunii"),
         module.Story("9a36cccd-1111-2222-3333-444444444444", "9A36CCCD", 900),
     ]
 
@@ -4333,8 +4333,15 @@ def test_the_stories_window_lists_each_story_the_card_holds(
     rows = page.rows.get_children()
     assert len(rows) == 2
     titled, nameless = _two_stories(machine)
-    assert page.rows.item(rows[0], "values") == ("☒", titled.title, titled.uuid, "1.0 MB")
-    assert page.rows.item(rows[1], "values") == ("☒", app.t("story_name_unknown"), nameless.uuid, "900 B")
+    origins = {"flam": ("origin_converter", "origin_flam"), "lunii": ("origin_lunii", "origin_unknown")}[machine]
+    assert page.rows.item(rows[0], "values") == ("☒", titled.title, app.t(origins[0]), titled.uuid, "1.0 MB")
+    assert page.rows.item(rows[1], "values") == (
+        "☒",
+        app.t("story_name_unknown"),
+        app.t(origins[1]),
+        nameless.uuid,
+        "900 B",
+    )
     assert page.space_line.cget("text") == app.t("stories_space").format(
         card=tmp_path / machine.upper(), size="4.0 MB"
     )
@@ -4850,6 +4857,7 @@ def test_the_stories_window_follows_the_language(app: gui.App, monkeypatch, tmp_
     app._relabel()
     assert page.window.title() == i18n.text("fr", "stories_list")
     assert page.rows.heading("name")["text"] == i18n.text("fr", "stories_name")
+    assert page.rows.heading("origin")["text"] == i18n.text("fr", "stories_origin")
     assert page.rows.heading("size")["text"] == i18n.text("fr", "stories_size")
     assert page.all_button.cget("text") == i18n.text("fr", "stories_all")
     assert page.save_button.cget("text") == i18n.text("fr", "stories_save")

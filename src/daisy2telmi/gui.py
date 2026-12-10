@@ -43,6 +43,7 @@ from . import (
     ombres,
     settings,
     story_names,
+    story_origin,
     story_reader,
     tts,
 )
@@ -5268,7 +5269,7 @@ class CardStories:
     their own, and the answers come back through the window's own queue.
     """
 
-    STORY_COLUMNS = ("pick", "name", "uuid", "size")
+    STORY_COLUMNS = ("pick", "name", "origin", "uuid", "size")
     TICK_COLUMN = "#1"
     SHOWN_ROWS = 10
 
@@ -5296,7 +5297,8 @@ class CardStories:
         )
         self._headings()
         self.rows.column("pick", width=34, stretch=False, anchor="center")
-        self.rows.column("name", width=200)
+        self.rows.column("name", width=190)
+        self.rows.column("origin", width=132, stretch=False)
         self.rows.column("uuid", width=306, stretch=False)
         self.rows.column("size", width=78, stretch=False, anchor="e")
         self.rows.grid(row=0, column=0, sticky="nsew")
@@ -5348,6 +5350,7 @@ class CardStories:
         app = self.app
         self.rows.heading("pick", text="")
         self.rows.heading("name", text=app.t("stories_name"))
+        self.rows.heading("origin", text=app.t("stories_origin"))
         self.rows.heading("uuid", text=app.t("stories_uuid"))
         self.rows.heading("size", text=app.t("stories_size"))
 
@@ -5370,6 +5373,7 @@ class CardStories:
                 values=(
                     self._mark(self.ticked[index]),
                     story.title or self.app.t("story_name_unknown"),
+                    self.app.t(story_origin.label(story.origin)),
                     story.uuid,
                     format_bytes(story.bytes),
                 ),

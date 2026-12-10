@@ -25,7 +25,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import aes, mounts, story_names
+from . import aes, mounts, story_names, story_origin
 from .mounts import mount_roots
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,12 @@ RESERVED = {"CON", "PRN", "AUX", "NUL"}
 EXCLUDED = ("uuid.bin", "_metadata.json", "_thumbnail.png", "bt")
 REQUIRED = ("uuid.bin", "info.plain", "main.lua", "version")
 UUID_LEN = 36
+# What each tool leaves in a story folder, used only to tell the three apart.
+GRAPH_FILE = "script/nodes.lsf"
+MAIN_FILE = "main.lsf"
+# The graph once `unpack` has it plain: a story folder without it was written by the store.
+OWN_GRAPH = "script/nodes.lua"
+LUNII_LAYOUT_FILES = frozenset({"li", "ni", "nm", "ri", "si"})
 
 
 class FlamDeviceError(RuntimeError):
@@ -64,11 +70,13 @@ class FlamDeviceError(RuntimeError):
 
 @dataclass(frozen=True)
 class Story:
-    """A story on the card: its folder name, the title its `info` carries, its size on disk."""
+    """A story on the card: its folder name, the title its `info` carries, its size on disk,
+    and which tool put it there (`origin`, see `story_origin`)."""
 
     uuid: str
     title: str
     bytes: int
+    origin: str = story_origin.UNKNOWN
 
     @property
     def name(self) -> str:
@@ -575,20 +583,46 @@ def stories(card: Path, language: str | None = None) -> list[Story]:
             title = _title(story_cipher(folder, device).decrypt((folder / INFO_FILE).read_bytes()))
         except (OSError, ValueError, FlamDeviceError):
             title = ""
-        entries.append(Story(uuid, title or known.get(uuid.lower(), ""), _size(folder)))
+        size, files = _scan(folder)
+        entries.append(
+            Story(
+                uuid,
+                title or known.get(uuid.lower(), ""),
+                size,
+                _origin(files, story_names.source(uuid)),
+            )
+        )
     return entries
 
 
-def _size(folder: Path) -> int:
-    """Every byte the story folder holds on the card, the card's own files included."""
+def _scan(folder: Path) -> tuple[int, set[str]]:
+    """Every byte the story folder holds on the card, and the paths it holds them under,
+    lowercase, as the folder's own relative paths."""
     total = 0
+    files: set[str] = set()
     for entry in folder.rglob("*"):
         try:
             if entry.is_file():
                 total += entry.stat().st_size
+                files.add(entry.relative_to(folder).as_posix().lower())
         except OSError:
             continue
-    return total
+    return total, files
+
+
+def _origin(files: set[str], listed: str) -> str:
+    """Which tool wrote this folder, from the files it left behind.
+
+    `listed` is which story list names the folder's uuid, when one does: a story in the
+    Lunii layout is the store's own unless only the community list carries it.
+    """
+    if GRAPH_FILE in files:
+        return story_origin.CONVERTER
+    if files & LUNII_LAYOUT_FILES:
+        return story_origin.UNOFFICIAL if listed == "community" else story_origin.LUNII
+    if MAIN_FILE in files:
+        return story_origin.FLAM
+    return story_origin.UNKNOWN
 
 
 def free_space(root: Path) -> int:

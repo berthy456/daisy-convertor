@@ -280,15 +280,12 @@ def cover_out() -> Path:
     return data_dir() / "covers"
 
 
-LANGUAGE_CHOSEN_SINCE = (1, 8, 5)
+def _chosen_against_machine(stored: dict) -> bool:
+    """Whether the file records the machine language the saved language was picked against.
 
-
-def _written_before(raw: object) -> bool:
-    """Whether the file says it was written by a version older than `LANGUAGE_CHOSEN_SINCE`.
-
-    A file that says nothing is the oldest kind there is."""
-    parts = tuple(int(part) for part in re.findall(r"\d+", str(raw or "")))
-    return parts < LANGUAGE_CHOSEN_SINCE
+    A `language_chosen` written by a version that did not record it was a comparison with
+    whatever the run had in its box, and every later save carried the flag on unanswered."""
+    return stored.get("language_machine") in LANGUAGES
 
 
 def load() -> dict:
@@ -313,11 +310,7 @@ def load() -> dict:
         if not options.get("frameless_chosen"):
             options["frameless"] = DEFAULTS["frameless"]
     if isinstance(stored, dict) and options["language_chosen"] and options["language"] == "en":
-        # Up to 1.8.4 the flag was written at the close of the Options page from a
-        # comparison with the machine's own language. A window left in English by a run
-        # that had not read the machine was pinned by that comparison, and stayed English
-        # on a machine that answers in another language.
-        if _written_before(stored.get("written_by")):
+        if not _chosen_against_machine(stored):
             options["language_chosen"] = False
     if not options.get("language_chosen"):
         # A language this file only guessed - written on another machine, or on this one
@@ -331,5 +324,10 @@ def save(options: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {key: options.get(key, DEFAULTS[key]) for key in DEFAULTS}
     payload["written_by"] = __version__
+    # Only a machine that actually answered gets recorded: one that left "en" because
+    # nothing answered would mark an unanswered English as a choice.
+    language, source = machine_language()
+    if source:
+        payload["language_machine"] = language
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path

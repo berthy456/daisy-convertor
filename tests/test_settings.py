@@ -42,31 +42,44 @@ def test_a_saved_language_beats_the_machine(tmp_path, monkeypatch) -> None:
     assert settings.load()["language"] == "tr"
 
 
-def _written_at(tmp_path, version: str) -> None:
-    """Say the file was written by `version`, whatever this run's own version is."""
+def _no_record(tmp_path) -> None:
+    """Take the record of the machine the saved language was picked against out of the file."""
     stored = json.loads(settings.config_path().read_text(encoding="utf-8"))
-    stored["written_by"] = version
+    stored.pop("language_machine", None)
     settings.config_path().write_text(json.dumps(stored), encoding="utf-8")
 
 
-def test_an_english_window_pinned_by_an_older_version_is_asked_again(tmp_path, monkeypatch) -> None:
-    """Up to 1.8.4 the Options page wrote `language_chosen` from a comparison with the
+def test_an_english_window_pinned_without_a_machine_record_is_asked_again(tmp_path, monkeypatch) -> None:
+    """Up to 1.8.6 the Options page wrote `language_chosen` from a comparison with the
     machine's own language, so a run that had not read the machine pinned English for
     every launch that followed, on a machine that answers in another language."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    settings.save(dict(settings.DEFAULTS, language="en", language_chosen=True))
-    _written_at(tmp_path, "1.8.4")
     _machine_language(monkeypatch, "fr_FR.UTF-8")
+    settings.save(dict(settings.DEFAULTS, language="en", language_chosen=True))
+    _no_record(tmp_path)
     assert settings.load()["language"] == "fr"
 
 
-def test_an_english_window_pinned_by_this_version_stays_pinned(tmp_path, monkeypatch) -> None:
-    """From 1.8.5 the flag is written only when the box moved, so a saved one is a choice."""
+def test_an_english_window_pinned_against_the_machine_stays_pinned(tmp_path, monkeypatch) -> None:
+    """The flag is written only when the box moved, and the file says what it moved away from."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    settings.save(dict(settings.DEFAULTS, language="en", language_chosen=True))
-    _written_at(tmp_path, "1.8.5")
     _machine_language(monkeypatch, "fr_FR.UTF-8")
+    settings.save(dict(settings.DEFAULTS, language="en", language_chosen=True))
+    assert json.loads(settings.config_path().read_text())["language_machine"] == "fr"
     assert settings.load()["language"] == "en"
+
+
+def test_a_machine_that_answered_nothing_records_no_choice(tmp_path, monkeypatch) -> None:
+    """An AppImage run with no language to read leaves no record, so the next launch asks."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(settings, "_locale_files", lambda: ())
+    for name in ("LC_ALL", "LC_MESSAGES", "LANGUAGE", "LANG"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(settings, "_apple_languages", lambda: "")
+    settings.save(dict(settings.DEFAULTS, language="en", language_chosen=True))
+    assert "language_machine" not in json.loads(settings.config_path().read_text())
+    _machine_language(monkeypatch, "fr_FR.UTF-8")
+    assert settings.load()["language"] == "fr"
 
 
 def test_a_language_the_window_only_guessed_is_guessed_again(tmp_path, monkeypatch) -> None:

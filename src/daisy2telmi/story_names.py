@@ -2,8 +2,9 @@
 
 A card names its stories by uuid. A Flam keeps a title in the ciphered `info` of a story
 this tool wrote, and nothing readable for the ones its own store put there; a Lunii keeps
-no title for any story. The two lists the Lunii and Flam stores answer with are fetched
-once and kept in a file of this app's own, so a card is named offline afterwards.
+no title for any story. The two lists the Lunii and Flam stores answer with are kept in a
+file of this app's own, so a card is named offline afterwards, and asked for again every
+three days.
 
 The official list is the one the Lunii app itself reads. It is served to a guest: a first
 call asks for a token, a second sends it. The community list is the file the Lunii.QT
@@ -29,6 +30,9 @@ COMMUNITY_URL = "https://raw.githubusercontent.com/o-daneel/Lunii.QT/master/res/
 TIMEOUT = 20
 CACHE_NAME = "story_names.json"
 SOURCES = ("official", "community")
+# The store adds stories and the community list is edited in the open, so a copy older than
+# this is asked for again the next time a card is read.
+AGE = 3 * 24 * 3600
 
 # The stores name their titles by their own locale codes. Each of this app's languages
 # gets the ones it can read, in the order it should take them.
@@ -106,9 +110,20 @@ def refresh() -> dict[str, int]:
     return counts
 
 
+def _stale() -> bool:
+    """Whether the copy held is older than AGE, or does not say when it was read."""
+    try:
+        written = datetime.fromisoformat(str(_saved().get("written") or ""))
+    except ValueError:
+        return True
+    if written.tzinfo is None:
+        written = written.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - written).total_seconds() > AGE
+
+
 def ensure() -> dict[str, int] | None:
-    """Fetch both lists the first time the app is run, and never again unless asked."""
-    if cache_path().is_file():
+    """Fetch both lists when nothing is held, or what is held is older than AGE."""
+    if cache_path().is_file() and not _stale():
         return None
     return refresh()
 

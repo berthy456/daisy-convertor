@@ -3,8 +3,8 @@
 //
 // A card names its stories by uuid. A Flam keeps a title in the ciphered `info` of a story
 // this tool wrote, and nothing readable for the ones its own store put there; a Lunii keeps
-// no title for any story. The two lists the stores answer with are fetched once and kept in
-// this browser, so a card is named offline afterwards.
+// no title for any story. The two lists the stores answer with are kept in this browser, so
+// a card is named offline afterwards, and asked for again every three days.
 //
 // Both stores answer a browser as openly as they answer the Lunii app: each sends
 // `access-control-allow-origin: *`, and the packs call preflights the two extra headers
@@ -15,6 +15,10 @@ const OFFICIAL_URL = "https://server-data-prod.lunii.com/v2/packs";
 const COMMUNITY_URL = "https://raw.githubusercontent.com/o-daneel/Lunii.QT/master/res/unofficial.json";
 const CACHE_KEY = "daisy2telmi.story_names";
 export const SOURCES = ["official", "community"];
+// The store adds stories and the community list is edited in the open, so a copy older than
+// this is asked for again the next time a card is read. Each visitor's own browser asks the
+// two stores itself, so this is one request per visitor, not one per page.
+const AGE = 3 * 24 * 3600 * 1000;
 
 // The stores name their titles by their own locale codes. Each of this page's languages
 // gets the ones it can read, in the order it should take them.
@@ -131,9 +135,15 @@ export async function refresh(fetchText = ask) {
   return counts;
 }
 
-/** Read both lists the first time they are asked for, and never again unless asked. */
+/** Whether this browser's copy is older than AGE, or does not say when it was read. */
+function stale() {
+  const written = Date.parse(String(saved().written ?? ""));
+  return Number.isNaN(written) || Date.now() - written > AGE;
+}
+
+/** Read both lists when this browser holds nothing, or holds a copy older than AGE. */
 export async function ensure(fetchText = ask) {
-  return read(CACHE_KEY) === null ? refresh(fetchText) : null;
+  return read(CACHE_KEY) === null || stale() ? refresh(fetchText) : null;
 }
 
 /** uuid -> title, in the language asked for wherever a store has one for it. */

@@ -64,6 +64,14 @@ function clear() {
   held.clear();
 }
 
+/** Rewrites the copy this browser holds as if it had been read `days` ago. */
+function age(days) {
+  const key = [...held.keys()][0];
+  const copy = JSON.parse(held.get(key));
+  copy.written = new Date(Date.now() - days * 24 * 3600 * 1000).toISOString();
+  held.set(key, JSON.stringify(copy));
+}
+
 test("the official list is read with the guest token it hands back", async () => {
   clear();
   const { asked, fetchText } = stores();
@@ -144,6 +152,23 @@ test("the lists are read once, and only when the browser holds nothing", async (
   assert.equal(again.asked.length, 0);
   // Asked for, they are read again even when they are already held.
   assert.deepEqual((await refresh(stores().fetchText)).official, 3);
+});
+
+test("a copy read less than three days ago is kept", async () => {
+  clear();
+  assert.deepEqual(await ensure(stores().fetchText), { official: 3, community: 2 });
+  age(2);
+  const again = stores();
+  assert.equal(await ensure(again.fetchText), null);
+  assert.equal(again.asked.length, 0);
+});
+
+test("a copy more than three days old is read again", async () => {
+  clear();
+  await ensure(stores().fetchText);
+  age(4);
+  assert.deepEqual(await ensure(stores().fetchText), { official: 3, community: 2 });
+  assert.equal(count()[0], 4);
 });
 
 test("the stamp says when the lists were last read", async () => {

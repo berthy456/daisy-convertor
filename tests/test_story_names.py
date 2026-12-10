@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -87,6 +87,26 @@ def test_a_story_no_list_names_has_no_title(cache_dir, lists) -> None:
 def test_ensure_fetches_once_and_never_again(cache_dir, lists) -> None:
     assert story_names.ensure() == {"official": 2, "community": 1}
     assert story_names.ensure() is None
+
+
+def _aged(cache_dir, seconds: int) -> None:
+    """Rewrites the cache as if it had been written `seconds` ago."""
+    saved = json.loads(story_names.cache_path().read_text(encoding="utf-8"))
+    when = datetime.now(timezone.utc) - timedelta(seconds=seconds)
+    saved["written"] = when.isoformat(timespec="seconds")
+    story_names.cache_path().write_text(json.dumps(saved), encoding="utf-8")
+
+
+def test_a_copy_younger_than_three_days_is_kept(cache_dir, lists) -> None:
+    story_names.refresh()
+    _aged(cache_dir, story_names.AGE - 60)
+    assert story_names.ensure() is None
+
+
+def test_a_copy_older_than_three_days_is_asked_again(cache_dir, lists) -> None:
+    story_names.refresh()
+    _aged(cache_dir, story_names.AGE + 60)
+    assert story_names.ensure() == {"official": 2, "community": 1}
 
 
 def test_ensure_asks_again_when_no_list_answered(cache_dir, monkeypatch) -> None:

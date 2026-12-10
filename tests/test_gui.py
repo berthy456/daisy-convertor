@@ -4646,6 +4646,11 @@ def test_a_pack_the_card_can_take_goes_onto_it(
     assert len(page.rows.get_children()) == 2, "the list was read again off the card"
 
 
+def _dropped(*paths: Path) -> types.SimpleNamespace:
+    """A tkdnd drop event: the list arrives as braced paths separated by spaces."""
+    return types.SimpleNamespace(data=" ".join("{" + str(path) + "}" for path in paths))
+
+
 def _blocked(release: threading.Event):
     """A card that answers only when the test lets it, so the job can be looked at."""
 
@@ -4745,6 +4750,85 @@ def test_the_journal_names_every_pack_the_card_copy_wrote(
     for story in _two_stories(machine):
         assert app.t("stories_saved_one").format(pack=f"{story.uuid[:8]}.pk") in shown
     assert app.t("stories_saved").format(n=2, path=tmp_path / "backup") in shown
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_pack_dropped_on_the_list_goes_onto_the_card(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    if gui.DND_FILES is None:
+        pytest.skip("tkinterdnd2 not installed")
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    pack = _card_pack(tmp_path / f"story.{machine}.pk", machine)
+    sent: list[Path] = []
+    monkeypatch.setattr(module, "install", lambda p, _device, _card: sent.append(p) or Path("SENT"))
+    monkeypatch.setattr(module, "read_mdf" if machine == "flam" else "read_md", lambda _path: "KEYS")
+
+    page._on_drop(_dropped(pack))
+    _settled(app, page.send_button)
+    assert sent == [pack], "the drop sends the pack the button would have sent"
+    assert app.t("stories_sent").format(name="SENT") in app.log_view.get("1.0", "end")
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_several_packs_dropped_at_once_go_onto_the_card_one_after_the_other(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    if gui.DND_FILES is None:
+        pytest.skip("tkinterdnd2 not installed")
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    first = _card_pack(tmp_path / f"a.{machine}.pk", machine)
+    second = _card_pack(tmp_path / f"b.{machine}.pk", machine)
+    installs: list[str] = []
+
+    def install(pack: Path, _device, _card) -> Path:
+        installs.append(pack.name)
+        return Path(f"SENT{len(installs)}")
+
+    monkeypatch.setattr(module, "install", install)
+    monkeypatch.setattr(module, "read_mdf" if machine == "flam" else "read_md", lambda _path: "KEYS")
+
+    page._on_drop(_dropped(first, second))
+    _settled(app, page.send_button)
+    assert installs == [first.name, second.name]
+    shown = app.log_view.get("1.0", "end")
+    assert app.t("stories_sent").format(name="SENT1") in shown
+    assert app.t("stories_sent").format(name="SENT2") in shown
+    assert page.space_line.cget("text") == app.t("stories_sent_many").format(n=2)
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_pack_dropped_on_the_wrong_card_is_refused(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    if gui.DND_FILES is None:
+        pytest.skip("tkinterdnd2 not installed")
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    other = "lunii" if machine == "flam" else "flam"
+    pack = _card_pack(tmp_path / f"story.{other}.pk", other)
+    sent: list[Path] = []
+    monkeypatch.setattr(module, "install", lambda p, _device, _card: sent.append(p) or Path("SENT"))
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, _body: False)
+
+    page._on_drop(_dropped(pack))
+    assert sent == [], "the card was never written to"
+    refused = app.t("stories_wrong_format").format(pack=pack.name, machine=app.t(f"machine_{machine}"))
+    assert f"ERROR: {refused}" in app.log_view.get("1.0", "end")
+    assert page.space_line.cget("text") == refused
+
+
+def test_the_stories_window_takes_a_dropped_pack_and_says_so(app: gui.App, monkeypatch, tmp_path) -> None:
+    if gui.DND_FILES is None:
+        pytest.skip("tkinterdnd2 not installed")
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    assert page.window.tk.call("bind", page.window._w, "<<Drop>>"), "the window listens for a drop"
+    assert page.drop_line.cget("text") == app.t("stories_drop")
+    app.language_var.set("fr")
+    app._relabel()
+    assert page.drop_line.cget("text") == i18n.text("fr", "stories_drop")
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])

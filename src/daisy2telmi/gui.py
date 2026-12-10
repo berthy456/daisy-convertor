@@ -5327,12 +5327,21 @@ class CardStories:
         self.progress = Wheel(footer, max(WORK_WHEEL, self.send_button.winfo_reqheight()))
         self.progress.grid(row=1, column=4, padx=(12, 0), pady=(6, 0))
 
+        self.drop_line = None
+        if DND_FILES:
+            self.drop_line = ttk.Label(footer, text=app.t("stories_drop"), wraplength=REPORT_WIDTH)
+            self.drop_line.grid(row=2, column=0, columnspan=5, sticky="w", pady=(6, 0))
+            self.window.drop_target_register(DND_FILES)
+            self.window.dnd_bind("<<Drop>>", self._on_drop)
+
         self.window.after(200, self._drain)
         self.refresh()
 
     def relabel(self) -> None:
         self.window.title(self.app.t("stories_list"))
         self._headings()
+        if self.drop_line is not None:
+            self.drop_line.configure(text=self.app.t("stories_drop"))
         self.refresh()
 
     def _headings(self) -> None:
@@ -5457,18 +5466,39 @@ class CardStories:
         if not self._card_ready():
             return
         path = self.app._browse("stories_send", "", "file", first=("input_dir",))
-        if not path:
+        if path:
+            self._send_pack(Path(path))
+
+    def _on_drop(self, event) -> None:
+        """A pack dropped on the list goes onto the card the way the button sends one.
+        Several are sent one after the other; one this card cannot take is refused the
+        same way, and offered to the jobs list only when it is the only thing dropped."""
+        if not self._card_ready():
             return
-        pack = Path(path)
+        dropped = [Path(text) for text in self.window.tk.splitlist(event.data)]
+        accepted = [pack for pack in dropped if self.module.is_pack(pack)]
+        for pack in dropped:
+            if pack not in accepted:
+                self._refused(pack)
+        if not accepted:
+            if len(dropped) == 1:
+                self._offer_job(dropped[0])
+            return
+        self._start(lambda: self._install(accepted))
+
+    def _send_pack(self, pack: Path) -> None:
         if not self.module.is_pack(pack):
-            refused = self.app.t("stories_wrong_format").format(
-                pack=pack.name, machine=self.app.t(f"machine_{self.machine}")
-            )
-            self.app._append(f"ERROR: {refused}")
-            self._foot(refused, ALERT)
+            self._refused(pack)
             self._offer_job(pack)
             return
         self._start(lambda: self._install([pack]))
+
+    def _refused(self, pack: Path) -> None:
+        refused = self.app.t("stories_wrong_format").format(
+            pack=pack.name, machine=self.app.t(f"machine_{self.machine}")
+        )
+        self.app._append(f"ERROR: {refused}")
+        self._foot(refused, ALERT)
 
     def _offer_job(self, pack: Path) -> None:
         """A story written for another card is a story to convert, so the refused file is

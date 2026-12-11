@@ -115,10 +115,10 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
     assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == [
         "titre_chapitre.lif",
         None,
-        "titre_chapitre.lif",
-        "titre_chapitre.lif",
+        "A01_list_ch1.lif",
+        "A01_list_ch2.lif",
         "fin.lif",
-    ], "each part keeps the picture the store drew the chapter title over"
+    ], "a chapter reached from an option keeps the picture that option was shown with"
     assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
         "titre_A01.mp3",
         None,
@@ -131,6 +131,19 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
     assert [item.name for item in book.inventory] == [mini.ITEM_TITLE]
     assert book.front_matter[0].src.name == "title_card.mp3", "the store's own spoken title"
     assert book.cover is not None and book.cover.name == "title_card.lif", "the picture its title screen shows"
+
+
+def test_the_picture_a_choice_option_carries_becomes_the_chapter_it_offers(story: Path) -> None:
+    """The store drew a picture for each option; the chapter that option offers keeps it."""
+    with detector.open_pack(story) as pack:
+        book = story_reader.read_story(pack)
+
+    assert book.chapters[1].next == (2, 3)
+    assert [chapter.image.name for chapter in book.chapters[2:4]] == ["A01_list_ch1.lif", "A01_list_ch2.lif"]
+    assert [chapter.card_audio.name for chapter in book.chapters[2:4]] == [
+        "titre_A02.mp3",
+        "titre_A03.mp3",
+    ], "the chapter is still announced by its own title"
 
 
 def test_the_cover_a_story_names_in_its_own_scripts_is_read_whatever_it_is_called(tmp_path: Path) -> None:

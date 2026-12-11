@@ -501,6 +501,7 @@ def _card_pictures(
     order: list[tuple[str, dict]],
     lands: Callable[[object], list[tuple[str, dict, int]]],
     drawn: bool,
+    opening: str | None = None,
 ) -> dict[str, Path]:
     """Each part's picture, taken from the card the player reaches it from.
 
@@ -508,18 +509,37 @@ def _card_pictures(
     showing it, so the card is where the pack keeps the part's illustration. Only the
     card a part is landed on from counts: the story's own cover sits further up the
     graph, and every part would take that one picture.
+
+    The chain is followed past a card to the part it introduces, and past an option to
+    the part it leads to. A choice option carries the illustration of the part it was
+    offered for, and it is walked before the card it leads on to, so it is the one that
+    reaches the part: the card's own picture is the same for every part of the story.
+    The screen the story opens on is left out — its picture is the cover, which sits
+    above every part rather than on the way to one of them.
     """
     parts = {key for key, _ in _story_stages(order)}
     found: dict[str, Path] = {}
+
+    def landed(move: object, walked: set[str]) -> list[str]:
+        reached: list[str] = []
+        for key, stage, _ in lands(move):
+            if key in walked:
+                continue
+            walked.add(key)
+            if key in parts:
+                reached.append(key)
+            else:
+                reached += landed(stage.get("ok") or stage.get("okTransition"), walked)
+        return reached
+
     for key, stage in order:
-        if key in parts:
+        if key in parts or key == opening:
             continue
         picture = _stage_picture(root, folder, key, stage, drawn)
         if picture is None:
             continue
-        for part, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
-            if part in parts:
-                found.setdefault(part, picture)
+        for part in landed(stage.get("ok") or stage.get("okTransition"), {key}):
+            found.setdefault(part, picture)
     return found
 
 
@@ -622,8 +642,9 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
     targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, opening), lands, opening))
     stages = _story_stages(order)
     listed = [title for title in _LISTED_PART.findall(story.get("description") or "")]
-    cards = _card_pictures(root, "assets", order, lands, True)
-    sounds = _card_audio(root, "assets", order, lands, (cover or {}).get("uuid"))
+    opening = (cover or {}).get("uuid")
+    cards = _card_pictures(root, "assets", order, lands, True, opening)
+    sounds = _card_audio(root, "assets", order, lands, opening)
     parts: list[_Part] = []
     for index, (key, stage) in enumerate(stages):
         name = _text(stage.get("name")) or ""

@@ -13,8 +13,9 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
-from daisy2telmi import cli, i18n, images, jobs, ombres, settings, tts
+from daisy2telmi import cli, i18n, images, jobs, lif, ombres, settings, tts
 from daisy2telmi.cli import main
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -143,6 +144,29 @@ def test_every_picture_the_pack_carries_is_redrawn_once(monkeypatch, tmp_path) -
     ]
     # The pack's own picture is an input: it is never overwritten.
     assert source.read_bytes() == b"original"
+
+
+def test_a_scene_the_store_shipped_as_a_lif_is_decoded_before_the_models(monkeypatch, tmp_path) -> None:
+    """The store's own pictures are `.lif`, which the cover pipeline cannot open."""
+    asked: list[list[tuple[Path, Path]]] = []
+
+    def draw(pairs, values=None):
+        for source, dest in pairs:
+            assert source.suffix == ".png", "the models are handed a picture they can open"
+            dest.write_bytes(b"png")
+        asked.append(pairs)
+        return [dest for _, dest in pairs]
+
+    monkeypatch.setattr(ombres, "make_covers", draw)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    scene = tmp_path / "s0.lif"
+    scene.write_bytes(lif.encode(Image.new("RGBA", (8, 8), (26, 30, 42, 255))))
+
+    restyled = ombres.restyle(book(scene), scratch)
+
+    assert asked[0][0][0] == scratch / "lif0.png"
+    assert restyled.chapters[0].image == scratch / f"scene0{ombres.SUFFIX}.png"
 
 
 def test_a_second_cover_is_asked_of_the_pipeline_a_different_way() -> None:

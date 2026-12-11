@@ -1051,7 +1051,7 @@ def _picture_size(path: Path) -> tuple[int, int]:
         raise ImageError(f"could not read {path.name}: {exc}") from exc
 
 
-def _lif_png(source: Path, scratch: Path, name: str) -> Path:
+def lif_png(source: Path, scratch: Path, name: str) -> Path:
     """A `.lif` as a PNG, which is the only one of these ffmpeg can open."""
     if source.suffix.lower() != ".lif":
         return source
@@ -1124,7 +1124,7 @@ def write_cover(
         base = scratch / "base.png"
         square = scratch / "square.png"
         card_base = scratch / "card.png"
-        front = _lif_png(front, scratch, "front")
+        front = lif_png(front, scratch, "front")
 
         def framed(path: Path, size: tuple[int, int], own: bool) -> dict | None:
             """`view`, with the fill the picture's own origin asks for.
@@ -1171,7 +1171,7 @@ def write_cover(
             if own[index] is not None:
                 ground = cut.get(own[index])
                 if ground is None:
-                    picture = _lif_png(own[index], scratch, f"lif{len(cut)}")
+                    picture = lif_png(own[index], scratch, f"lif{len(cut)}")
                     ground = scratch / f"ground{len(cut)}.png"
                     _crop(
                         ffmpeg, picture, scene, ground, crop, framed(picture, scene, True), band, contrast, luminosity

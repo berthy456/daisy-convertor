@@ -379,7 +379,12 @@ def restyle(book: Book, folder: Path, values: dict | None = None) -> Book:
     if not drawn:
         log.info("no picture of its own to redraw: every card reuses the cover")
         return book
-    pairs = list(drawn.items())
+    # The pipeline opens picture files, and a `.lif` is not one it can open: a story the
+    # store sold ships every scene as one, so each is decoded to a PNG before it is asked for.
+    pairs = [
+        (images.lif_png(source, folder, f"lif{index}"), dest)
+        for index, (source, dest) in enumerate(drawn.items())
+    ]
     log.info("%s: redrawing the %d picture(s) the story carries", LABEL, len(pairs))
     make_covers(pairs, values)
     return replace(

@@ -11,6 +11,7 @@ Builds made before a release: from runs of the `build` workflow, or built on thi
 | `beta15` | `e44b374` | built on this machine |
 | `beta16` | `bf9867f` | built on this machine |
 | `beta17` | `a3501a2` | built on this machine |
+| `beta18` | `1dbcc13` | AppImage built on this machine; the other two from [48672131440](https://github.com/berthy456/daisy-convertor/actions/runs/48672131440) |
 
 | File in `beta10` | Size |
 | :--- | :--- |

@@ -2687,6 +2687,9 @@ class App:
         self._cover_asked = "pack"
         if not typed:
             self._spin_on()
+        # A pack is read whole before the window can letter its card, and a big one takes
+        # long enough that the window looked like it had stopped answering.
+        self.progress.start(12)
         threading.Thread(
             target=self._cover_lookup,
             args=(pack, self._cover_job, self._cover_dest(self._cover_job), typed),
@@ -4759,6 +4762,9 @@ class App:
         if job != self._cover_job:
             return
         self._spin_off()
+        if not self._running:
+            # A conversion already using the wheel keeps it: the pack read is not its owner.
+            self.progress.stop()
         self._show_original_tools()
         asked = self._cover_asked
         if asked == "pack":
@@ -5296,6 +5302,8 @@ class CardStories:
         self.mount: Path | None = None
         self.stories: list = []
         self.ticked: list[bool] = []
+        self._reading = False
+        self._held: tuple[str, str] | None = None
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.window = tk.Toplevel(app.root)
         self.window.title(app.t("stories_list"))
@@ -5370,20 +5378,44 @@ class CardStories:
         self.rows.heading("uuid", text=app.t("stories_uuid"))
         self.rows.heading("size", text=app.t("stories_size"))
 
-    def refresh(self) -> None:
-        """Read the card again: what it holds is the list, and nothing else is."""
+    def refresh(self, answer: tuple[str, str] | None = None) -> None:
+        """Read the card again: what it holds is the list, and nothing else is.
+
+        The read walks every story folder on a slow disk and names each one, so it runs on
+        the window's worker thread with the wheel turning. A window that went still while
+        it read looked like a window that had stopped answering.
+
+        `answer` is what the line under the list must still say once the read comes back.
+        A job's report is the line the user is looking at; the space line the read brings
+        would only push it away a moment after it appeared.
+        """
+        if self._reading:
+            return
+        self._held = answer
         self.mount = self.app._card_for(self.machine)
         self.stories = []
-        unread = ""
-        if self.mount is not None:
-            try:
-                self.stories = self.module.stories(self.mount, self.app.language_var.get())
-            except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
-                unread = str(exc)
-        self.ticked = [True] * len(self.stories)
-        self.all_var.set(bool(self.stories))
+        self.ticked = []
+        self.all_var.set(False)
         self.rows.delete(*self.rows.get_children())
-        for index, story in enumerate(self.stories):
+        if self.mount is None:
+            self._foot(self.app.t(f"{self.machine}_not_mounted"), ALERT)
+            return
+        mount, language = self.mount, self.app.language_var.get()
+        self._reading = True
+        self._start(lambda: self._read(mount, language))
+
+    def _read(self, mount: Path, language: str) -> tuple:
+        try:
+            return ("listed", self.module.stories(mount, language), "")
+        except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
+            return ("listed", [], str(exc))
+
+    def _listed(self, stories: list, unread: str) -> None:
+        self._reading = False
+        self.stories = stories
+        self.ticked = [True] * len(stories)
+        self.all_var.set(bool(stories))
+        for index, story in enumerate(stories):
             self.rows.insert(
                 "", "end", iid=str(index),
                 values=(
@@ -5394,11 +5426,11 @@ class CardStories:
                     format_bytes(story.bytes),
                 ),
             )
-        if self.mount is None:
-            self._foot(self.app.t(f"{self.machine}_not_mounted"), ALERT)
-        elif unread:
+        if unread:
             self._foot(unread, ALERT)
-        elif not self.stories:
+        elif self._held is not None:
+            self._foot(*self._held)
+        elif not stories:
             self._foot(self.app.t("stories_empty").format(machine=self.app.t(f"machine_{self.machine}")), ALERT)
         else:
             self._foot(
@@ -5621,10 +5653,12 @@ class CardStories:
             self.progress.stop()
             if item[0] == "error":
                 self.app._append(f"ERROR: {item[1]}")
-                self.refresh()
-                self._foot(str(item[1]), ALERT)
+                self.refresh((str(item[1]), ALERT))
                 continue
             result = item[1]
+            if result[0] == "listed":
+                self._listed(result[1], result[2])
+                continue
             if result[0] == "sent":
                 folders = result[1]
                 answer = (
@@ -5632,19 +5666,18 @@ class CardStories:
                     if len(folders) == 1
                     else self.app.t("stories_sent_many").format(n=len(folders))
                 )
-                self.refresh()
-                self._foot(answer, INK)
+                self.refresh((answer, INK))
                 continue
             _, written, dest, failed = result
             for line in failed:
                 self.app._append(f"ERROR: {line}")
             answer = self.app.t("stories_saved").format(n=written, path=dest)
             self.app._append(answer)
-            self.refresh()
             # The line under the list is the only answer this window shows, and it is the
             # one the user is looking at: the report it also writes lands in the main
-            # window, behind this one.
-            self._foot(failed[0] if failed else answer, ALERT if failed else INK)
+            # window, behind this one. It is handed to the re-read for the same reason -
+            # the space line that read brings must not replace it.
+            self.refresh((failed[0] if failed else answer, ALERT if failed else INK))
         self.window.after(200, self._drain)
 
 

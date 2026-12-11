@@ -770,10 +770,14 @@ def test_a_search_the_user_asked_replaces_the_cover_the_app_had_found(app: gui.A
     assert Path(app.cover_var.get()).read_bytes().startswith(b"\xff\xd8\xff")
 
 
-def _story_lookup(app: gui.App, tmp_path: Path, monkeypatch, player: str, found: Path | None) -> tuple[Path, list[str]]:
+def _story_lookup(
+    app: gui.App, tmp_path: Path, monkeypatch, player: str, found: Path | None, block: threading.Event | None = None
+) -> tuple[Path, list[str]]:
     """Ask the window for the cover of a story pack that carries one of its own.
 
     Returns the cover the pack carries and the titles the catalogues were asked for.
+    With `block`, the pack is held on the worker thread until the event is set and
+    nothing is waited for here, so the caller can watch the window while it reads.
     """
     cover = tmp_path / "story" / "cover.png"
     cover.parent.mkdir()
@@ -790,19 +794,44 @@ def _story_lookup(app: gui.App, tmp_path: Path, monkeypatch, player: str, found:
         chapters=(Chapter(title="Un", segments=(AudioSegment(src=cover.parent / "s0.mp3"),)),),
         language="fr",
     )
+    def read(_pack, _level):
+        if block is not None:
+            block.wait(10)
+        return book
+
     monkeypatch.setattr(gui, "open_pack", lambda _path: contextlib.nullcontext(pack))
-    monkeypatch.setattr(gui, "extract", lambda _pack, _level: book)
+    monkeypatch.setattr(gui, "extract", read)
     monkeypatch.setattr(gui.story_reader, "player_of", lambda _pack: player)
     monkeypatch.setattr(covers, "find", find)
     (tmp_path / "story.zip").write_bytes(b"PK")
     app.pack_var.set(str(tmp_path / "story.zip"))
     app._find_cover()
+    if block is not None:
+        return cover, asked
     for _ in range(100):
         app._drain()
         if app.cover_var.get():
             break
         time.sleep(0.05)
     return cover, asked
+
+
+def test_the_wheel_turns_while_a_pack_is_read(app: gui.App, tmp_path: Path, monkeypatch) -> None:
+    """A pack is read whole before its card can be lettered, and a big one takes long
+    enough that a window with a wheel standing still read as one that had stopped."""
+    release = threading.Event()
+    _story_lookup(app, tmp_path, monkeypatch, "telmi", None, block=release)
+
+    assert app.progress.turning, "the wheel turns while the pack is being read"
+
+    release.set()
+    for _ in range(200):
+        app._drain()
+        if app.cover_var.get():
+            break
+        time.sleep(0.05)
+    assert app.cover_var.get(), "the picture the pack carries arrives when the read is done"
+    assert not app.progress.turning, "and the wheel stops with it"
 
 
 def test_a_story_takes_its_own_cover_without_asking_the_catalogues(app: gui.App, tmp_path: Path, monkeypatch) -> None:
@@ -4313,8 +4342,19 @@ def _stories_window(app: gui.App, monkeypatch, tmp_path, machine: str, stories: 
     app.format_var.set(machine)
     app._show_formats()
     app._open_stories()
-    app.root.update()
-    return app.stories_windows[machine]
+    page = app.stories_windows[machine]
+    _listed(page)
+    return page
+
+
+def _listed(page) -> None:
+    """Wait for the card read the window started on its own thread to come back."""
+    for _ in range(200):
+        page._drain()
+        if not page._reading:
+            return
+        time.sleep(0.05)
+    raise AssertionError("the card never answered with its list")
 
 
 def _card_pack(path: Path, machine: str) -> Path:
@@ -4362,6 +4402,7 @@ def test_the_stories_window_lists_each_story_the_card_holds(
     assert str(page.space_line.cget("foreground")) == gui.INK
 
     app._open_stories()
+    _listed(page)
     assert len(page.rows.get_children()) == 2, "opening it twice does not draw the list twice"
     assert page.window.winfo_viewable()
 
@@ -4384,6 +4425,7 @@ def test_the_stories_window_says_why_it_holds_no_line(app: gui.App, monkeypatch,
     monkeypatch.setattr(module, "find_mounts", lambda: [card])
     monkeypatch.setattr(module, "stories", lambda _root, _language=None: [])
     page.refresh()
+    _listed(page)
     assert page.space_line.cget("text") == app.t("stories_empty").format(machine=app.t(f"machine_{machine}"))
     assert str(page.space_line.cget("foreground")) == gui.ALERT
 
@@ -4393,6 +4435,7 @@ def test_the_stories_window_says_why_it_holds_no_line(app: gui.App, monkeypatch,
         lambda _root, _language=None: (_ for _ in ()).throw(_device_error(machine)("no keys here")),
     )
     page.refresh()
+    _listed(page)
     assert page.space_line.cget("text") == "no keys here"
 
 
@@ -4709,6 +4752,34 @@ def test_the_wheel_turns_while_the_card_is_worked_on(
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_wheel_turns_while_the_card_list_is_read(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """The list is the card read whole: every story folder walked, each one named."""
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    assert not page.progress.turning, "an idle window has a wheel standing still"
+
+    release = threading.Event()
+    stories = _two_stories(machine)
+
+    def slow(*_args):
+        release.wait(10)
+        return stories
+
+    monkeypatch.setattr(module, "stories", slow)
+
+    page.refresh()
+    assert page.progress.turning, "the wheel turns while the card is being read"
+    assert page.save_button.instate(["disabled"])
+
+    release.set()
+    _listed(page)
+    assert not page.progress.turning, "and it stops when the list is there"
+    assert len(page.rows.get_children()) == 2
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
 def test_the_line_under_the_list_names_the_story_being_saved(
     app: gui.App, monkeypatch, tmp_path, machine: str
 ) -> None:
@@ -4869,6 +4940,7 @@ def test_the_stories_window_follows_the_language(app: gui.App, monkeypatch, tmp_
     page = _stories_window(app, monkeypatch, tmp_path, "flam")
     app.language_var.set("fr")
     app._relabel()
+    _listed(page)
     assert page.window.title() == i18n.text("fr", "stories_list")
     assert page.rows.heading("name")["text"] == i18n.text("fr", "stories_name")
     assert page.rows.heading("origin")["text"] == i18n.text("fr", "stories_origin")
@@ -4907,6 +4979,7 @@ def test_the_stories_list_asks_the_card_for_the_window_language(app: gui.App, mo
     monkeypatch.setattr(gui.CARD_DEVICES["flam"], "stories", stories)
     app.language_var.set("fr")
     page.refresh()
+    _listed(page)
     assert asked == ["fr"]
 
 
@@ -4926,9 +4999,11 @@ def test_the_story_names_follow_the_window_language(app: gui.App, monkeypatch, t
     )
 
     page.refresh()
+    _listed(page)
     assert page.rows.item(page.rows.get_children()[0], "values")[1] == "Treasure"
     app.language_var.set("fr")
     page.relabel()
+    _listed(page)
     assert page.rows.item(page.rows.get_children()[0], "values")[1] == "Le trésor"
     assert page.rows.item(page.rows.get_children()[1], "values")[1] == app.t("story_name_unknown")
 

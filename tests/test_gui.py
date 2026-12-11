@@ -994,6 +994,20 @@ def test_keeping_the_cover_puts_the_pack_s_own_picture_back_in_the_box(
     assert app._own_cover == taken
 
 
+def test_keeping_the_pack_pictures_and_redrawing_them_are_one_choice(app: gui.App) -> None:
+    """The run is given one ask: both together is a contradiction the converter refuses."""
+    app.options["cover_scenes"] = True
+    app.cover_original_var.set(True)
+    app._pick_cover_original()
+    assert app.options["cover_scenes"] is False, "keeping what the pack carries gives the redraw up"
+
+    app.options["cover_scenes"] = True
+    app.cover_original_var.set(False)
+    app._one_cover_ask()
+    assert app.cover_original_var.get() is False, "asking for redrawn pictures gives the keeping up"
+    assert app.options["cover_original"] is False
+
+
 def test_keeping_the_cover_leaves_the_frame_knobs_live(
     app: gui.App, tmp_path: Path, monkeypatch
 ) -> None:
@@ -6954,8 +6968,8 @@ def test_a_kept_job_runs_with_the_cover_choices_it_was_kept_with(app: gui.App, t
     app._add_job()
 
     seen = _ran_batch(app, monkeypatch)
-    assert seen[0]["cover_scenes"] is True
     assert seen[0]["cover_original"] is True, "the cover the job was kept to keep is kept"
+    assert seen[0]["cover_scenes"] is False, "keeping the pack's own pictures gives the redraw up"
     assert seen[0]["cover_audio_original"] is True
 
 

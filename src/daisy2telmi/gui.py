@@ -3410,8 +3410,20 @@ class App:
         self._crop_cover = None
         self._show_crop()
 
-    def _pick_cover_original(self) -> None:
+    def _one_cover_ask(self) -> None:
+        """Keeping the pictures the pack carries and redrawing them are one choice, not two.
+
+        The run is given one ask: `--cover-original` and `--cover-scenes` together is a
+        contradiction it refuses, so whichever tick was last moved wins the other away.
+        """
+        if self.cover_original_var.get():
+            self.options["cover_scenes"] = False
+        elif self.options["cover_scenes"]:
+            self.cover_original_var.set(False)
         self.options["cover_original"] = self.cover_original_var.get()
+
+    def _pick_cover_original(self) -> None:
+        self._one_cover_ask()
         settings.save(self.options)
         if self.cover_original_var.get() and self._own_pack_cover is not None:
             # The box has to show the picture the run will use, so a cover the services
@@ -4227,6 +4239,7 @@ class App:
             return
         source, cover = picked
         given, found = self._cover_request(cover)
+        self._one_cover_ask()
         job = jobs.Job(
             pack=source,
             out=self._out_dir(),
@@ -4290,6 +4303,7 @@ class App:
         self.captions_upper_var.set(job.captions_upper)
         self.options["cover_scenes"] = job.cover_scenes
         self.cover_original_var.set(job.cover_original)
+        self._one_cover_ask()
         self.cover_audio_original_var.set(job.cover_audio_original)
         self.force_var.set(job.force)
         self.dropped = set(job.drop)
@@ -4698,6 +4712,8 @@ class App:
         self._part_count, self._part_title, self._part_code = parts, named, code
         self.cover_original_var.set(self._own_built)
         self.cover_audio_original_var.set(self._own_built)
+        self._one_cover_ask()
+        settings.save(self.options)
         self._show_original_tools()
         self._show_card_text()
         self._show_story_language()
@@ -6175,6 +6191,7 @@ class CoverAdvanced(Settings):
 
     def _keep(self) -> None:
         self._save({"cover_params": self.chosen(), "cover_scenes": self.scenes_var.get()})
+        self.app._one_cover_ask()
 
     def _apply(self) -> None:
         """Redraw the cover the window is previewing, with the values as they stand."""

@@ -332,6 +332,8 @@ jobs:
   macos-dmg:
     needs: test
     strategy:
+      # A leg that cannot get a runner must not cancel the leg that already has one.
+      fail-fast: false
       matrix:
         include:
           - os: macos-latest
@@ -339,7 +341,9 @@ jobs:
           - os: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # A job's clock starts when it is queued, not when a runner picks it up, and a
+    # congested macos-15-intel runner has held this leg past 20 minutes without building.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

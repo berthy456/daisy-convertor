@@ -24,6 +24,7 @@ function imageChoice.initStyle()
     lv.style.set_bg_color(imageChoice.styles.imageLabel, lv.color.black())
     lv.style.set_bg_opa(imageChoice.styles.imageLabel, lv.OPA_COVER)
     lv.style.set_text_color(imageChoice.styles.imageLabel, lv.color.hex(0xefedea))
+    -- DAISY-CONVERTOR: replaced in diplayAnswers, by the length of the label.
     lv.style.set_text_font(imageChoice.styles.imageLabel, lv.font.nunito_extrabold_16)
     lv.style.set_pad_top(imageChoice.styles.imageLabel, 4)
     lv.style.set_pad_right(imageChoice.styles.imageLabel, 8)
@@ -79,14 +80,19 @@ function imageChoice.diplayAnswers()
     Global.requestAudioPlay({ path = imageChoice.answers[imageChoice.answerIterator].audio })
 
     if (imageChoice.answers[imageChoice.answerIterator].label ~= nil) then
+        local label = imageChoice.answers[imageChoice.answerIterator].label
         imageChoice.renderedLabel = lv.label.new(imageChoice.parentContainer)
         lv.obj.remove_style_all(imageChoice.renderedLabel)
         lv.obj.set_width(imageChoice.renderedLabel, 296)
         lv.label.set_long_mode(imageChoice.renderedLabel, lv.LABEL_LONG_SCROLL_CIRCULAR)
-        lv.label.set_text(imageChoice.renderedLabel, imageChoice.answers[imageChoice.answerIterator].label)
+        lv.label.set_text(imageChoice.renderedLabel, label)
         lv.obj.clear_flag(imageChoice.renderedLabel, lv.OBJ_FLAG_SCROLLABLE)
         lv.obj.clear_flag(imageChoice.renderedLabel, lv.OBJ_FLAG_CLICK_FOCUSABLE)
-        lv.obj.align(imageChoice.renderedLabel, lv.ALIGN_BOTTOM_MID, 0, -4)
+        -- DAISY-CONVERTOR: the option's own words are what this screen is for, so they
+        -- are read above the picture, as large as 296 px of width lets them be.
+        local font = (#label <= 26) and lv.font.nunito_extrabold_20 or lv.font.nunito_extrabold_16
+        lv.style.set_text_font(imageChoice.styles.imageLabel, font)
+        lv.obj.align(imageChoice.renderedLabel, lv.ALIGN_TOP_MID, 0, 4)
         lv.obj.set_style_text_align(imageChoice.renderedLabel, lv.TEXT_ALIGN_CENTER, 0)
         lv.obj.add_style(imageChoice.renderedLabel, imageChoice.styles.imageLabel, lv.STATE_DEFAULT)
 
@@ -94,7 +100,7 @@ function imageChoice.diplayAnswers()
         imageChoice.animations[labelAnimation] = {}
         imageChoice.animations[labelAnimation].var = lv.anim.set_var(labelAnimation, nil)
         imageChoice.animations[labelAnimation].duration = 300
-        lv.anim.set_values(labelAnimation, 0, -4)
+        lv.anim.set_values(labelAnimation, 0, 4)
         lv.anim.set_time(labelAnimation, imageChoice.animations[labelAnimation].duration)
         lv.anim.set_exec_cb(labelAnimation, function(_, val)
             lv.obj.set_y(imageChoice.renderedLabel, val)

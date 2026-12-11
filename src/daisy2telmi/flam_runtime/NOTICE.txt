@@ -3,12 +3,17 @@ https://github.com/scarlaty/flam-player
 commit 42aedfbc95241b54465e8b3289cb4db37760b7c4 (2026-11-20)
 licence GPL-3.0-only, its text in flam-player-GPL-3.0.txt
 
-62 files, each byte-identical to its copy in that repository:
+62 files, 61 of them byte-identical to their copy in that repository:
   engine/main.lua          1
   engine/story.lua         1
   runtime/script/*.lua    34
   runtime/img/script/*.lif 25
   runtime/manifest.txt     1
+
+runtime/script/image-choice_1_0_0.lua is the one copy that was changed, and every
+change in it is marked "DAISY-CONVERTOR": the option's label is read above the
+picture, in the largest font its width allows, where upstream drew it at the bottom
+of the screen in 16 px.
 
 runtime/manifest.txt lists the 34 .lua and the 25 .lif, and marks with "!" the
 ones a story needs before it can start. It is not an entry of a story package.

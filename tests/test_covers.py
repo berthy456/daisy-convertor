@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -52,7 +53,7 @@ class Answers:
         self.fail = fail
         self.asked: list[str] = []
 
-    def __call__(self, url: str) -> bytes:
+    def __call__(self, url: str, within: float = covers.TIMEOUT) -> bytes:
         self.asked.append(url)
         if self.fail:
             raise covers.CoverError(f"could not reach {url}")
@@ -110,6 +111,21 @@ def test_a_book_no_service_has_leaves_nothing_behind(offline: Answers, tmp_path:
         "openlibrary.org/search.json",
     ):
         assert part in asked
+
+
+def test_a_lookup_that_reaches_nobody_stops_asking(tmp_path: Path, monkeypatch) -> None:
+    """A machine that cannot reach any service finds out in seconds, not after four stalled asks."""
+    spent: list[float] = []
+
+    def stalled(url: str, within: float = covers.TIMEOUT) -> bytes:
+        spent.append(within)
+        time.sleep(min(0.4, within))
+        raise covers.CoverError(f"could not reach {url}")
+
+    monkeypatch.setattr(covers, "_get", stalled)
+    assert covers.find(book(), tmp_path / "cover.jpg", budget=1.0) is None
+    assert len(spent) < len(covers.SOURCES), "the lookup stops once its seconds are spent"
+    assert spent == sorted(spent, reverse=True), "each ask gets only what the lookup has left"
 
 
 def test_a_book_openlibrary_has_never_heard_of_is_asked_of_apple(offline: Answers, tmp_path: Path) -> None:

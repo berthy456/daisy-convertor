@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -38,6 +39,10 @@ USER_AGENT = "daisy2telmi (+https://github.com/berthy456/daisy2telmi)"
 # A service that has stopped answering should cost seconds, not half a minute:
 # the same budget the web page gives each of its asks.
 TIMEOUT = 8.0
+# The whole lookup's ceiling. Four services, two asks each, every one of them
+# stalled to its own timeout, is a minute of nothing happening on a machine that
+# cannot reach any of them; the pack is opened on that machine either way.
+BUDGET = 12.0
 # Open Library answers a cover it does not have with a 1x1 GIF of 43 bytes.
 PLACEHOLDER_BYTES = 200
 # Apple serves its covers at any of a few sizes; 600 is the largest it gives
@@ -99,13 +104,17 @@ def term(value: str | None) -> str:
     return text
 
 
-def _openlibrary_isbn(book: Asked) -> str | None:
-    """The exact answer: the print book's own ISBN, when the pack carries one."""
+def _openlibrary_isbn(book: Asked, within: float = TIMEOUT) -> str | None:
+    """The exact answer: the print book's own ISBN, when the pack carries one.
+
+    Nothing is asked here, so `within` is nothing to spend: the ISBN is the
+    picture's own address, and the ask comes after it.
+    """
     isbn = isbn_of(book)
     return f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg" if isbn else None
 
 
-def _google_books_isbn(book: Asked) -> str | None:
+def _google_books_isbn(book: Asked, within: float = TIMEOUT) -> str | None:
     """The same ISBN, asked of the one catalogue that carries French editions Open
     Library has no record of at all.
 
@@ -116,7 +125,7 @@ def _google_books_isbn(book: Asked) -> str | None:
     if not isbn:
         return None
     params = urllib.parse.urlencode({"q": f"isbn:{isbn}", "maxResults": "1"})
-    body = _get(f"https://www.googleapis.com/books/v1/volumes?{params}")
+    body = _get(f"https://www.googleapis.com/books/v1/volumes?{params}", within)
     try:
         items = json.loads(body).get("items") or []
     except ValueError:
@@ -131,7 +140,7 @@ def _google_books_isbn(book: Asked) -> str | None:
     return thumbnail.replace("zoom=1", GOOGLE_ZOOM).replace("zoom=2", GOOGLE_ZOOM)
 
 
-def _openlibrary_title(book: Asked) -> str | None:
+def _openlibrary_title(book: Asked, within: float = TIMEOUT) -> str | None:
     """No ISBN, or an ISBN Open Library has never heard of: ask by title and author."""
     title = term(book.title)
     if not title:
@@ -140,7 +149,7 @@ def _openlibrary_title(book: Asked) -> str | None:
     author = term(book.author)
     if author:
         params["author"] = author
-    body = _get(f"https://openlibrary.org/search.json?{urllib.parse.urlencode(params)}")
+    body = _get(f"https://openlibrary.org/search.json?{urllib.parse.urlencode(params)}", within)
     try:
         docs = json.loads(body)["docs"]
     except (ValueError, KeyError, TypeError) as exc:
@@ -152,7 +161,7 @@ def _openlibrary_title(book: Asked) -> str | None:
     return None
 
 
-def _apple_books(book: Asked) -> str | None:
+def _apple_books(book: Asked, within: float = TIMEOUT) -> str | None:
     """Apple's book store, which lists titles Open Library has no record of at all.
 
     It cannot be asked by ISBN, only by words, so the title carries the weight
@@ -167,7 +176,7 @@ def _apple_books(book: Asked) -> str | None:
         "limit": "5",
         "output": "json",
     }
-    body = _get(f"https://itunes.apple.com/search?{urllib.parse.urlencode(params)}")
+    body = _get(f"https://itunes.apple.com/search?{urllib.parse.urlencode(params)}", within)
     try:
         results = json.loads(body)["results"]
     except (ValueError, KeyError, TypeError) as exc:
@@ -196,8 +205,10 @@ def _best_match(title: str, results: list) -> dict | None:
 
 # Best guess first: an ISBN is the book, a title is only a strong hint. Google
 # comes second because it is the only one of the four asked by ISBN that carries
-# the French editions Open Library has no record of.
-SOURCES: tuple[tuple[str, Callable[[Asked], str | None]], ...] = (
+# the French editions Open Library has no record of. Each is given the seconds the
+# lookup has left, so a service that has stopped answering spends only what is left
+# of the lookup rather than a timeout of its own on top of the ones already spent.
+SOURCES: tuple[tuple[str, Callable[[Asked, float], str | None]], ...] = (
     ("Open Library", _openlibrary_isbn),
     ("Google Books", _google_books_isbn),
     ("Apple Books", _apple_books),
@@ -216,9 +227,9 @@ class Words:
     identifier: str | None = None
 
 
-def fetch(url: str) -> bytes:
+def fetch(url: str, within: float = TIMEOUT) -> bytes:
     """The picture at `url`, or None when the service has none for it."""
-    body = _get(url)
+    body = _get(url, within)
     return body if len(body) > PLACEHOLDER_BYTES else None
 
 
@@ -263,18 +274,28 @@ def in_pack(root: Path) -> Path | None:
     return named[0] if named else None
 
 
-def find(book: Asked, dest: Path) -> Path | None:
+def find(book: Asked, dest: Path, budget: float = BUDGET) -> Path | None:
     """Ask each source in turn and keep the first real cover, or leave nothing behind.
 
     The answer is written rather than kept in memory because the rest of the
     converter takes a cover as a file, like the one a user picks.
+
+    Every ask gets only the seconds the lookup has left, and the lookup stops
+    asking once they are spent. A pack is opened on the machine it is on, whether
+    or not that machine can reach these services, and a book no service has costs
+    the same wait either way.
     """
+    start = time.monotonic()
     for name, locate in SOURCES:
+        left = budget - (time.monotonic() - start)
+        if left <= 0:
+            log.info("the cover lookup spent its %d seconds without an answer", int(budget))
+            break
         try:
-            url = locate(book)
+            url = locate(book, left)
             if url is None:
                 continue
-            body = fetch(url)
+            body = fetch(url, budget - (time.monotonic() - start))
         except CoverError as exc:
             log.warning("%s: %s", name, exc)
             continue
@@ -289,10 +310,10 @@ def find(book: Asked, dest: Path) -> Path | None:
     return None
 
 
-def _get(url: str) -> bytes:
+def _get(url: str, within: float = TIMEOUT) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        with urllib.request.urlopen(request, timeout=min(TIMEOUT, within)) as response:
             return response.read()
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise CoverError(f"could not reach {url}: {exc}") from exc

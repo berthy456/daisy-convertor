@@ -2784,7 +2784,11 @@ class App:
                         player = story_reader.player_of(opened)
                         own_grey = player == "lunii"
                         log.info("already a story: it was written for %s", PLAYER[player])
-                        own_cover = self._pack_pictures(opened.root, dest.parent, opened.cover)
+                        own_cover = self._pack_pictures(
+                            opened.root,
+                            dest.parent,
+                            (book.cover if book else None) or opened.cover,
+                        )
                         self._own_scenes = self._picture_count > 1
                         # A story's silent stages - the screens that only offer a choice -
                         # carry no sound of their own by design. The pack is already a

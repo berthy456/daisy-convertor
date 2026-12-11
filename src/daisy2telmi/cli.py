@@ -1044,7 +1044,9 @@ def convert(
             # in the user's place, or brought back by a search, keeps the frame's crop.
             own_front = carried or shipped is not None
             if carried:
-                cover = story.cover
+                # The cover the story's own graph names outranks one a reader guessed from
+                # the file names in its folder: it is the picture the story shows on screen.
+                cover = book.cover or story.cover
                 if cover is not None:
                     log.info("cover: the story's own %s", cover.name)
             if cover_original and cover is None:

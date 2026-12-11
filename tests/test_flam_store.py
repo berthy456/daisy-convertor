@@ -130,3 +130,20 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
     assert book.chapters[3].items[0].type == 2
     assert [item.name for item in book.inventory] == [mini.ITEM_TITLE]
     assert book.front_matter[0].src.name == "title_card.mp3", "the store's own spoken title"
+    assert book.cover is not None and book.cover.name == "title_card.lif", "the picture its title screen shows"
+
+
+def test_the_cover_a_story_names_in_its_own_scripts_is_read_whatever_it_is_called(tmp_path: Path) -> None:
+    """The store wrote its title picture under a name of the story's own choosing."""
+    root = mini.folder(tmp_path / "Mini-Story")
+    (root / "img" / "title_card.lif").rename(root / "img" / "le-loup.lif")
+    (root / "main.lua").write_text(
+        (root / "main.lua").read_text(encoding="utf-8").replace('img = "title_card.lif"', 'img = "le-loup.lif"'),
+        encoding="utf-8",
+    )
+
+    with detector.open_pack(root) as pack:
+        book = story_reader.read_story(pack)
+
+    assert book.cover is not None and book.cover.name == "le-loup.lif"
+    assert pack.cover is not None and pack.cover.name == "cover.png", "the only picture a name-guess could reach"

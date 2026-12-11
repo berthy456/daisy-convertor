@@ -136,6 +136,9 @@ class Book:
     card_uuid: str | None = None
     source: str | None = None
     inventory: tuple[Item, ...] = ()
+    # The cover a story names for itself, which the pack's own folder does not always hold
+    # under a name a reader would guess.
+    cover: Path | None = None
 
 
 def renumber_targets(chapters: Sequence[Chapter], kept: Sequence[int]) -> tuple[Chapter, ...]:

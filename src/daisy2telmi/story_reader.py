@@ -67,6 +67,7 @@ class _Story:
     parts: tuple[_Part, ...]
     inventory: tuple[Item, ...] = ()
     card_uuid: str | None = None
+    cover: Path | None = None
 
 
 def _text(value: object) -> str | None:
@@ -711,6 +712,7 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
         parts=tuple(parts),
         inventory=_inventory(root, graph.get("inventory"), "img", ("init", "max")),
         card_uuid=_pack_uuid(root),
+        cover=_asset(root, "img", title.get("image")),
     )
 
 
@@ -777,6 +779,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
         identifier=story.identifier,
         card_uuid=story.card_uuid,
         inventory=story.inventory,
+        cover=story.cover,
     )
 
 

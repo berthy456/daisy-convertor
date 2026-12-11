@@ -2549,14 +2549,15 @@ class App:
         parts = [part if len(part) <= room else "…" + part[-room:] for part in picked if part]
         self._paths_line.configure(text=" → ".join(parts))
 
-    def _start_dir(self, current: str = "", at: Path | None = None, first: tuple[str, ...] = ()) -> str:
-        """Where a file list opens: the option named first, then the folder the pack's own
-        pictures were copied to, then the folder the field already names, then the folder
-        the last one ended in, then the one named in the options, then home."""
-        for name in first:
-            named = self.options.get(name)
-            if named and Path(named).is_dir():
-                return str(named)
+    def _start_dir(self, current: str = "", at: Path | None = None) -> str:
+        """Where a file list opens: the folder the pack's own pictures were copied to, then
+        the folder the field already names, then the folder the last list ended in, then the
+        one named in the options, then home.
+
+        The folder named in the options is where the first list of a fresh install opens.
+        Once the user has been somewhere, that is where the next one opens: a list that
+        keeps returning to a folder the user left is a list that ignores where they work.
+        """
         if at is not None and at.is_dir():
             return str(at)
         typed = current.strip()
@@ -2570,17 +2571,13 @@ class App:
                 return str(remembered)
         return str(Path.home())
 
-    def _browse(
-        self, key: str, current: str, pick: str, at: Path | None = None, first: tuple[str, ...] = (), name: str = ""
-    ) -> str:
+    def _browse(self, key: str, current: str, pick: str, at: Path | None = None, name: str = "") -> str:
         """Open the app's own file list and wait for it, as Tk's dialogs do.
 
         The folder it was last showing is kept, whether or not something was
         chosen: the next one opens where the user was looking.
         """
-        window = Browser(
-            self, title=self.t(key), folder=Path(self._start_dir(current, at, first)), pick=pick, name=name
-        )
+        window = Browser(self, title=self.t(key), folder=Path(self._start_dir(current, at)), pick=pick, name=name)
         chosen = window.run()
         self._remember_dir(window.current)
         return chosen
@@ -2591,9 +2588,7 @@ class App:
             settings.save(self.options)
 
     def _pick_pack_file(self) -> None:
-        # The Stories folder is asked for before the folder the last file list ended in:
-        # a pack opened from elsewhere once does not move the window's own stories away.
-        path = self._browse("browse_zip", self.pack_var.get(), "file", first=("input_dir",))
+        path = self._browse("browse_zip", self.pack_var.get(), "file")
         if path:
             self._open_pack(Path(path))
 
@@ -5517,7 +5512,7 @@ class CardStories:
         """A pack from the disk, written onto the card. A pack for the other machine is refused."""
         if not self._card_ready():
             return
-        path = self.app._browse("stories_send", "", "file", first=("input_dir",))
+        path = self.app._browse("stories_send", "", "file")
         if path:
             self._send_pack(Path(path))
 

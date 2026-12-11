@@ -2294,26 +2294,32 @@ def test_a_file_list_opens_in_the_folder_named_in_the_options(app: gui.App, tmp_
     assert app._start_dir() == str(tmp_path)
 
 
-def test_the_pack_list_opens_in_the_stories_folder_whatever_was_opened_last(
-    app: gui.App, tmp_path, monkeypatch
-) -> None:
-    """A pack opened from elsewhere once does not move the window's own stories away:
-    the list that opens a pack asks for the Stories folder before the folder it last ended
-    in, while every other list still opens where the user was last looking."""
+def test_a_pack_opens_where_the_last_file_list_ended(app: gui.App, tmp_path, monkeypatch) -> None:
+    """The folder named in the options is where the first list opens. Once a list has been
+    used, every one opens where it last ended - the list that opens a pack included."""
     stories = tmp_path / "stories"
     stories.mkdir()
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     app.options["input_dir"] = str(stories)
+    assert app._start_dir() == str(stories), "nothing has been opened yet, so the named folder starts it"
+
     app.options["last_dir"] = str(elsewhere)
+    assert app._start_dir() == str(elsewhere), "after a list, the next one opens where that one ended"
 
-    assert app._start_dir(first=("input_dir",)) == str(stories), "the pack list opens on the Stories folder"
-    assert app._start_dir() == str(elsewhere), "every other list opens where the last one ended"
+    seen: list[Path] = []
 
-    asked: list[tuple[str, ...]] = []
-    monkeypatch.setattr(app, "_browse", lambda *_args, **kwargs: asked.append(kwargs.get("first", ())) or "")
+    class _List:
+        def __init__(self, _app: gui.App, *, folder: Path, **_kwargs) -> None:
+            seen.append(folder)
+            self.current = folder
+
+        def run(self) -> str:
+            return ""
+
+    monkeypatch.setattr(gui, "Browser", _List)
     app._pick_pack_file()
-    assert asked == [("input_dir",)], "and opening a pack is the one list that asks for it"
+    assert seen == [elsewhere], "opening a pack is a file list like every other one"
 
 
 def test_the_options_page_asks_for_the_folder_it_does_not_have(app: gui.App, tmp_path) -> None:

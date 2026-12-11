@@ -1252,6 +1252,9 @@ class App:
         self.cut_levels: list[str] = []
         self._pick_mark_size = self._mark_size()
         self._pick_marks = {name: self._mark_photo(self._pick_mark_size, f"pick-{name}") for name in PICK_MARKS}
+        # The button that opens a story teller's stories is the app opening a machine, not
+        # picking a file, so it carries the app's own mark.
+        self._pick_marks["teller"] = self._mark_photo(self._pick_mark_size)
         self._crop_width = self._crop_room()
         # Which archive box the second box is asked to show, read while the two boxes are
         # still being filled in, so it has to exist before the window is built.
@@ -1378,7 +1381,7 @@ class App:
         # made for. Each column of the second line stands under the same column of the
         # first, so the two boxes share one left edge.
         self.pack_button = self._pick_button(picks, "browse_zip", self._pick_pack_file, "book")
-        self.pack_button.grid(row=0, column=0)
+        self.pack_button.grid(row=0, column=0, sticky="w")
         self._label(picks, "opt_story_language").grid(row=0, column=1, sticky="e", padx=(12, 6))
         self.story_language_box = ttk.Combobox(
             picks, values=self._story_language_labels(), state="readonly", width=LANGUAGE_WIDTH
@@ -1401,11 +1404,10 @@ class App:
         self.archive_box = ttk.Combobox(picks, values=[], state="readonly")
         self.archive_box.grid(row=1, column=3, sticky="w", pady=(6, 0), padx=(8, 0))
         self.archive_box.bind("<<ComboboxSelected>>", lambda _event: self._choose_archive())
-        # The two machines that hold stories on a card are the two whose card can be
-        # read back, so the button that lists them stands beside the box that picks
-        # them - and is put away for every machine that has no card to list.
-        self.stories_button = self._button(picks, "stories_list", self._open_stories)
-        self.stories_button.grid(row=1, column=4, sticky="w", pady=(6, 0), padx=(10, 0))
+        # The two things this window opens are the pack and the story teller, so their
+        # buttons stand one under the other at the left edge of the head.
+        self.stories_button = self._pick_button(picks, "stories_list", self._open_stories, "teller")
+        self.stories_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
         self._show_formats()
         self._paths_line = ttk.Label(head, text="", style="Brand.TLabel")
         self._paths_line.grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -3268,15 +3270,13 @@ class App:
         self._show_stories()
 
     def _show_stories(self) -> None:
-        """The card's story list is a thing to open only for a machine that has a card.
+        """The button always stands where it stands; only a machine with a card can open it.
 
-        Put away rather than greyed, so a Telmi or an MP3 output shows no button that
-        would open a window with nothing in it.
+        Greyed rather than put away: taking it away moved it out of the place the user had
+        learned it was in, and brought it back when another machine was chosen.
         """
-        if self.machine() in CARD_STORIES:
-            self.stories_button.grid()
-        else:
-            self.stories_button.grid_remove()
+        self.stories_button.grid()
+        self.stories_button.state(["!disabled"] if self.machine() in CARD_STORIES else ["disabled"])
 
     def _open_stories(self) -> None:
         """The stories the mounted card holds, in a window of its own."""
@@ -5306,7 +5306,7 @@ class CardStories:
         self._held: tuple[str, str] | None = None
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.window = tk.Toplevel(app.root)
-        self.window.title(app.t("stories_list"))
+        self.window.title(app.t("stories_window"))
         self.window.protocol("WM_DELETE_WINDOW", self.window.withdraw)
         set_icon(self.window)
         self.window.columnconfigure(0, weight=1)
@@ -5364,7 +5364,7 @@ class CardStories:
         self.refresh()
 
     def relabel(self) -> None:
-        self.window.title(self.app.t("stories_list"))
+        self.window.title(self.app.t("stories_window"))
         self._headings()
         if self.drop_line is not None:
             self.drop_line.configure(text=self.app.t("stories_drop"))
@@ -6297,6 +6297,9 @@ class Speech(Settings):
         self.advanced = app._card(self.grid, "speech_advanced", sticky="ew")
         self.advanced.grid_configure(columnspan=2)
         columns = ttk.Frame(self.advanced.body)
+        # The two columns are the whole body, so they follow the card's width rather than
+        # their own fields' - a window made wider by the top line leaves them no gap.
+        self.advanced.body.columnconfigure(0, weight=1)
         columns.grid(sticky="ew")
         columns.columnconfigure(0, weight=1, uniform="audio")
         columns.columnconfigure(1, weight=1, uniform="audio")

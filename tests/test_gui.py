@@ -556,6 +556,9 @@ def test_every_mark_size_the_window_can_ask_for_is_shipped(app: gui.App) -> None
             photo = app._mark_photo(side, f"pick-{name}")
             assert photo is not None, f"no {side}-pixel {name} mark"
             assert (photo.width(), photo.height()) == (side, side)
+        own = app._mark_photo(side)
+        assert own is not None, f"no {side}-pixel mark of the app itself"
+        assert (own.width(), own.height()) == (side, side)
 
 
 def test_the_mark_is_not_a_different_height_from_the_words_beside_it(app: gui.App) -> None:
@@ -4365,17 +4368,31 @@ def _card_pack(path: Path, machine: str) -> Path:
     return path
 
 
-def test_the_stories_button_stands_only_for_a_machine_with_a_card(app: gui.App) -> None:
-    assert app.stories_button.master is app._picks, "it stands beside the box that chooses the machine"
+def test_the_stories_button_always_stands_under_the_pack_button(app: gui.App) -> None:
+    """Opening a story teller is asked for in one place, whatever the export is for."""
+    assert app.stories_button.master is app._picks, "it stands with the button that opens a pack"
     assert app.stories_windows == {}, "the window exists only once it is asked for"
-    for fmt in ("telmi", "mp3", "daisy3", "merlin"):
-        app.format_var.set(fmt)
-        app._show_formats()
-        assert app.stories_button.grid_info() == {}, f"{fmt} has no card this window could list"
-    for machine in gui.CARD_STORIES:
-        app.format_var.set(machine)
-        app._show_formats()
-        assert app.stories_button.grid_info(), f"{machine} has a card to list"
+    app.root.update()
+    assert app.stories_button.winfo_rooty() > app.pack_button.winfo_rooty(), "under it, not beside it"
+    assert app.stories_button.winfo_rootx() == app.pack_button.winfo_rootx(), "and on its left edge"
+    for machine, archives in gui.MACHINE_FORMATS.items():
+        for fmt in archives:
+            app.format_var.set(fmt)
+            app._show_formats()
+            assert app.stories_button.grid_info(), f"{fmt} still shows the button"
+            card = machine in gui.CARD_STORIES
+            assert app.stories_button.instate(["!disabled" if card else "disabled"]), (
+                f"{fmt} has {'a card this window can list' if card else 'no card to list'}"
+            )
+
+
+def test_the_story_teller_button_carries_the_apps_own_mark(app: gui.App) -> None:
+    """The button opens a machine, not a file, so it carries the app's own mark."""
+    mark = app._pick_marks["teller"]
+    assert mark is not None, "the app's own mark is shipped at the size the button draws it"
+    assert (mark.width(), mark.height()) == (app._pick_mark_size,) * 2
+    assert app.stories_button.cget("image") == (str(mark),)
+    assert str(app.stories_button.cget("compound")) == "left", "the same button style as the pack's"
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
@@ -4941,7 +4958,8 @@ def test_the_stories_window_follows_the_language(app: gui.App, monkeypatch, tmp_
     app.language_var.set("fr")
     app._relabel()
     _listed(page)
-    assert page.window.title() == i18n.text("fr", "stories_list")
+    assert page.window.title() == i18n.text("fr", "stories_window")
+    assert page.window.title() != i18n.text("fr", "stories_list"), "the window is named, the button asks for it"
     assert page.rows.heading("name")["text"] == i18n.text("fr", "stories_name")
     assert page.rows.heading("origin")["text"] == i18n.text("fr", "stories_origin")
     assert page.rows.heading("size")["text"] == i18n.text("fr", "stories_size")

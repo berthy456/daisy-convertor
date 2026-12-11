@@ -197,7 +197,7 @@ export const UI = {
     source_machine: "your machine",
     source_declared: "your machine: the pack says {declared}, which has no words here",
     source_pinned: "the language you chose",
-    stories_title: "Open Story Teller",
+    stories_title: "Open Story teller",
     stories_hint: "Read the stories a mounted Lunii or Flam holds, save any of them back as a pack, or send a pack onto the story teller.",
     stories_read: "Read the card",
     stories_save: "Save the ticked stories",

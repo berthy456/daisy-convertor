@@ -3,7 +3,8 @@
     python tools/make_icons.py
 
 Writes the PNGs the window draws — `icon.png` for the window itself, `icon-112.png`
-for its bar, `icon-64.png` for the AppImage and `icon-16.png` for its status line —
+for its bar, `icon-64.png` for the AppImage, `icon-16.png` for its status line and
+`icon-18/22/26.png` for the button that opens a story teller —
 into
 `src/daisy2telmi/assets`, where they travel inside the binaries, plus
 `assets/icon.icns` for PyInstaller. They are committed,
@@ -35,13 +36,17 @@ SVG = ROOT / "assets" / "icon.svg"
 # frozen binary unpacks them next to the module that reads them; the .icns is only
 # ever read by PyInstaller, so it stays at the top.
 ASSETS = ROOT / "src" / "daisy2telmi" / "assets"
-PNGS = (("icon.png", 128), ("icon-112.png", 112), ("icon-64.png", 64), ("icon-16.png", 16))
-# The mark each pick button carries: the book, a folder of packs, the export folder,
-# the story-teller, and the file list's two folder buttons.
-PICKS = ("pick-book", "pick-folder", "pick-export", "pick-player", "pick-up", "pick-newfolder")
 # Each size the window may draw a pick at; the window picks one by the height of a line
 # of its words, which is twice these on a Retina screen. See PICK_MARK_SIZES in gui.py.
 PICK_MARKS = (18, 22, 26)
+# The app's own mark is drawn on a button too - the one that opens a story teller's
+# stories - so it is written at the pick sizes as well as the window sizes.
+PNGS = (("icon.png", 128), ("icon-112.png", 112), ("icon-64.png", 64), ("icon-16.png", 16)) + tuple(
+    (f"icon-{side}.png", side) for side in PICK_MARKS
+)
+# The mark each pick button carries: the book, a folder of packs, the export folder,
+# the story-teller, and the file list's two folder buttons.
+PICKS = ("pick-book", "pick-folder", "pick-export", "pick-player", "pick-up", "pick-newfolder")
 OUT = ROOT / "assets"
 
 # The .ico keeps small sizes as raw bitmaps, which every Windows shell reads, and

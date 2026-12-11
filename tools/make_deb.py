@@ -2,7 +2,8 @@
 """Build a .deb from a single binary, using only the standard library.
 
 Written by hand so the package can be produced and verified on any OS, without
-dpkg or fakeroot. ffmpeg is declared as a dependency rather than duplicated.
+dpkg or fakeroot. The binary it installs carries ffmpeg and espeak-ng inside it, so
+the package asks the machine for nothing.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def build_deb(
     architecture: str,
     maintainer: str,
     description: str = "Convert a DAISY 2.02 audio book pack into a Telmi story folder",
-    depends: str = "ffmpeg",
+    depends: str = "",
     mtime: int = 0,
 ) -> Path:
     install_path = Path("/usr/local/bin") / package
@@ -73,8 +74,8 @@ def build_deb(
         f"Section: utils\n"
         f"Priority: optional\n"
         f"Architecture: {architecture}\n"
-        f"Depends: {depends}\n"
-        f"Maintainer: {maintainer}\n"
+        + (f"Depends: {depends}\n" if depends else "")
+        + f"Maintainer: {maintainer}\n"
         f"Description: {description}\n"
     ).encode("utf-8")
     control_tar = _tar_gzip(

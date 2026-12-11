@@ -64,10 +64,12 @@ Builds made before a release: from runs of the `build` workflow, or built on thi
 | File in `beta19` | Size |
 | :--- | :--- |
 | `daisy-convertor-0.0.0-dev-83854a6-x86_64.AppImage` | 122070208 bytes |
-| `daisy-convertor_0.0.0~dev.83854a6_amd64.deb` | 121835152 bytes |
+| `daisy-convertor_0.0.0~dev.83854a6_amd64.deb` | 121835140 bytes |
 | `daisy-convertor-0.0.0-dev-83854a6-macos-arm64.dmg` | 63923991 bytes |
 
 `beta13` and later are kept on this machine only: they are not committed, and none is split into parts. Their AppImage and deb were built in the Ubuntu 22.04 container `adbuild`, whose newest glibc symbol `tools/check_glibc.py` holds at 2.35; their macOS arm64 image was frozen by `build_binary.py` and packed by `hdiutil` on this Mac. `beta14`'s files are the artifacts of the run named beside it, one folder per artifact.
+
+The deb declares no dependency: the binary it installs carries ffmpeg and espeak-ng inside it. `beta18`'s and earlier debs still asked the machine for `ffmpeg`, so `dpkg -i` refused to set them up where ffmpeg was not installed already.
 
 `beta10`'s AppImage was built on this machine instead of by the workflow; its Windows setup and its two macOS images are the artifacts of the run named beside it.
 

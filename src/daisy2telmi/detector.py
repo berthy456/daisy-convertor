@@ -269,7 +269,7 @@ def _lif_picture(source: Path, into: Path | None) -> Path | None:
     except (OSError, lif.LifError):
         return None
     target = into / "cover.png"
-    image.save(target)
+    lif.on_black(image).save(target)
     return target
 
 

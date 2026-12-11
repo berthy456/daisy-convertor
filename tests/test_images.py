@@ -551,7 +551,26 @@ def test_a_part_s_own_picture_smaller_than_the_screen_keeps_its_own_size(tmp_pat
     assert _near(picture.getpixel((160, 106)), blue), "the picture is on screen, in the middle of it"
     assert not _near(picture.getpixel((160, 30)), blue), "it was not grown to fill the screen"
     assert not _near(picture.getpixel((160, 182)), blue), "nor past the middle either"
-    assert _near(picture.getpixel((6, 6)), images.BACKGROUND), "the room around it is the card's own field"
+    assert _near(picture.getpixel((6, 6)), (0, 0, 0)), "the room around it is the black the story drew it on"
+
+
+@NO_FFMPEG
+def test_a_store_picture_s_empty_field_is_drawn_black(tmp_path: Path) -> None:
+    """The store left the field transparent over a near-white colour; the Flam drew it on black."""
+    field = Image.new("RGBA", (104, 136), (248, 252, 248, 0))
+    field.paste(Image.new("RGB", (60, 80), (0, 90, 255)), (22, 28))
+    ground = tmp_path / "option.lif"
+    ground.write_bytes(lif.encode(field))
+    out = tmp_path / "story"
+
+    images.write_cover(
+        None, out, [images.card_label("en", 1, 1)], [""], grounds=[ground], scene=(320, 212), own_pictures=True
+    )
+
+    picture = Image.open(out / "images/s0.png").convert("RGB")
+    assert _near(picture.getpixel((160, 106)), (0, 90, 255)), "the subject keeps its colour"
+    assert not _near(picture.getpixel((130, 60)), (248, 252, 248)), "the field it was cut from is not white"
+    assert _near(picture.getpixel((130, 60)), (0, 0, 0)), "it is the black the Flam draws the picture on"
 
 
 def test_a_failed_run_names_the_binary_its_exit_code_and_its_own_words() -> None:

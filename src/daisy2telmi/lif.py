@@ -302,3 +302,18 @@ def decode(data: bytes) -> Image.Image:
     if height > width and max(width, height) > TALL_FROM and _turns(bytes(rgba), width, height):
         rgba = _columns(bytes(rgba), width, height)
     return Image.frombytes("RGBA", (width, height), bytes(rgba))
+
+
+def on_black(image: Image.Image) -> Image.Image:
+    """The picture as the Flam draws it: its transparent pixels over black.
+
+    A `.lif` leaves its empty pixels transparent and the launcher draws them on a black
+    screen. The store's own pictures hold a near-white colour under that transparency, so
+    a picture taken out of that world and flattened onto anything else shows a white field
+    where the store drew none.
+    """
+    if image.mode != "RGBA":
+        return image
+    ground = Image.new("RGB", image.size, (0, 0, 0))
+    ground.paste(image, (0, 0), image)
+    return ground

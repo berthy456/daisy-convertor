@@ -68,6 +68,18 @@ def test_a_transparent_picture_stays_transparent() -> None:
     assert lif.decode(lif.encode(empty)).tobytes() == bytes((0, 0, 0, 0)) * (32 * 32)
 
 
+def test_a_picture_taken_out_of_the_flam_is_drawn_over_black() -> None:
+    """The store leaves a near-white colour under its transparency; the Flam draws it on black."""
+    field = Image.new("RGBA", (8, 8), (248, 252, 248, 0))
+    field.paste(Image.new("RGB", (4, 4), (20, 60, 200)), (2, 2))
+
+    drawn = lif.on_black(lif.decode(lif.encode(field)))
+
+    assert drawn.mode == "RGB"
+    assert drawn.getpixel((0, 0)) == (0, 0, 0), "the field the store left empty is drawn black"
+    assert drawn.getpixel((4, 4)) == _held(field).getpixel((4, 4))[:3], "the subject keeps its colour"
+
+
 def test_a_colour_that_comes_back_is_pointed_at_again() -> None:
     """The reader keeps sixty-four colours; a picture that returns to one of them
     says which slot rather than the colour."""

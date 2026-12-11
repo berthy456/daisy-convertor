@@ -361,7 +361,7 @@ def _icon_png(path: Path) -> bytes:
     """The icon as a PNG, whatever the story that carried it wrote it as."""
     if path.suffix.lower() == ".png":
         return path.read_bytes()
-    picture = lif.decode(path.read_bytes()) if path.suffix.lower() == ".lif" else Image.open(path)
+    picture = lif.on_black(lif.decode(path.read_bytes())) if path.suffix.lower() == ".lif" else Image.open(path)
     with picture:
         buffer = io.BytesIO()
         picture.save(buffer, "PNG", optimize=True)

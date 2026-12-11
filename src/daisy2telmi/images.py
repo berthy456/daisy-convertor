@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .audio import ffmpeg_failure, require_ffmpeg
 from .i18n import language
-from .lif import LifError, decode as decode_lif
+from .lif import LifError, decode as decode_lif, on_black
 from .proc import NO_WINDOW, UTF8
 
 TITLE_IMAGE = "title.png"
@@ -1060,7 +1060,13 @@ def _picture_size(path: Path) -> tuple[int, int]:
 
 
 def lif_png(source: Path, scratch: Path, name: str) -> Path:
-    """A `.lif` as a PNG, which is the only one of these ffmpeg can open."""
+    """A `.lif` as a PNG, which is the only one of these ffmpeg can open.
+
+    A `.lif`'s empty pixels are transparent, and the Flam draws them over the black it
+    draws every picture on. The store's own pictures hold a near-white colour under that
+    transparency, so a player that flattens it shows a white field where the store drew
+    none: the picture is laid over black first, the way the Flam shows it.
+    """
     if source.suffix.lower() != ".lif":
         return source
     try:
@@ -1068,7 +1074,7 @@ def lif_png(source: Path, scratch: Path, name: str) -> Path:
     except LifError as exc:
         raise ImageError(f"could not read {source.name}: {exc}") from exc
     out = scratch / f"{name}.png"
-    picture.save(out, "PNG")
+    on_black(picture).save(out, "PNG")
     return out
 
 
@@ -1121,7 +1127,6 @@ def write_cover(
     # The band is painted before the flattening, so a negative card inverts it with
     # the rest of the picture: asking for the inverted colour here would flip it twice.
     band = _palette(style)["band"]
-    field = _palette(style)["background"]
 
     own = [grounds[index] if index < len(grounds) else None for index in range(len(labels))]
     front = source or next((path for path in own if path is not None), None)
@@ -1157,10 +1162,10 @@ def write_cover(
             """`view` and the field colour for one part's own picture.
 
             A picture that is none of the players' screen sizes, and smaller than the
-            screen it is drawn onto, keeps its own size on the card's own field: growing
-            a small illustration to fill a screen blurs it, and the story drew it small
-            on purpose. A picture that is another player's screen is still grown to fill
-            this one, the way `picture_fit` says.
+            screen it is drawn onto, keeps its own size on black: growing a small
+            illustration to fill a screen blurs it, and the story drew it small on a black
+            screen, so the room it left is black too. A picture that is another player's
+            screen is still grown to fill this one, the way `picture_fit` says.
             """
             view = framed(path, scene, True)
             try:
@@ -1168,7 +1173,7 @@ def write_cover(
             except ImageError:
                 return view, band
             if size not in SCENE_SIZES and size[0] < scene[0] and size[1] < scene[1]:
-                return {**(view or {}), "fit": "keep"}, field
+                return {**(view or {}), "fit": "keep"}, (0, 0, 0)
             return view, band
 
         # The cover the pack carries is one of its own pictures, and so is the first

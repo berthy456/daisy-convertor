@@ -438,20 +438,80 @@ def _story_dir(card: Path, uuid: str) -> Path:
     raise FlamDeviceError(f"{card} holds no story {uuid} under {STORIES_DIR}")
 
 
-def story_cipher(folder: Path, device: Device) -> Cipher:
+def _folder_cipher(raw: bytes, folder: Path) -> Cipher:
+    if len(raw) != 2 * aes.BLOCK:
+        raise FlamDeviceError(f"{folder} holds a {len(raw)}-byte {SAVE_FILE}, not {2 * aes.BLOCK}")
+    return Cipher(raw[: aes.BLOCK], raw[aes.BLOCK :])
+
+
+def card_keys(stories_dir: Path, device: Device) -> list[Cipher]:
+    """The card's own keys and every `bt` its story folders hold, each named once.
+
+    A card can hold several stories the store sold that were written with one key while
+    only one of their folders keeps that `bt`, so a folder is opened by a sibling's key
+    too: on the user's card, five stories open on the key one folder named for the Louvre
+    holds.
+    """
+    found = [device.cipher]
+    try:
+        entries = list(stories_dir.iterdir())
+    except OSError:
+        entries = []
+    for entry in sorted(entries):
+        saved = entry / SAVE_FILE
+        if not entry.is_dir() or entry == stories_dir or not saved.is_file():
+            continue
+        try:
+            found.append(_folder_cipher(saved.read_bytes(), entry))
+        except FlamDeviceError:
+            continue
+    unique: list[Cipher] = []
+    seen: set[bytes] = set()
+    for cipher in found:
+        mark = cipher.key + cipher.iv
+        if mark not in seen:
+            seen.add(mark)
+            unique.append(cipher)
+    return unique
+
+
+def _reads_as_text(data: bytes) -> bool:
+    """Whether decrypted bytes are the text of an `info` or a script, not another key's noise."""
+    try:
+        body = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    return bool(body.strip()) and all(ch.isprintable() or ch.isspace() for ch in body)
+
+
+def story_cipher(folder: Path, device: Device, keys: list[Cipher] | None = None) -> Cipher:
     """The keys one story folder's ciphered files were written with.
 
     A story this tool wrote carries no `bt` and is ciphered with the card's own `.mdf`
     keys. A story the device's store sold carries a 32-byte `bt`, and the card's keys
-    open nothing in it: the key is the first half of `bt`, the IV the second.
+    open nothing in it: the key is the first half of `bt`, the IV the second. Which of
+    them was used is answered by the folder itself - the key that turns its `info` into
+    text is the one it was written with. A folder no key on the card opens, a story bought
+    on another machine's account whose `bt` did not come with it, has no key to give back.
     """
-    try:
-        raw = (folder / SAVE_FILE).read_bytes()
-    except OSError:
-        return device.cipher
-    if len(raw) != 2 * aes.BLOCK:
-        raise FlamDeviceError(f"{folder} holds a {len(raw)}-byte {SAVE_FILE}, not {2 * aes.BLOCK}")
-    return Cipher(raw[: aes.BLOCK], raw[aes.BLOCK :])
+    candidates = [device.cipher] if keys is None else list(keys)
+    own = folder / SAVE_FILE
+    if own.is_file():
+        candidates = [_folder_cipher(own.read_bytes(), folder), *candidates]
+    info = folder / INFO_FILE
+    if not info.is_file():
+        return candidates[0]
+    raw = info.read_bytes()
+    for cipher in candidates:
+        try:
+            body = cipher.decrypt(raw)
+        except ValueError:
+            continue
+        if _reads_as_text(body):
+            return cipher
+    raise FlamDeviceError(
+        f"{folder.name} was written with a key this card does not keep: its scripts cannot be read back"
+    )
 
 
 def _unplan(name: str) -> tuple[str, bool] | None:
@@ -486,7 +546,8 @@ def unpack(card: Path, uuid: str, dest: Path) -> Path:
     if not is_uuid(uuid):
         raise FlamDeviceError(f"{uuid!r} is not a story folder name")
     folder = _story_dir(card, uuid)
-    keys = story_cipher(folder, read_mdf(card / MDF_FILE))
+    device = read_mdf(card / MDF_FILE)
+    keys = story_cipher(folder, device, card_keys(card / STORIES_DIR, device))
     dest = Path(dest)
     for source in sorted(folder.rglob("*")):
         if not source.is_file():
@@ -617,12 +678,13 @@ def stories(card: Path, language: str | None = None) -> list[Story]:
     """
     card = Path(card)
     device = read_mdf(card / MDF_FILE)
+    keys = card_keys(card / STORIES_DIR, device)
     known = story_names.names(language)
     entries: list[Story] = []
     for uuid in story_folders(card):
         folder = _story_dir(card, uuid)
         try:
-            title = _title(story_cipher(folder, device).decrypt((folder / INFO_FILE).read_bytes()))
+            title = _title(story_cipher(folder, device, keys).decrypt((folder / INFO_FILE).read_bytes()))
         except (OSError, ValueError, FlamDeviceError):
             title = ""
         size, files = _scan(folder)

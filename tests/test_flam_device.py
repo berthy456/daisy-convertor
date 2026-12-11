@@ -12,6 +12,7 @@ from daisy2telmi import aes, detector, flam_device, settings, story_names, story
 
 UUID = bytes.fromhex("3f2a1b4c5d6e7f8091a2b3c4d5e6f708")
 UUID_TEXT = "3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708"
+OTHER = "11111111-2222-3333-4444-555555555555"
 SERIAL = "0123456789abcd"
 KEY = bytes(range(16))
 IV = bytes(range(16, 32))
@@ -581,6 +582,66 @@ def test_a_folder_the_store_sold_is_read_with_the_bt_it_carries(tmp_path: Path) 
 
     assert keys == flam_device.Cipher(STORE_BT[:16], STORE_BT[16:])
     assert keys != _device().cipher, "the card's own keys open nothing a store story holds"
+
+
+def test_a_story_behind_a_sibling_bt_is_read_with_that_key(tmp_path: Path) -> None:
+    """Several store stories share one key while only one of their folders carries its `bt`."""
+    card = _card(tmp_path)
+    _store_folder(card)
+    sold = _sold_folder(card, uuid=OTHER, bt=STORE_BT)
+    (sold / "bt").unlink()
+
+    keys = flam_device.card_keys(card / "str", _device())
+
+    assert flam_device.story_cipher(sold, _device(), keys) == flam_device.Cipher(STORE_BT[:16], STORE_BT[16:])
+
+
+def test_the_card_keys_hold_the_card_keys_and_each_bt_once(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _store_folder(card)
+    _sold_folder(card, uuid=OTHER, bt=STORE_BT)
+
+    assert flam_device.card_keys(card / "str", _device()) == [
+        _device().cipher,
+        flam_device.Cipher(STORE_BT[:16], STORE_BT[16:]),
+    ]
+
+
+def test_a_folder_with_a_bt_that_is_not_two_blocks_is_left_out(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _store_folder(card)
+    broken = card / "str" / OTHER
+    broken.mkdir()
+    (broken / "bt").write_bytes(STORE_BT[:16])
+
+    keys = flam_device.card_keys(card / "str", _device())
+
+    assert keys == [_device().cipher, flam_device.Cipher(STORE_BT[:16], STORE_BT[16:])]
+
+
+def test_a_story_no_key_on_the_card_opens_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    """A story bought on another machine's account: its `bt` did not come with it."""
+    card = _card(tmp_path)
+    story = _sold_folder(card, uuid=OTHER, bt=bytes(range(96, 128)))
+    (story / "bt").unlink()
+
+    with pytest.raises(flam_device.FlamDeviceError, match="a key this card does not keep"):
+        flam_device.unpack(card, OTHER, tmp_path / "back")
+
+    assert not (tmp_path / "back").exists()
+
+
+def test_a_store_story_behind_a_siblings_bt_is_rewritten(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _store_folder(card)
+    sold = _sold_folder(card, uuid=OTHER, bt=STORE_BT)
+    (sold / "bt").unlink()
+
+    pack = flam_device.backup(card, OTHER, tmp_path / "packs")
+    with zipfile.ZipFile(pack) as archive:
+        names = archive.namelist()
+
+    assert "script/nodes.lua" in names and "main.lua" in names
 
 
 def test_a_story_the_card_sold_is_read_back_as_a_pack(tmp_path: Path) -> None:

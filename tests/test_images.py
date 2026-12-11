@@ -441,6 +441,11 @@ def _average(path: Path) -> tuple[int, int, int]:
     return Image.open(path).convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0))
 
 
+def _near(colour: tuple[int, int, int], target: tuple[int, int, int], gap: int = 16) -> bool:
+    """One pixel of a picture against the colour it was drawn from: ffmpeg moves it a little."""
+    return all(abs(a - b) <= gap for a, b in zip(colour, target))
+
+
 @NO_FFMPEG
 def test_write_cover_draws_each_card_over_the_picture_it_carries(tmp_path: Path) -> None:
     cover = _flat(tmp_path / "cover.png", (200, 200, 200))
@@ -451,7 +456,11 @@ def test_write_cover_draws_each_card_over_the_picture_it_carries(tmp_path: Path)
         out,
         [images.card_label("en", k + 1, 3) for k in range(3)],
         ["", "", ""],
-        grounds=[_flat(tmp_path / "red.png", (255, 0, 0)), _flat(tmp_path / "blue.png", (0, 0, 255)), None],
+        grounds=[
+            _flat(tmp_path / "red.png", (255, 0, 0), images.IMAGE_SIZE),
+            _flat(tmp_path / "blue.png", (0, 0, 255), images.IMAGE_SIZE),
+            None,
+        ],
     )
 
     assert _average(out / "images/m0.png")[0] > 150, "the first card is drawn over its own picture"
@@ -493,7 +502,7 @@ def test_a_part_that_carries_its_own_picture_gets_it_unlettered(tmp_path: Path) 
         out,
         [images.card_label("en", k + 1, 2) for k in range(2)],
         ["", ""],
-        grounds=[_flat(tmp_path / "red.png", (255, 0, 0)), None],
+        grounds=[_flat(tmp_path / "red.png", (255, 0, 0), images.IMAGE_SIZE), None],
     )
 
     own = _average(out / "images/s0.png")
@@ -523,6 +532,26 @@ def test_write_cover_draws_a_card_over_a_lif_picture(tmp_path: Path) -> None:
     images.write_cover(None, out, [images.card_label("en", 1, 1)], [""], grounds=[ground])
 
     assert _average(out / "images/m0.png")[2] > 150
+
+
+@NO_FFMPEG
+def test_a_part_s_own_picture_smaller_than_the_screen_keeps_its_own_size(tmp_path: Path) -> None:
+    """The store drew each option's picture small; the card it becomes keeps it small."""
+    ground = tmp_path / "option.lif"
+    ground.write_bytes(lif.encode(Image.new("RGB", (104, 136), (0, 90, 255))))
+    out = tmp_path / "story"
+
+    images.write_cover(
+        None, out, [images.card_label("en", 1, 1)], [""], grounds=[ground], scene=(320, 212), own_pictures=True
+    )
+
+    picture = Image.open(out / "images/s0.png").convert("RGB")
+    blue = (0, 90, 255)
+    assert picture.size == (320, 212)
+    assert _near(picture.getpixel((160, 106)), blue), "the picture is on screen, in the middle of it"
+    assert not _near(picture.getpixel((160, 30)), blue), "it was not grown to fill the screen"
+    assert not _near(picture.getpixel((160, 182)), blue), "nor past the middle either"
+    assert _near(picture.getpixel((6, 6)), images.BACKGROUND), "the room around it is the card's own field"
 
 
 def test_a_failed_run_names_the_binary_its_exit_code_and_its_own_words() -> None:

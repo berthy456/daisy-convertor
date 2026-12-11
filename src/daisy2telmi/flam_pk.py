@@ -361,10 +361,16 @@ def _transparent(size: tuple[int, int]) -> Image.Image:
     return Image.new("RGBA", size, (0, 0, 0, 0))
 
 
-def _fit_on_canvas(image: Image.Image, width: int, height: int) -> Image.Image:
-    """The whole picture, undistorted, centred on a transparent `width` x `height` canvas."""
+def _fit_on_canvas(image: Image.Image, width: int, height: int, grow: bool = True) -> Image.Image:
+    """The whole picture, undistorted, centred on a transparent `width` x `height` canvas.
+
+    `grow` lets a picture smaller than the canvas fill it; without it the picture keeps
+    the size it was drawn at, which is what a screen shows a small illustration with.
+    """
     source_w, source_h = image.size
     scale = min(width / source_w, height / source_h)
+    if not grow:
+        scale = min(scale, 1.0)
     new_w = max(1, round(source_w * scale))
     new_h = max(1, round(source_h * scale))
     if (new_w, new_h) != (source_w, source_h):
@@ -806,7 +812,7 @@ def write_pack(story_dir: Path, pk_path: Path | None = None, thumb_fit: str = TH
         title_card["audio"] = TITLE_SOUND
 
     for pack, source in pictures.items():
-        files[f"img/{pack}"] = lif.encode(_fit_on_canvas(_open(source), *SCENE))
+        files[f"img/{pack}"] = lif.encode(_fit_on_canvas(_open(source), *SCENE, grow=False))
     for pack, source in icons.items():
         files[f"img/{pack}"] = lif.encode(_inv_card(_open(source)))
     for pack, source in sounds.items():

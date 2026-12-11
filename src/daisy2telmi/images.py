@@ -884,13 +884,19 @@ def _scale_chain(width: int, height: int, zoom: float = 1.0, aspect: float = 1.0
     # the cover simply grows by the zoom again.
     grow = f"max(1,{zoom})"
     step = f"min({zoom},1)"
-    if fit == "stretch":
+    if fit == "keep":
+        # Neither scale is taken: the picture is drawn at the size it was made at, and
+        # the pad below fills the room the screen leaves around it. `FIT_MODES` does not
+        # list this one — it is what a picture smaller than the screen it is drawn onto
+        # gets, not a frame anyone can set.
+        factors = ["1", "1"]
+    elif fit == "stretch":
         fills = (f"{width}/iw", f"{height}/ih")
+        factors = [f"({whole})*(pow(({fill})/({whole}),{step}))*{grow}" for fill in fills]
     else:
         fill = f"max({width}/iw,{height}/ih)"
-        fills = (fill, fill)
+        factors = [f"({whole})*(pow(({fill})/({whole}),{step}))*{grow}" for fill in (fill, fill)]
     tilt = f"*{clamp_aspect(aspect)}" if clamp_aspect(aspect) != 1.0 else ""
-    factors = [f"({whole})*(pow(({fill})/({whole}),{step}))*{grow}" for fill in fills]
     factors[0] += tilt
     return f"scale=w='ceil(iw*{factors[0]}/2)*2':h='ceil(ih*{factors[1]}/2)*2'"
 
@@ -919,7 +925,9 @@ def _crop(
     width, height = size
     seen = view or {}
     zoom = clamp_zoom(seen.get("zoom", 1.0))
-    focus = seen.get("focus") or CROP_FOCUS[mode]
+    # A picture kept at its own size leaves nothing for the frame to cut, so the frame
+    # stays in the middle of the room around it whatever band was asked for.
+    focus = (0.5, 0.5) if seen.get("fit") == "keep" else seen.get("focus") or CROP_FOCUS[mode]
     # A cover smaller than the frame leaves room around it, which takes the card's
     # own band colour rather than black: it belongs to the card, not to the photo.
     # The frame sits at `focus` of the room the enlarged cover leaves around it.
@@ -1113,6 +1121,7 @@ def write_cover(
     # The band is painted before the flattening, so a negative card inverts it with
     # the rest of the picture: asking for the inverted colour here would flip it twice.
     band = _palette(style)["band"]
+    field = _palette(style)["background"]
 
     own = [grounds[index] if index < len(grounds) else None for index in range(len(labels))]
     front = source or next((path for path in own if path is not None), None)
@@ -1144,6 +1153,24 @@ def write_cover(
                 return None if fit == "crop" else {"fit": fit}
             return view if fit == view.get("fit", "crop") else {**view, "fit": fit}
 
+        def ground_frame(path: Path) -> tuple[dict | None, tuple[int, int, int]]:
+            """`view` and the field colour for one part's own picture.
+
+            A picture that is none of the players' screen sizes, and smaller than the
+            screen it is drawn onto, keeps its own size on the card's own field: growing
+            a small illustration to fill a screen blurs it, and the story drew it small
+            on purpose. A picture that is another player's screen is still grown to fill
+            this one, the way `picture_fit` says.
+            """
+            view = framed(path, scene, True)
+            try:
+                size = _picture_size(path)
+            except ImageError:
+                return view, band
+            if size not in SCENE_SIZES and size[0] < scene[0] and size[1] < scene[1]:
+                return {**(view or {}), "fit": "keep"}, field
+            return view, band
+
         # The cover the pack carries is one of its own pictures, and so is the first
         # part's when the pack gave no cover of its own.
         own_front = own_pictures or source is None
@@ -1173,9 +1200,8 @@ def write_cover(
                 if ground is None:
                     picture = lif_png(own[index], scratch, f"lif{len(cut)}")
                     ground = scratch / f"ground{len(cut)}.png"
-                    _crop(
-                        ffmpeg, picture, scene, ground, crop, framed(picture, scene, True), band, contrast, luminosity
-                    )
+                    view, ink = ground_frame(picture)
+                    _crop(ffmpeg, picture, scene, ground, crop, view, ink, contrast, luminosity)
                     cut[own[index]] = ground
             Image.alpha_composite(
                 ground_of(ground),

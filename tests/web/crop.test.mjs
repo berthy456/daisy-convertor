@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DRAWS, FILLS, TEXTS, StubCanvas, installCanvasStub } from "./canvas-stub.mjs";
+import { DRAWS, FILLS, FILL_INK, TEXTS, StubCanvas, installCanvasStub } from "./canvas-stub.mjs";
 
 installCanvasStub();
 
@@ -118,6 +118,28 @@ test("the picture a pack carries fills the screen it is moved onto", async () =>
   await coverPng(own, 320, 212, { fit: pictureFit(own, [320, 212], true) });
   assert.deepEqual(DRAWS[0].args.slice(1), [0, 0, 320, 212], "the whole picture lands on the Flam screen");
   assert.equal(FILLS.length, 0, "and no band is left around it");
+});
+
+test("a part's own picture smaller than the screen keeps its own size on black", async () => {
+  const { groundFit } = await import("../../web/cover.js");
+  const small = { width: 104, height: 136, close: () => {} };
+  const flam = [320, 212];
+  assert.equal(groundFit(small, flam), "keep", "of no screen at all, and smaller than this one");
+  const telmi = { width: 640, height: 480, close: () => {} };
+  assert.equal(groundFit(telmi, flam), "stretch", "another player's screen is still grown to fill this one");
+  assert.equal(groundFit(cover, flam), "stretch", "one bigger than the screen is cut or stretched, never kept");
+
+  DRAWS.length = 0;
+  FILLS.length = 0;
+  FILL_INK.length = 0;
+  await coverPng(small, ...flam, { fit: groundFit(small, flam) });
+  assert.deepEqual(
+    DRAWS[0].args.slice(1),
+    [108, 38, 104, 136],
+    "the picture is drawn at the size it was made at, in the middle of the screen",
+  );
+  assert.deepEqual(FILLS[0].slice(0, 4), [0, 0, 320, 212], "the room the screen leaves around it is filled");
+  assert.equal(FILL_INK[0], "#000", "with the black the story drew it on, not the card's band");
 });
 
 test("a colour card carries the whole cover, on the same band", async () => {

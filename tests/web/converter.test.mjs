@@ -21,7 +21,7 @@ const { cardWords, screen } = await import("../../web/cover.js");
 const { lettered, scriptHere } = await import("../../web/fonts.js");
 const { chapterWords } = await import("../../web/i18n.js");
 
-const { DRAWS, installCanvasStub } = await import("./canvas-stub.mjs");
+const { DRAWS, FILLS, FILL_INK, installCanvasStub } = await import("./canvas-stub.mjs");
 
 installCanvasStub();
 
@@ -888,7 +888,7 @@ test("dropping a part leaves every other card on its own picture", async () => {
   assert.deepEqual(await groundsOf(carriedPictures(await gonStory()), { carried: true, drop: [2] }), ["0", "2", "3", "4", "5"]);
 });
 
-/** The size every card was drawn at, with every picture read as `size`. */
+/** The size every picture was drawn at on a card, with every picture read as `size`. */
 async function cardsAt(size, entries, options = {}) {
   const decode = globalThis.createImageBitmap;
   globalThis.createImageBitmap = () => Promise.resolve({ ...size, close: () => {} });
@@ -899,7 +899,9 @@ async function cardsAt(size, entries, options = {}) {
     globalThis.createImageBitmap = decode;
   }
   const scene = screen(options.player ?? "telmi")[0];
-  return DRAWS.filter((draw) => draw.args[3] === scene[0]).map((draw) => draw.args.slice(3));
+  // The card's own screen, not the width the picture landed at: a kept picture is
+  // narrower than the card it was drawn on.
+  return DRAWS.filter((draw) => draw.width === scene[0]).map((draw) => draw.args.slice(3));
 }
 
 test("a ground drawn for another player's screen fills this one instead of losing its edges", async () => {
@@ -938,6 +940,29 @@ test("the cover a pack ships fills the screen, one named in the user's place kee
     assert.equal(width, 320);
     assert.ok(height > 212, "a cover named in the user's place is cut to the frame, not distorted");
   }
+});
+
+test("a part's own picture smaller than the screen is kept on black, not grown", async () => {
+  const carried = carriedPictures(await gonStory());
+  const small = { width: 104, height: 136 };
+
+  const kept = await cardsAt(small, carried, { carried: true, player: "flam" });
+  assert.equal(kept.length, 12, "six cards and the six pictures they were read from");
+  for (const [width, height] of kept) {
+    assert.deepEqual([width, height], [104, 136], "the Flam screen shows it at the size the story made it");
+  }
+
+  FILLS.length = 0;
+  FILL_INK.length = 0;
+  await cardsAt(small, carried, { carried: true, player: "flam" });
+  assert.equal(FILL_INK.filter((ink) => ink === "#000").length, 12, "the room around each one is black");
+  assert.equal(FILL_INK.filter((ink) => ink === "#4e5c7a").length, 0, "and none of them takes the card's band");
+
+  assert.deepEqual(
+    await cardsAt({ width: 400, height: 500 }, carried, { carried: true, player: "flam" }),
+    Array.from({ length: 12 }, () => [320, 212]),
+    "a picture bigger than the screen is still grown to fill it",
+  );
 });
 
 /** The story the page wrote, each card playing the opening of the part behind it. */

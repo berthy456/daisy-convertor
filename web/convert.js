@@ -8,6 +8,7 @@ import {
   cardPng,
   coverBitmap,
   coverPng,
+  groundFit,
   pictureFit,
   screen,
 } from "./cover.js";
@@ -201,6 +202,11 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const contrast = options.contrast ?? 1;
   const luminosity = options.luminosity ?? 1;
   const [scene, coverSize] = screen(options.player ?? "telmi");
+  /** `view`, with the fill one part's own picture asks for on this machine's screen. */
+  const groundView = (picture) => {
+    const fit = groundFit(picture, scene);
+    return fit === (view.fit ?? "crop") ? view : { ...view, fit };
+  };
   const cardLabel = options.cardLabel ?? ((number, count) => `Chapter ${number}/${count}`);
   const say = options.t ?? ((key) => key);
   const spoken = options.cardAudio ?? (async () => null);
@@ -243,9 +249,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     files.push({ name: `${dirName}/audios/s${k}.mp3`, data: audio });
     const ownGround = await ground(k);
     const groundPicture = ownGround ?? cover;
-    // A part's own picture is one the pack carries, so it fills this machine's screen;
-    // a part that fell back to the cover is filled the way the cover was chosen.
-    const ownPicture = ownGround !== null || coverOwn;
+    // A part's own picture is one the pack carries, so it fills this machine's screen -
+    // or, smaller than it and of no screen at all, keeps its own size on black. A part
+    // that fell back to the cover is filled the way the cover was chosen.
+    const framedGround = ownGround ? groundView(ownGround) : framed(cover, scene, coverOwn);
     files.push({
       name: `${dirName}/images/m${k}.png`,
       data: await cardPng(
@@ -257,7 +264,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
           : "",
         chapter.text,
         groundPicture,
-        framed(groundPicture, scene, ownPicture),
+        framedGround,
         ...scene,
         style,
         negative,
@@ -284,7 +291,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
           "",
           "",
           groundPicture,
-          framed(groundPicture, scene, ownPicture),
+          framedGround,
           ...scene,
           style,
           negative,

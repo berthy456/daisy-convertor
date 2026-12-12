@@ -14,6 +14,9 @@ export const TEXTS = [];
 // Every rectangle the page fills: where, and the card it was filled on.
 export const FILLS = [];
 
+// The colour each rectangle above was painted in, in the same order.
+export const FILL_INK = [];
+
 /** The point size a canvas font string asks for, as the page writes them. */
 export function fontSize(font) {
   return Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 0);
@@ -30,8 +33,10 @@ export class StubCanvas {
     const card = this;
     const ctx = {
       font: "",
-      fillRect: (left, top, width, height) =>
-        FILLS.push([left, top, width, height, card.width, card.height]),
+      fillRect: (left, top, width, height) => {
+        FILLS.push([left, top, width, height, card.width, card.height]);
+        FILL_INK.push(ctx.fillStyle);
+      },
       drawImage: (...args) => DRAWS.push({ width: card.width, height: card.height, args }),
       fillText: (line, x, y) => {
         card.text.push([line, x, y]);

@@ -104,6 +104,21 @@ export function pictureFit(picture, target, own) {
   return own ? "stretch" : screenFit([picture.width, picture.height], target);
 }
 
+/**
+ * How one part's own picture lands on a screen of `scene` size.
+ *
+ * A picture that is none of the players' screen sizes, and smaller than the screen it
+ * is drawn onto, keeps its own size on black: growing a small illustration to fill a
+ * screen blurs it, and the story drew it small on a black screen, so the room it left
+ * is black too. A picture that is another player's screen is still grown to fill this
+ * one, the way `screenFit` says.
+ */
+export function groundFit(picture, scene) {
+  const size = [picture.width, picture.height];
+  if (SCENE_SIZES.has(size.join("x"))) return "stretch";
+  return size[0] < scene[0] && size[1] < scene[1] ? "keep" : "stretch";
+}
+
 /** The margin and the height the cover keeps to itself: a smaller screen shrinks both. */
 function layout(width) {
   const step = width / IMAGE_SIZE[0];
@@ -176,6 +191,10 @@ const PALETTE = {
   colour: { background: "#1a1e2a", band: "#4e5c7a", ink: "#fff", border: "#000" },
   bw: { background: "#fff", band: "#bbbbbb", ink: "#000", border: "#fff" },
 };
+
+// The room around a picture kept at its own size. The story drew it small on a black
+// screen, so the screen's own room is black too, whatever band its cards use.
+const KEEP_FIELD = "#000";
 
 /**
  * One of the sixteen levels, from a 0-255 luminance. The contrast and the levels
@@ -395,14 +414,19 @@ export const clampAspect = (value) => Math.min(Math.max(MIN_ASPECT, value), MAX_
  * `fit` is what zoom 1 reaches. `crop` reaches it with one scale for both axes, the
  * larger of the two the frame needs, and the frame cuts back what hangs over.
  * `stretch` reaches it with the scale each axis needs, so the picture lands exactly on
- * the frame and nothing is cut.
+ * the frame and nothing is cut. `keep` reaches neither: the picture is drawn at the
+ * size it was made at, the frame stays in the middle of the room around it, and zoom
+ * asks for nothing.
  *
  * `aspect` multiplies the horizontal scale only: above 1 the cover is wider than the
  * frame and the frame cuts its sides away, below 1 it is narrower and the frame's
  * band fills the room left at the sides.
  */
 export function cropRect(cover, width, height, view = {}) {
-  const focus = view.focus ?? CROP_FOCUS[view.crop ?? "center"];
+  const keeping = view.fit === "keep";
+  // A picture kept at its own size leaves nothing for the frame to cut, so the frame
+  // stays in the middle of the room around it whatever place was asked for.
+  const focus = keeping ? [0.5, 0.5] : view.focus ?? CROP_FOCUS[view.crop ?? "center"];
   const zoom = Math.min(Math.max(MIN_ZOOM, view.zoom ?? 1), MAX_ZOOM);
   const whole = Math.min(width / cover.width, height / cover.height);
   const fill = Math.max(width / cover.width, height / cover.height);
@@ -411,7 +435,9 @@ export function cropRect(cover, width, height, view = {}) {
   const grow = Math.max(1, zoom);
   // Past zoom 1 the geometric step is already taken, so the frame's own scale is used
   // outright: going there by `whole * (each / whole)` leaves a 320 px frame 3e-14 short.
-  const scales = fills.map((each) => (zoom >= 1 ? each : whole * (each / whole) ** step) * grow);
+  const scales = keeping
+    ? [1, 1]
+    : fills.map((each) => (zoom >= 1 ? each : whole * (each / whole) ** step) * grow);
   const drawnWidth = cover.width * scales[0] * clampAspect(view.aspect ?? 1);
   const drawnHeight = cover.height * scales[1];
   return [(width - drawnWidth) * focus[0], (height - drawnHeight) * focus[1], drawnWidth, drawnHeight];
@@ -419,12 +445,14 @@ export function cropRect(cover, width, height, view = {}) {
 
 /**
  * The cover, cropped into the box at (left, top). What the cover leaves of the box
- * takes the card's band colour, so a whole cover reads as a whole cover.
+ * takes the card's band colour, so a whole cover reads as a whole cover - except for a
+ * picture kept at its own size, whose room is black: the story drew it on a black
+ * screen, and the room is the screen's, not the card's.
  */
 function drawCover(ctx, cover, left, top, width, height, view = {}, style = "colour") {
   const [x, y, drawnWidth, drawnHeight] = cropRect(cover, width, height, view);
   if (drawnWidth < width || drawnHeight < height) {
-    ctx.fillStyle = PALETTE[style].band;
+    ctx.fillStyle = view.fit === "keep" ? KEEP_FIELD : PALETTE[style].band;
     ctx.fillRect(left, top, width, height);
   }
   ctx.drawImage(cover, left + x, top + y, drawnWidth, drawnHeight);

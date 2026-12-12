@@ -1613,6 +1613,8 @@ async function saveCardStories() {
     return;
   }
   cardWork(true);
+  const failed = [];
+  let written = 0;
   try {
     for (const [index, story] of chosen.entries()) {
       const name = story.title || t("stories_unknown");
@@ -1620,17 +1622,21 @@ async function saveCardStories() {
         chosen.length === 1
           ? t("stories_saving_one", { story: name })
           : t("stories_saving", { story: name, n: index + 1, total: chosen.length });
-      const pack =
-        card.machine === "flam"
-          ? await saveFlamStory(card.root, story.uuid)
-          : await saveLuniiStory(card.root, story.uuid, story.title);
-      await writeFile(await folder.getFileHandle(pack.name, { create: true }), pack);
-      log(t("stories_saved_one", { pack: pack.name }));
+      // One story the card's keys cannot open is refused on its own: the rest are still saved.
+      try {
+        const pack =
+          card.machine === "flam"
+            ? await saveFlamStory(card.root, story.uuid)
+            : await saveLuniiStory(card.root, story.uuid, story.title);
+        await writeFile(await folder.getFileHandle(pack.name, { create: true }), pack);
+        log(t("stories_saved_one", { pack: pack.name }));
+        written += 1;
+      } catch (error) {
+        failed.push(`${name}: ${error.message ?? error}`);
+        log(failed.at(-1));
+      }
     }
-    cardHeld = t("stories_saved", { n: chosen.length, name: folder.name });
-    log(cardHeld);
-  } catch (error) {
-    cardHeld = t("log_error", { message: error.message ?? error });
+    cardHeld = failed.length ? failed[0] : t("stories_saved", { n: written, name: folder.name });
     log(cardHeld);
   } finally {
     cardWork(false);

@@ -336,8 +336,12 @@ test("the card work says what it is doing and writes a line for every pack it co
     "the card's buttons are left usable while the card is at work",
   );
   assert.ok(
-    js.includes('cardHeld = t("stories_saved"') && js.includes('t("stories_sent_many"'),
+    js.includes('t("stories_saved", { n: written') && js.includes('t("stories_sent_many"'),
     "the line under the list forgets the report the card work ended with",
+  );
+  assert.ok(
+    js.includes("failed.push(`${name}: ${error.message ?? error}`)") && js.includes("cardHeld = failed.length ? failed[0]"),
+    "one story the card cannot open stops the whole save",
   );
 });
 

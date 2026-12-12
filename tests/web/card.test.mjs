@@ -418,11 +418,11 @@ async function flamStoryFolder(card) {
 const STORE_BT = bytes("0f0e0d0c0b0a09080706050403020100f0e1d2c3b4a5968778695a4b3c2d1e0f");
 
 /** A story folder the Flam's own store sold: ciphered on the `bt` it keeps, and no graph of ours. */
-async function storeStory(card, uuid, title) {
+async function storeStory(card, uuid, title, keep = true) {
   const key = STORE_BT.subarray(0, 16);
   const iv = STORE_BT.subarray(16);
   const ciphered = (text) => cbcEncrypt(pad(new TextEncoder().encode(text)), key, iv);
-  await seed(card, `str/${uuid}/bt`, STORE_BT);
+  if (keep) await seed(card, `str/${uuid}/bt`, STORE_BT);
   await seed(card, `str/${uuid}/info`, ciphered(title));
   await seed(card, `str/${uuid}/main.lsf`, ciphered("return require('script/story.lua')\n"));
   await seed(card, `str/${uuid}/script/story.lsf`, ciphered("return {}\n"));
@@ -476,6 +476,43 @@ test("a story the flam store sold is opened on its own key, not the card's", asy
   assert.deepEqual([...back.keys()], ["info.plain", "main.lua", "script/story.lua", "uuid.bin", "version"]);
   assert.equal(new TextDecoder().decode(back.get("main.lua")), "return require('script/story.lua')\n");
   assert.equal(back.has("bt"), false, "the story's own key stays on the card");
+});
+
+test("a store story whose key a sibling folder holds is opened on that key", async () => {
+  const card = await flamCard();
+  await storeStory(card, FOREIGN, "L'hôtel fantastique");
+  // The store wrote both stories with one key and left that `bt` in only one of the folders.
+  await storeStory(card, SECOND, "Le Louvre", false);
+
+  assert.deepEqual(
+    (await flamStories(card)).map((story) => story.title),
+    ["L'hôtel fantastique", "Le Louvre"],
+  );
+
+  const saved = await saveFlamStory(card, SECOND);
+  assert.equal(saved.name, "Le_Louvre.flam.99887766.plain.pk");
+  const back = new Map((await readZip(saved.bytes)).map((entry) => [entry.name, entry.data]));
+  assert.equal(new TextDecoder().decode(back.get("info.plain")), "Le Louvre");
+  assert.equal(new TextDecoder().decode(back.get("main.lua")), "return require('script/story.lua')\n");
+  assert.equal(new TextDecoder().decode(back.get("script/story.lua")), "return {}\n");
+});
+
+test("a store story no key on the card opens is refused, and still listed", async () => {
+  const card = await flamCard();
+  await storeStory(card, FOREIGN, "L'hôtel fantastique");
+  // A story bought on another account: the key its folder was written with did not come over.
+  const foreign = bytes("22222222333333334444444455555555");
+  const ciphered = (text) => cbcEncrypt(pad(new TextEncoder().encode(text)), foreign, foreign);
+  await seed(card, `str/${SECOND}/info`, ciphered("Le Louvre"));
+  await seed(card, `str/${SECOND}/main.lsf`, ciphered("return require('script/story.lua')\n"));
+  await seed(card, `str/${SECOND}/version`, new TextEncoder().encode("1"));
+
+  assert.equal((await flamStories(card)).find((story) => story.uuid === SECOND).title, "");
+  assert.equal(
+    (await flamStories(card, { [SECOND]: "Le Louvre" })).find((story) => story.uuid === SECOND).title,
+    "Le Louvre",
+  );
+  await assert.rejects(async () => saveFlamStory(card, SECOND), /key this card does not keep/);
 });
 
 test("a flam story this card's keys cannot open is named from the story lists", async () => {

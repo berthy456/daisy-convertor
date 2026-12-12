@@ -642,19 +642,24 @@ async function flamFolders(stories) {
   return found.sort((one, other) => comparePaths(one.toLowerCase(), other.toLowerCase()));
 }
 
-/**
- * The keys one story folder's ciphered files were written with.
- *
- * A story this tool wrote carries no `bt` and is ciphered with the card's own `.mdf` keys.
- * A story the card's store sold carries a 32-byte `bt`, and the card's keys open nothing in
- * it: the key is the first half, the IV the second.
- */
-async function storyCipher(files, device) {
-  const save = files.find((entry) => entry.name.toLowerCase() === FLAM_SAVE_FILE);
-  if (save === undefined) return device;
-  const raw = await fileBytes(save.handle);
+/** Whether decrypted bytes are the text of an `info` or a script, not another key's noise. */
+function readsAsText(data) {
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+  } catch {
+    return false;
+  }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  // The desktop asks whether every character is printable or a space: a control that is
+  // neither is what a wrong key's noise decodes to.
+  return text.trim() !== "" && !/[\p{Cc}\p{Cf}]/u.test(text.replace(/\s/g, ""));
+}
+
+/** A story folder's own `bt`: half key, half IV. */
+function folderCipher(raw, name) {
   if (raw.length !== 2 * AES_BLOCK) {
-    throw new CardError(`${save.name} is ${raw.length} bytes, not ${2 * AES_BLOCK}`);
+    throw new CardError(`${name} holds a ${raw.length}-byte ${FLAM_SAVE_FILE}, not ${2 * AES_BLOCK}`);
   }
   const key = raw.subarray(0, AES_BLOCK);
   const iv = raw.subarray(AES_BLOCK);
@@ -662,6 +667,63 @@ async function storyCipher(files, device) {
     encrypt: (plain) => cbcEncrypt(pad(plain), key, iv),
     decrypt: (cipher) => unpad(cbcDecrypt(cipher, key, iv)),
   };
+}
+
+/**
+ * The card's own keys and every `bt` its story folders hold, each named once.
+ *
+ * A card can hold several stories the store sold that were written with one key while only
+ * one of their folders keeps that `bt`, so a folder is opened by a sibling's key too.
+ */
+async function cardKeys(stories, device) {
+  const folders = [];
+  for await (const [name, handle] of stories.entries()) {
+    if (handle.kind === "directory") folders.push([name, handle]);
+  }
+  const found = [device];
+  const seen = new Set();
+  for (const [name, handle] of folders.sort((one, other) => comparePaths(one[0], other[0]))) {
+    const raw = await existingFile(handle, FLAM_SAVE_FILE);
+    if (raw === null) continue;
+    const mark = hex(raw);
+    if (seen.has(mark)) continue;
+    seen.add(mark);
+    try {
+      found.push(folderCipher(raw, name));
+    } catch {
+      continue;
+    }
+  }
+  return found;
+}
+
+/**
+ * The keys one story folder's ciphered files were written with.
+ *
+ * A story this tool wrote carries no `bt` and is ciphered with the card's own `.mdf` keys.
+ * A story the card's store sold carries a 32-byte `bt`, and the card's keys open nothing in
+ * it: the key is the first half, the IV the second. Which of them was used is answered by
+ * the folder itself - the key that turns its `info` into text is the one it was written
+ * with - so every key the card keeps is tried, the folder's own first. A folder no key on
+ * the card opens has no key to give back.
+ */
+async function storyCipher(name, files, device, keys = null) {
+  const candidates = [...(keys ?? [device])];
+  const save = files.find((entry) => entry.name.toLowerCase() === FLAM_SAVE_FILE);
+  if (save !== undefined) candidates.unshift(folderCipher(await fileBytes(save.handle), name));
+  const info = files.find((entry) => entry.name.toLowerCase() === FLAM_INFO_FILE);
+  if (info === undefined) return candidates[0];
+  const raw = await fileBytes(info.handle);
+  for (const cipher of candidates) {
+    let body;
+    try {
+      body = cipher.decrypt(raw);
+    } catch {
+      continue;
+    }
+    if (readsAsText(body)) return cipher;
+  }
+  throw new CardError(`${name} was written with a key this card does not keep: its scripts cannot be read back`);
 }
 
 /**
@@ -697,19 +759,18 @@ export async function flamStories(root, names = {}, sources = {}) {
   const device = flamDevice(mdf);
   const stories = await existingFolder(root, FLAM_STORIES_DIR);
   if (stories === null) throw new CardError(`${root.name} has no ${FLAM_STORIES_DIR} folder: it is not a mounted Flam`);
+  const keys = await cardKeys(stories, device);
   const entries = [];
   for (const uuid of await flamFolders(stories)) {
     const folder = await stories.getDirectoryHandle(uuid);
     const files = await cardFiles(folder);
     const info = files.find((entry) => entry.name.toLowerCase() === FLAM_INFO_FILE);
-    const cipher = await storyCipher(files, device);
     let title = "";
-    if (info !== undefined) {
-      try {
-        title = flamTitle(cipher.decrypt(await fileBytes(info.handle)));
-      } catch {
-        title = "";
-      }
+    try {
+      const cipher = await storyCipher(uuid, files, device, keys);
+      if (info !== undefined) title = flamTitle(cipher.decrypt(await fileBytes(info.handle)));
+    } catch {
+      title = "";
     }
     entries.push({
       uuid,
@@ -731,7 +792,7 @@ async function unpackFlam(root, uuid) {
   if (stories === null) throw new CardError(`${root.name} has no ${FLAM_STORIES_DIR} folder: it is not a mounted Flam`);
   const folder = await storyFolderAt(stories, uuid, uuid.toLowerCase(), (one) => one.toLowerCase());
   const files = await cardFiles(folder);
-  const cipher = await storyCipher(files, device);
+  const cipher = await storyCipher(folder.name, files, device, await cardKeys(stories, device));
   const entries = [];
   for (const item of files) {
     const planned = flamUnplan(item.name);

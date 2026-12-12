@@ -265,7 +265,7 @@ Three things the store's scripts say have no equivalent in this graph, so a rewr
 
 ### Merlin (beta)
 
-No screen, no story graph: the micro-SD card holds one flat folder of `.mp3` and `.jpg` files named with a uuid, and a `playlist.bin` listing them as 152-byte records — the tree, the titles and the order are all in that file. `--format merlin` writes one record for the story and one per part, each MP3 at 44.1 kHz stereo 128 kb/s with no ID3 tag, each picture a 128×128 JPEG. The device never reads a record's title aloud, so each part's audio starts with its chapter card spoken.
+No screen, no story graph: the micro-SD card holds one flat folder of `.mp3` and `.jpg` files named with a uuid, and a `playlist.bin` listing them as 152-byte records — the tree, the titles and the order are all in that file. `--format merlin` writes one record for the story and one per part, each MP3 at 44.1 kHz stereo 128 kb/s with no ID3 tag, each picture a 128×128 JPEG. The device never reads a record's title aloud, so each part's audio starts with its chapter card spoken. The window keeps the cover frame, the Display card and the card text for it, because its pictures are still cut to 128×128; **Test the story** is greyed for it, and the page hides its **Test the story** — the drawn machine walks a story graph, and this export has none.
 
 `--merlin-merge PLAYLIST.bin` writes a file holding the card's own records plus this story under its root; without it the file lists only this story, and the card's own content stops showing until its original file is put back. `IMPORT.txt` in the archive says which files to copy and which ones (`sleep.cfg`, `wifi.cfg`, the `default` folder) never to delete.
 

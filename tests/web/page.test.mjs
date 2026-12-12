@@ -66,7 +66,6 @@ test("the fields a pack with no pictures has nothing to answer for are put away"
     ["cover-section", "coverSection"],
     ["cards-words", "cardsWordsCard"],
     ["cards-sound", "cardsSoundCard"],
-    ["test", "testButton"],
   ];
   assert.ok(js.includes('const NO_CARDS = ["mp3", "daisy2", "daisy3"];'), "the packs of audio alone are not named");
   for (const [id, name] of rows) {
@@ -76,6 +75,22 @@ test("the fields a pack with no pictures has nothing to answer for are put away"
       `#${id} is not hidden for the packs that carry no pictures`,
     );
   }
+});
+
+test("the drawn player is put away for the export that carries no story graph", () => {
+  assert.ok(html.includes('id="test"'), "the page has no Test button to put away");
+  assert.ok(
+    js.includes('const NO_GRAPH = [...NO_CARDS, "merlin"];'),
+    "the export with no story graph is not named beside the packs of audio alone",
+  );
+  assert.ok(
+    js.includes("testButton.hidden = NO_GRAPH.includes(format)"),
+    "#test stays for a Merlin export, whose story the drawn machine cannot walk",
+  );
+  assert.ok(
+    js.includes("coverSection.hidden = NO_CARDS.includes(format)"),
+    "a Merlin export cuts pictures, so its cover stays framed",
+  );
 });
 
 test("the fields that letter a card are greyed for the player that draws the number alone", () => {

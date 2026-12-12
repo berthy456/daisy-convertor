@@ -54,6 +54,7 @@ from .cli import (
     MACHINE_FORMATS,
     MACHINE_OF,
     MACHINES,
+    NO_GRAPH,
     OVERWRITE,
     PLAYER,
     command_line,
@@ -3381,7 +3382,9 @@ class App:
             self.display_card.grid()
         else:
             self.display_card.grid_remove()
-        self.test_button.configure(state="normal" if cards else "disabled")
+        # A Merlin run draws its pictures and keeps its cover, but its export holds no
+        # graph for the drawn player to walk, so the button is put away for it alone.
+        self.test_button.configure(state="normal" if self.format_var.get() not in NO_GRAPH else "disabled")
 
     def _show_negative(self) -> None:
         """Only a grey screen can be turned inside out; the colour ones have no such choice.

@@ -5111,6 +5111,21 @@ def test_a_daisy_pack_hides_the_picture_and_the_emulator(app: gui.App) -> None:
     assert app.seconds_line.grid_info() == {}, "and there is no card to open on an extract"
 
 
+def test_a_merlin_keeps_its_pictures_and_has_no_story_to_test(app: gui.App) -> None:
+    """A Merlin export cuts its pictures to 128x128 and keeps its cover, so the Display
+    section stays for it. Its story is a flat folder of audio whose menu lives in
+    `playlist.bin`, which holds no graph for the drawn player to walk."""
+    app.root.update_idletasks()
+    app.format_var.set("merlin")
+    app._show_cover()
+    app.root.update_idletasks()
+    assert app.display_card.grid_info(), "a Merlin card has pictures to fit"
+    assert app.crop_preview.grid_info(), "with a screen to fit them into"
+    assert app.cover_card.grid_info(), "and a cover of its own"
+    assert app.osd_card.grid_info()
+    assert app.test_button.instate(["disabled"]), "its export holds no story graph to play"
+
+
 def test_the_negative_is_offered_for_the_grey_screen_only(app: gui.App) -> None:
     """A colour screen has nothing to turn inside out, so it is not shown a box for it."""
     assert app.negative_box not in app.crop_side.pack_slaves(), "a colour player has no negative to tick"

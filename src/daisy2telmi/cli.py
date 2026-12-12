@@ -64,11 +64,15 @@ log = logging.getLogger(__name__)
 # The mp3 pack and the DAISY pack have no story graph and no pictures either: one is
 # for an ordinary audio player, the other for a DAISY player, which reads the book off
 # its own table of contents. The Yoto export has no pictures either: its card is a link
-# the player scans, and the story behind it lives on Yoto's servers. These three are the
+# the player scans, and the story behind it lives on Yoto's servers. These four are the
 # formats written without a card.
 FORMATS = ("telmi", "lunii", "lunii-pk", "flam", "flam-pk", "merlin", "mp3", "daisy2", "daisy3", "yoto")
 NO_CARDS = ("mp3", "daisy2", "daisy3", "yoto")
 CARD_FORMATS = tuple(fmt for fmt in FORMATS if fmt not in NO_CARDS)
+# The emulator walks a story graph. A Merlin export has none — its story is a flat
+# folder of audio whose menu lives in `playlist.bin` — so it is left out of the player
+# along with the four above, which have no graph either.
+NO_GRAPH = (*NO_CARDS, "merlin")
 # Keyed by the formats above, and by the players a story read back in was drawn for:
 # "yoto" is both — the Yoto player is one of those, and the Yoto export is one of these.
 PLAYER = {

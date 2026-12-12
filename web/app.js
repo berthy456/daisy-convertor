@@ -190,6 +190,10 @@ let format = "telmi";
 // The two outputs a player is handed as audio alone: no cover to frame, no card to
 // letter, no story graph to test. The desktop app names the same pair.
 const NO_CARDS = ["mp3", "daisy2", "daisy3"];
+// The drawn machine in `emulator.js` walks a story graph. A Merlin export has none — its
+// story is a flat folder of audio whose menu lives in `playlist.bin` — so it is left out
+// of the player along with the three above, which have no graph either.
+const NO_GRAPH = [...NO_CARDS, "merlin"];
 // Each player and the archives this page can write for it. The page asks for the
 // player first and the archive second, the way the desktop window does; a player
 // that writes one archive is never asked for one.
@@ -646,7 +650,7 @@ function showFormat() {
   // nor the ones that voice it have anything to answer for.
   cardsWordsCard.hidden = NO_CARDS.includes(format);
   cardsSoundCard.hidden = NO_CARDS.includes(format);
-  testButton.hidden = NO_CARDS.includes(format);
+  testButton.hidden = NO_GRAPH.includes(format);
   showArchives();
   showSend();
   showCardText();

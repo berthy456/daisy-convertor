@@ -464,18 +464,42 @@ test("each flam story is marked by the tool that wrote it", async () => {
   );
 });
 
+/** Saves one story through a rewrite that only says it was given the story. */
+const savedThrough = async (card, uuid) => {
+  const given = [];
+  const saved = await saveFlamStory(card, uuid, (story) => {
+    given.push(story);
+    return { name: "built.pk", bytes: new TextEncoder().encode("built") };
+  });
+  return { saved, story: given[0] };
+};
+const entryOf = (story, name) => story.entries.find((entry) => entry.name === name);
+
 test("a story the flam store sold is opened on its own key, not the card's", async () => {
   const card = await flamCard();
   await storeStory(card, FOREIGN, "L'hôtel fantastique");
   const [story] = await flamStories(card);
   assert.equal(story.title, "L'hôtel fantastique");
 
-  const saved = await saveFlamStory(card, FOREIGN);
+  const { saved, story: unpacked } = await savedThrough(card, FOREIGN);
   assert.equal(saved.name, "L_h_tel_fantastique.flam.00112233.plain.pk");
-  const back = new Map((await readZip(saved.bytes)).map((entry) => [entry.name, entry.data]));
-  assert.deepEqual([...back.keys()], ["info.plain", "main.lua", "script/story.lua", "uuid.bin", "version"]);
-  assert.equal(new TextDecoder().decode(back.get("main.lua")), "return require('script/story.lua')\n");
-  assert.equal(back.has("bt"), false, "the story's own key stays on the card");
+  assert.deepEqual(unpacked.entries.map((entry) => entry.name), [
+    "info.plain",
+    "main.lua",
+    "script/story.lua",
+    "uuid.bin",
+    "version",
+  ]);
+  assert.equal(new TextDecoder().decode(entryOf(unpacked, "main.lua").data), "return require('script/story.lua')\n");
+  assert.equal(unpacked.entries.some((entry) => entry.name === "bt"), false, "the story's own key stays on the card");
+  assert.equal(new TextDecoder().decode(saved.bytes), "built", "the pack is the one built from the story");
+});
+
+test("a story the store wrote is not saved as it stands", async () => {
+  const card = await flamCard();
+  await storeStory(card, FOREIGN, "L'hôtel fantastique");
+
+  await assert.rejects(async () => saveFlamStory(card, FOREIGN), /written by the store/);
 });
 
 test("a store story whose key a sibling folder holds is opened on that key", async () => {
@@ -489,12 +513,11 @@ test("a store story whose key a sibling folder holds is opened on that key", asy
     ["L'hôtel fantastique", "Le Louvre"],
   );
 
-  const saved = await saveFlamStory(card, SECOND);
+  const { saved, story: unpacked } = await savedThrough(card, SECOND);
   assert.equal(saved.name, "Le_Louvre.flam.99887766.plain.pk");
-  const back = new Map((await readZip(saved.bytes)).map((entry) => [entry.name, entry.data]));
-  assert.equal(new TextDecoder().decode(back.get("info.plain")), "Le Louvre");
-  assert.equal(new TextDecoder().decode(back.get("main.lua")), "return require('script/story.lua')\n");
-  assert.equal(new TextDecoder().decode(back.get("script/story.lua")), "return {}\n");
+  assert.equal(unpacked.title, "Le Louvre");
+  assert.equal(new TextDecoder().decode(entryOf(unpacked, "main.lua").data), "return require('script/story.lua')\n");
+  assert.equal(new TextDecoder().decode(entryOf(unpacked, "script/story.lua").data), "return {}\n");
 });
 
 test("a store story no key on the card opens is refused, and still listed", async () => {

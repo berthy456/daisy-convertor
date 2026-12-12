@@ -11,11 +11,11 @@ installCanvasStub();
 
 const ROOT = new URL("../..", import.meta.url);
 
+const { encode } = await import("../../web/lif.js");
 const { extractBook } = await import("../../web/daisy.js");
 const { findStoryCover, findStoryDir } = await import("../../web/story.js");
 const { RUNTIME_SCRIPTS, readGraph } = await import("../../web/flam_store.js");
-const { buildStoryZip } = await import("../../web/convert.js");
-const { buildFlamPk, flamRuntime } = await import("../../web/flam.js");
+const { flamRuntime, rewriteFlamStory } = await import("../../web/flam.js");
 const { readZip } = await import("../../web/zip.js");
 
 // The page fetches the story runtime from its own folder; the test answers with the files on disk.
@@ -258,20 +258,32 @@ function Mini_Inventory.InitVariables()
 end
 `;
 
+// Each picture the scripts name, at the size and the flat colour the desktop fixture gives it.
 const PICTURES = [
-  "title_card.lif",
-  "thumbnail.lif",
-  "titre_chapitre.lif",
-  "start.lif",
-  "besace.lif",
-  "A01_list_ch1.lif",
-  "A01_list_ch2.lif",
-  "A02_hnotif.lif",
-  "A03_hnotif.lif",
-  "fin.lif",
-  "titre_inv_clef.lif",
-  "titre_inv_meule.lif",
+  ["title_card.lif", 116, 120, [38, 66, 92]],
+  ["thumbnail.lif", 104, 136, [38, 66, 92]],
+  ["titre_chapitre.lif", 60, 65, [214, 176, 66]],
+  ["start.lif", 104, 136, [96, 122, 88]],
+  ["besace.lif", 104, 136, [122, 96, 66]],
+  ["A01_list_ch1.lif", 104, 136, [72, 108, 142]],
+  ["A01_list_ch2.lif", 104, 136, [142, 108, 72]],
+  ["A02_hnotif.lif", 110, 142, [188, 154, 62]],
+  ["A03_hnotif.lif", 110, 142, [96, 142, 118]],
+  ["fin.lif", 110, 142, [148, 74, 74]],
+  ["titre_inv_clef.lif", 128, 128, [206, 178, 92]],
+  ["titre_inv_meule.lif", 128, 128, [120, 152, 128]],
 ];
+
+const flat = (width, height, [red, green, blue]) => {
+  const pixels = new Uint8Array(width * height * 4);
+  for (let at = 0; at < pixels.length; at += 4) {
+    pixels[at] = red;
+    pixels[at + 1] = green;
+    pixels[at + 2] = blue;
+    pixels[at + 3] = 255;
+  }
+  return encode(width, height, pixels);
+};
 
 const SOUNDS = [
   "title_card.mp3",
@@ -297,7 +309,7 @@ const PACK = [
   { name: "main.lua", data: bytes(MAIN_LUA) },
   { name: "script/Mini-Story.lua", data: bytes(BRANCH_LUA) },
   { name: "script/Mini-Inventory.lua", data: bytes(INVENTORY_LUA) },
-  ...PICTURES.map((name) => ({ name: `img/${name}`, data: bytes(name) })),
+  ...PICTURES.map(([name, width, height, colour]) => ({ name: `img/${name}`, data: flat(width, height, colour) })),
   // A real MP3, so the Flam build can count its frames.
   ...SOUNDS.map((name) => ({ name: `sounds/${name}`, data: SILENCE })),
 ];
@@ -474,12 +486,22 @@ const stagesOf = (entries) => readGraph(entries, "").stages;
 // The page's own export of it.
 
 test("a story the store sold is written out as a standard pack, and reads back as one", async () => {
-  const story = await buildStoryZip(PACK, SILENCE, () => {}, { pack: "Mini-Story", player: "flam-pk", style: "colour" });
-  const pack = await buildFlamPk(story, { runtime: await flamRuntime() });
+  const pack = await rewriteFlamStory(
+    { folder: "Mini-Story", title: TITLE, entries: PACK },
+    { runtime: await flamRuntime(), silentMp3: SILENCE },
+  );
   const entries = await readZip(pack.bytes);
+  const names = entries.map((entry) => entry.name);
+  const holds = (name) => names.includes(name);
 
   assert.ok(pack.name.endsWith(".plain.pk"), pack.name);
   assert.deepEqual(findStoryDir(entries), { root: "", layout: "plain" }, "the pack the Flam card holds has no folder of its own");
+  assert.ok(holds("script/nodes.lua") && holds("main.lua"), "the story is read through the graph this tool writes");
+  assert.equal(names.some((name) => name.endsWith(".lsf")), false, "the store's own scripts do not travel");
+  assert.deepEqual(CHAPTERS.map((_, n) => holds(`sounds/s${n}.mp3`)), CHAPTERS.map(() => true), "each chapter plays its own sound");
+  assert.deepEqual(CHAPTERS.map((_, n) => holds(`img/m${n}.lif`)), CHAPTERS.map(() => true), "each card carries a picture");
+  assert.ok(holds("sounds/c0.mp3"), "the chapter title the store spoke is kept as the card's own");
+  assert.ok(holds("sounds/title.mp3") && holds("img/title.lif"), "the title card the store drew travels with it");
 
   const book = extractBook(entries, "chapter");
   assert.deepEqual(
@@ -488,4 +510,23 @@ test("a story the store sold is written out as a standard pack, and reads back a
   );
   assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE]);
   assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
+});
+
+test("the rewrite letters each rebuilt card with the words the caller gives it", async () => {
+  const said = [];
+  await rewriteFlamStory(
+    { folder: "Mini-Story", title: TITLE, entries: PACK },
+    {
+      runtime: await flamRuntime(),
+      silentMp3: SILENCE,
+      cardLabel: (number, total) => {
+        said.push([number, total]);
+        return `Partie ${number}/${total}`;
+      },
+    },
+  );
+  assert.deepEqual(
+    said,
+    CHAPTERS.map((_, n) => [n + 1, CHAPTERS.length]),
+  );
 });

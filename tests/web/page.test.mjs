@@ -294,7 +294,10 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
     "the card's stories are never read",
   );
   assert.ok(
-    js.includes("saveFlamStory(card.root, story.uuid)") && js.includes("saveLuniiStory(card.root, story.uuid, story.title)"),
+    js.includes("saveFlamStory(card.root, story.uuid, async (unpacked)") &&
+      js.includes("rewriteFlamStory(unpacked, { runtime: await runtimeFiles(), silentMp3, cardLabel: label })") &&
+        js.includes('text(cardLanguage(), "card_label"') &&
+      js.includes("saveLuniiStory(card.root, story.uuid, story.title)"),
     "no story is saved back off the card",
   );
   assert.ok(html.includes('data-i18n="stories_all"'), "the tick naming the whole list has no word for it");
@@ -342,6 +345,11 @@ test("the card work says what it is doing and writes a line for every pack it co
   assert.ok(
     js.includes("failed.push(`${name}: ${error.message ?? error}`)") && js.includes("cardHeld = failed.length ? failed[0]"),
     "one story the card cannot open stops the whole save",
+  );
+  assert.ok(
+    js.includes('storiesNote.textContent = t("stories_rewriting"') &&
+      [...words.matchAll(/^\s*stories_rewriting: "(.*)",$/gm)].length === 10,
+    "a story the store wrote is rebuilt in silence",
   );
 });
 

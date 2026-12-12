@@ -39,7 +39,7 @@ import {
 } from "./cover.js";
 import { findCover, inPack } from "./covers.js";
 import { CAPTION_FORMATS, CARD_SNIPPET_SECONDS, PAUSE_LEVELS, buildStoryZip, firstSeconds, partTitle } from "./convert.js";
-import { buildFlamPk, flamRuntime, replacedText } from "./flam.js";
+import { buildFlamPk, flamRuntime, replacedText, rewriteFlamStory } from "./flam.js";
 import { prepare } from "./fonts.js";
 import { LANGUAGES, NAMES, apply, chapterWords, pickLanguage, storyLanguage, text } from "./i18n.js";
 import { buildPlainPk, buildStudioZip, packName } from "./lunii.js";
@@ -1626,7 +1626,15 @@ async function saveCardStories() {
       try {
         const pack =
           card.machine === "flam"
-            ? await saveFlamStory(card.root, story.uuid)
+            ? await saveFlamStory(card.root, story.uuid, async (unpacked) => {
+                // A story the store sold is written in the store's own scripts, which only
+                // that card's player can run, so it is read back into our graph first.
+                storiesNote.textContent = t("stories_rewriting", { story: name });
+                // The rebuilt cards are lettered as the desktop letters them: the word for the
+                // part, its number and its total, in the language the page speaks.
+                const label = (number, total) => text(cardLanguage(), "card_label", { n: number, total });
+                return rewriteFlamStory(unpacked, { runtime: await runtimeFiles(), silentMp3, cardLabel: label });
+              })
             : await saveLuniiStory(card.root, story.uuid, story.title);
         await writeFile(await folder.getFileHandle(pack.name, { create: true }), pack);
         log(t("stories_saved_one", { pack: pack.name }));

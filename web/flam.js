@@ -7,10 +7,12 @@
 // and `script/*.lua` the story runtime the pack runs on, and `info.plain`,
 // `version` and `uuid.bin` what the launcher lists the story under.
 
-import { cardOnCanvas, fitOnCanvas } from "./cover.js";
+import { cardOnCanvas, coverBitmap, fitOnCanvas } from "./cover.js";
+import { buildStoryZip } from "./convert.js";
 import { encode as encodeLif } from "./lif.js";
 import { dump } from "./lua.js";
 import { build as seekTable } from "./mp3map.js";
+import { findStoryCover } from "./story.js";
 import { writeZip } from "./zip.js";
 
 const SCENE = [320, 212];
@@ -649,6 +651,35 @@ export async function buildFlamPk(story, { runtime }) {
   files.set("uuid.bin", digest);
 
   return { name: packName(title, digest), bytes: await writeZip(canonical(files)), replaced };
+}
+
+/**
+ * A story the store sold, rebuilt as the pack this tool writes.
+ *
+ * The store's own scripts describe the story screen by screen; `flam_store` reads them back
+ * into the graph `script/nodes.lua` holds, and the story is built again from that graph,
+ * keeping the pictures and the sounds the store shipped with it. The store spoke its own
+ * chapter titles and its own title card, so nothing here is said that the store did not
+ * already say: no card audio is made, and a card the store left silent stays silent.
+ *
+ * `story` is the story as the card holds it, read back by `card.saveFlamStory`. Each card is
+ * lettered with `cardLabel`, which the caller words in the language it speaks.
+ */
+export async function rewriteFlamStory(story, { runtime, silentMp3, cardLabel, onProgress = () => {} }) {
+  const cover = findStoryCover(story.entries);
+  const built = await buildStoryZip(story.entries, silentMp3, onProgress, {
+    pack: story.folder,
+    player: "flam-pk",
+    style: "colour",
+    cover: cover === null ? null : await coverBitmap(cover),
+    // The story carries a picture of its own for each of its parts, so each card is drawn
+    // over that picture, and the picture its title screen names is the cover.
+    carried: true,
+    coverOwn: true,
+    cardLabel,
+    cardAudio: async () => null,
+  });
+  return buildFlamPk(built, { runtime });
 }
 
 const RUNTIME_HEADS = [

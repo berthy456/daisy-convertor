@@ -40,6 +40,7 @@ const FLAM_INFO_FILE = "info";
 const FLAM_SAVE_FILE = "bt";
 // What each tool leaves in a story folder on the card, used only to tell the three apart.
 const FLAM_GRAPH_CARD_FILE = "script/nodes.lsf";
+const FLAM_GRAPH_PACK_FILE = "script/nodes.lua";
 const FLAM_MAIN_CARD_FILE = "main.lsf";
 const LUNII_LAYOUT_FILES = new Set(["li", "ni", "nm", "ri", "si"]);
 const AES_BLOCK = 16;
@@ -826,10 +827,26 @@ async function unpackFlam(root, uuid) {
  * keys its `.mdf` carries - but nothing after that does. The pack holds those files
  * deciphered, each other file as the card holds it, and no `key`: that file is the card's
  * serial, the one thing tying a story folder to the machine it was written on.
+ *
+ * A story this tool installed is copied file for file. A story the store sold is handed to
+ * `rewrite` first: its scripts call the player modules the store's own card ships beside
+ * them, which no other Flam has, so its screens have to be read back into this tool's graph
+ * before the story can travel. `rewrite` is given the unpacked story and answers with the
+ * pack built from it; only its bytes are kept, since the pack is named after the story
+ * folder it came out of, not after the story id the rebuild gave it.
  */
-export async function saveFlamStory(root, uuid) {
+export async function saveFlamStory(root, uuid, rewrite = null) {
   const story = await unpackFlam(root, uuid);
-  return { name: flamPackName(story.title, uuidBytes(uuid)), bytes: await writeZip(story.entries) };
+  const name = flamPackName(story.title, uuidBytes(uuid));
+  if (story.entries.some((entry) => entry.name === FLAM_GRAPH_PACK_FILE)) {
+    return { name, bytes: await writeZip(story.entries) };
+  }
+  if (rewrite === null) {
+    throw new CardError(
+      `${story.folder} was written by the store: its scripts need the player that card ships beside them, so it cannot be saved as it stands`,
+    );
+  }
+  return { name, bytes: (await rewrite(story)).bytes };
 }
 
 /**

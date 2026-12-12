@@ -208,8 +208,8 @@ for (const [machine, archives] of Object.entries(MACHINE_FORMATS)) {
 // A card machine is offered a third name that is no archive at all: the run that writes
 // the story onto the card instead of into a file the user then has to copy. It builds the
 // card's own archive, and only Chrome and Edge can be asked for the card's folder.
-const SEND_NAME = { lunii: "send-lunii", flam: "send-flam" };
-const SEND_ARCHIVE = { "send-lunii": "lunii-pk", "send-flam": "flam-pk" };
+const SEND_NAME = { lunii: "send-lunii", flam: "send-flam", merlin: "send-merlin" };
+const SEND_ARCHIVE = { "send-lunii": "lunii-pk", "send-flam": "flam-pk", "send-merlin": "merlin" };
 let sendTo = null;
 // Where the frame sits over the cover and how far it is enlarged. `focus` stays
 // null until the user drags the frame somewhere of their own; until then the frame
@@ -1344,7 +1344,9 @@ function offer(name, bytes) {
 
 /** Write the built pack onto the card, the way the window's own installer does. */
 function installOnCard(card, pack) {
-  return sendTo === "flam" ? installFlam(pack, card) : installLunii(pack, card);
+  if (sendTo === "flam") return installFlam(pack, card);
+  if (sendTo === "merlin") return installMerlin(pack, card);
+  return installLunii(pack, card);
 }
 
 /**

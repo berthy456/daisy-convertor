@@ -341,8 +341,9 @@ jobs:
           - os: macos-15-intel
             arch: x86_64
     runs-on: ${{ matrix.os }}
-    # A job's clock starts when it is queued, not when a runner picks it up, and a
-    # congested macos-15-intel runner has held this leg past 20 minutes without building.
+    # A job's clock starts when it is queued, not when a runner picks it up. Both of the
+    # v1.8.7 runs spent their whole 45 minutes in Install on macos-15-intel, building
+    # Homebrew formulae from source (xz, then cmake 4.4.3 -> 4.5.1) and building nothing.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -350,6 +351,11 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install
+        # The runner image carries ffmpeg's dependencies. Left to itself brew upgrades
+        # them, and cmake 4.5.1 has no bottle for macos-15-intel: 25 minutes of make.
+        env:
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
           brew install ffmpeg espeak-ng
           python -m pip install --upgrade pip

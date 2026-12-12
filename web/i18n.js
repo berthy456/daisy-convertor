@@ -216,6 +216,8 @@ export const UI = {
     stories_unknown: "Unknown story",
     stories_count: "{n} story(ies) on the {machine}",
     stories_empty: "The {machine} holds no story",
+    stories_no_readback:
+      "The {machine} keeps its stories in its own menu, which this page cannot read back: send a pack onto it instead.",
     stories_none: "No story is ticked on the list",
     stories_no_card: "Read the card first",
     stories_not_card: "The folder you picked holds no Lunii or Flam story",
@@ -430,6 +432,8 @@ export const UI = {
     stories_unknown: "Histoire inconnue",
     stories_count: "{n} histoire(s) sur le {machine}",
     stories_empty: "Le {machine} ne contient aucune histoire",
+    stories_no_readback:
+      "Le {machine} garde ses histoires dans son propre menu, que cette page ne peut pas relire : envoyez-y un pack.",
     stories_none: "Aucune histoire n'est cochée sur la liste",
     stories_no_card: "Lisez d'abord la carte",
     stories_not_card: "Le dossier choisi ne contient aucune histoire de Lunii ou de Flam",
@@ -637,6 +641,7 @@ export const UI = {
     stories_unknown: "未知故事",
     stories_count: "{machine} 上有 {n} 个故事",
     stories_empty: "{machine} 上没有故事",
+    stories_no_readback: "{machine} 把故事保存在它自己的菜单里，本页无法读回；请改为向它发送故事包。",
     stories_none: "列表上没有勾选任何故事",
     stories_no_card: "请先读取存储卡",
     stories_not_card: "所选文件夹里没有 Lunii 或 Flam 故事",
@@ -844,6 +849,7 @@ export const UI = {
     stories_unknown: "قصة غير معروفة",
     stories_count: "{n} قصة على {machine}",
     stories_empty: "لا تحتوي {machine} على أي قصة",
+    stories_no_readback: "تحتفظ {machine} بقصصها في قائمتها الخاصة، ولا تستطيع هذه الصفحة قراءتها من جديد؛ أرسل إليها حزمة بدلًا من ذلك.",
     stories_none: "لم يتم تحديد أي قصة في القائمة",
     stories_no_card: "اقرأ البطاقة أولًا",
     stories_not_card: "المجلد المختار لا يحتوي قصة Lunii أو Flam",
@@ -1057,6 +1063,8 @@ export const UI = {
     stories_unknown: "Bilinmeyen hikâye",
     stories_count: "{machine} kartında {n} hikâye",
     stories_empty: "{machine} hiçbir hikâye barındırmıyor",
+    stories_no_readback:
+      "{machine} hikâyelerini kendi menüsünde saklar; bu sayfa onları geri okuyamaz: bunun yerine bir paket gönderin.",
     stories_none: "Listede hiçbir hikâye seçili değil",
     stories_no_card: "Önce kartı okuyun",
     stories_not_card: "Seçtiğiniz klasörde Lunii veya Flam hikâyesi yok",
@@ -1271,6 +1279,8 @@ export const UI = {
     stories_unknown: "Unbekannte Geschichte",
     stories_count: "{n} Geschichten auf dem {machine}",
     stories_empty: "Der {machine} enthält keine Geschichte",
+    stories_no_readback:
+      "Der {machine} bewahrt seine Geschichten in seinem eigenen Menü, das diese Seite nicht zurücklesen kann: Sende stattdessen ein Paket darauf.",
     stories_none: "Auf der Liste ist keine Geschichte angewählt",
     stories_no_card: "Zuerst die Karte lesen",
     stories_not_card: "Der gewählte Ordner enthält keine Lunii- oder Flam-Geschichte",
@@ -1485,6 +1495,8 @@ export const UI = {
     stories_unknown: "Storia sconosciuta",
     stories_count: "{n} storie sulla {machine}",
     stories_empty: "{machine} non contiene storie",
+    stories_no_readback:
+      "Il {machine} conserva le sue storie nel proprio menu, che questa pagina non può rileggere: invia invece un pacchetto.",
     stories_none: "Nessuna storia è selezionata nell'elenco",
     stories_no_card: "Prima leggi la scheda",
     stories_not_card: "La cartella scelta non contiene storie Lunii o Flam",
@@ -1699,6 +1711,8 @@ export const UI = {
     stories_unknown: "Cuento desconocido",
     stories_count: "{n} cuentos en la {machine}",
     stories_empty: "La {machine} no contiene ningún cuento",
+    stories_no_readback:
+      "El {machine} guarda sus cuentos en su propio menú, que esta página no puede volver a leer: envía un pack.",
     stories_none: "Ningún cuento está marcado en la lista",
     stories_no_card: "Primero lee la tarjeta",
     stories_not_card: "La carpeta elegida no contiene ningún cuento de Lunii o Flam",
@@ -1913,6 +1927,8 @@ export const UI = {
     stories_unknown: "História desconhecida",
     stories_count: "{n} histórias no {machine}",
     stories_empty: "O {machine} não contém nenhuma história",
+    stories_no_readback:
+      "O {machine} guarda suas histórias em seu próprio menu, que esta página não consegue reler: envie um pacote.",
     stories_none: "Nenhuma história está marcada na lista",
     stories_no_card: "Primeiro leia o cartão",
     stories_not_card: "A pasta escolhida não contém histórias de Lunii ou Flam",
@@ -2127,6 +2143,8 @@ export const UI = {
     stories_unknown: "Onbekend verhaal",
     stories_count: "{n} verhalen op de {machine}",
     stories_empty: "De {machine} bevat geen verhaal",
+    stories_no_readback:
+      "De {machine} bewaart zijn verhalen in zijn eigen menu, dat deze pagina niet terug kan lezen: stuur er een pakket naartoe.",
     stories_none: "Er is geen verhaal aangevinkt in de lijst",
     stories_no_card: "Lees eerst de kaart",
     stories_not_card: "De gekozen map bevat geen Lunii- of Flam-verhaal",

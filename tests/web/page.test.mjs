@@ -306,8 +306,32 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
     "the tick naming the whole list answers nothing",
   );
   assert.ok(js.includes("box.checked = storiesAll.checked"), "the tick leaves the list's own ticks alone");
-  assert.ok(js.includes("installFlam(pack, card.root)") && js.includes("installLunii(pack, card.root)"), "no pack is sent onto the card");
+  assert.ok(
+    js.includes("installFlam(pack, card.root)") &&
+      js.includes("installLunii(pack, card.root)") &&
+      js.includes("installMerlin(pack, card.root)"),
+    "no pack is sent onto the card",
+  );
   assert.ok(at('id="stories-list"') < at('id="names-update"'), "the story lists are not put under the card's own list");
+});
+
+test("a Merlin card is sent to, and never read back", async () => {
+  const words = await readFile(`${ROOT}web/i18n.js`, "utf8");
+  assert.ok(
+    js.includes('storiesPack.accept = card !== null && card.machine === "merlin" ? ".zip" : ".pk"'),
+    "the picker asks a Merlin card for an archive it cannot read",
+  );
+  assert.ok(js.includes('lowered.endsWith("-merlin.zip")'), "a Merlin export is not named for the machine it is for");
+  assert.ok(js.includes('card.machine === "merlin" ? ".zip" : ".pk"'), "a Merlin card is not asked for a .pk");
+  assert.ok(
+    js.includes('t(card.machine === "merlin" ? "stories_no_readback" : "stories_empty"'),
+    "the panel says nothing about the Merlin card it cannot read",
+  );
+  assert.equal(
+    [...words.matchAll(/stories_no_readback:\s*"([^"]*)"/g)].length,
+    10,
+    "the page does not say in every language that a Merlin card is not read back",
+  );
 });
 
 test("the card work says what it is doing and writes a line for every pack it copies", async () => {

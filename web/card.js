@@ -9,6 +9,7 @@
 
 import { cbcDecrypt, cbcEncrypt, pad, unpad } from "./aes.js";
 import { packName as flamPackName } from "./flam.js";
+import { KIND_FOLDER, KIND_ROOT, MAX_NAME, MerlinError, readPlaylist, writePlaylist } from "./merlin.js";
 import { packName as luniiPackName } from "./lunii.js";
 import { cipherHead, decipherHead, decrypt as teaDecrypt, encrypt as teaEncrypt, TeaError } from "./tea.js";
 import { readZip, writeZip } from "./zip.js";
@@ -76,6 +77,12 @@ const UUID_BYTES = 16;
 const NAME_LEN = 8;
 const LUNII_IGNORED = new Set(["uuid.bin", "_metadata.json", "_thumbnail.png", "bt"]);
 const LUNII_REQUIRED = ["uuid.bin", "li.plain", "ni", "ri.plain", "si.plain"];
+
+const MERLIN_PLAYLIST = "playlist.bin";
+const MERLIN_IMPORT_FILE = "IMPORT.txt";
+const MERLIN_LEFTOVERS = [`${MERLIN_PLAYLIST}.new`, `${MERLIN_PLAYLIST}.bak`];
+// The card's own files: the device made them, and an install never writes one.
+const MERLIN_KEEP = new Set(["sleep.cfg", "wifi.cfg", "default"]);
 
 const hex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const bytesFromHex = (text) => Uint8Array.from(text.match(/../g).map((pair) => parseInt(pair, 16)));
@@ -580,17 +587,187 @@ export async function installLunii(pack, root) {
   return folder;
 }
 
+// A Merlin card: the flat root, and the one file that is its whole menu.
+
+/**
+ * The card's own menu, or null when this folder is not a mounted Merlin.
+ *
+ * `playlist.bin` is the whole menu: every story the card holds is a record of it, so a
+ * card that has one has a root record in it. A file the page cannot read, or one whose
+ * bytes are not whole records, is not a card.
+ */
+async function merlinMenu(root) {
+  const raw = await existingFile(root, MERLIN_PLAYLIST);
+  if (raw === null) return null;
+  let items;
+  try {
+    items = readPlaylist(raw);
+  } catch (error) {
+    if (!(error instanceof MerlinError)) throw error;
+    return null;
+  }
+  const cardRoot = items.find((item) => item.kind === KIND_ROOT);
+  return cardRoot === undefined ? null : { items, root: cardRoot };
+}
+
+/**
+ * The files of the pack that belong on the card: everything but the playlist and the note.
+ *
+ * A Merlin card has no folders, so a pack entry named for one is not a card file at all.
+ */
+function merlinMedia(entries) {
+  const names = [];
+  for (const entry of entries) {
+    const name = entry.name;
+    if (name === MERLIN_PLAYLIST || name === MERLIN_IMPORT_FILE) continue;
+    if (name.includes("/") || name === "" || name === "." || name === "..") {
+      throw new CardError(`${name} is not a file of the card's root: a Merlin card has none`);
+    }
+    if (MERLIN_KEEP.has(name.toLowerCase())) {
+      throw new CardError(`${name} is a file the device made: an install never writes it`);
+    }
+    const at = name.lastIndexOf(".");
+    const stem = at < 0 ? "" : name.slice(0, at);
+    if (stem.length > MAX_NAME) {
+      throw new CardError(`the file name ${JSON.stringify(stem)} is over ${MAX_NAME} characters`);
+    }
+    names.push(name);
+  }
+  return names;
+}
+
+const recordKey = (item) => JSON.stringify([item.id, item.parent, item.kind, item.name, item.title]);
+
+/** Whether this playlist was written over the card's own, with `--merlin-merge`. */
+function alreadyOnTheCard(card, ours) {
+  const mine = new Set(ours.map(recordKey));
+  return card.items.every((item) => mine.has(recordKey(item)));
+}
+
+/** Our records, renumbered above the card's and hung under the card's own root. */
+function joinCard(card, ours) {
+  const oursRoot = ours.find((item) => item.kind === KIND_ROOT) ?? null;
+  const added = ours.filter((item) => item !== oursRoot);
+  const top = Math.max(0, ...card.items.map((item) => item.id));
+  const ids = new Map(added.map((item, at) => [item.id, top + 1 + at]));
+  if (oursRoot !== null) ids.set(oursRoot.id, card.root.id);
+  const under = card.items.filter((item) => item.parent === card.root.id).length;
+  const merged = card.items.map((item) => ({ ...item }));
+  let joined = 0;
+  for (const item of added) {
+    const parent = ids.get(item.parent) ?? card.root.id;
+    let order;
+    if (parent === card.root.id) {
+      order = under + joined;
+      joined += 1;
+    } else {
+      order = item.order;
+    }
+    merged.push({ ...item, id: ids.get(item.id), parent, order });
+  }
+  merged.find((item) => item.id === card.root.id).children += joined;
+  return merged;
+}
+
+/**
+ * Replace the card's `playlist.bin`, keeping a readable one on the card at every step.
+ *
+ * A browser cannot write the new file under a spare name and move it in, so the card's own
+ * bytes are put down as `.bak` first and the new menu is written into `playlist.bin` itself;
+ * what comes back off the card is compared with what was written, and a card that answers
+ * something else gets its own menu back out of the `.bak`.
+ */
+async function writeMerlinPlaylist(root, items) {
+  const body = writePlaylist(items);
+  const backup = `${MERLIN_PLAYLIST}.bak`;
+  await writeAt(root, backup, (await existingFile(root, MERLIN_PLAYLIST)) ?? new Uint8Array(0));
+  try {
+    await writeAt(root, MERLIN_PLAYLIST, body);
+  } catch (error) {
+    // A card that refuses the new menu still holds the old one: only the spare goes.
+    await removeEntry(root, backup);
+    throw error;
+  }
+  if (hex((await existingFile(root, MERLIN_PLAYLIST)) ?? new Uint8Array(0)) !== hex(body)) {
+    await writeAt(root, MERLIN_PLAYLIST, (await existingFile(root, backup)) ?? new Uint8Array(0));
+    await removeEntry(root, backup);
+    throw new CardError(`${MERLIN_PLAYLIST} was not replaced as expected: the card's own menu is back`);
+  }
+  await removeEntry(root, backup);
+}
+
+/**
+ * Write a Merlin export onto the card mounted at `root`, and name the story it added.
+ *
+ * The media goes first: every file of the export is named after a uuid the export made, so
+ * it can only add to the card, and a file the card already carries is refused rather than
+ * replaced. `playlist.bin` is the one file replaced, and a replace that fails takes the
+ * media back off the card.
+ *
+ * Two things the desktop does here are out of a browser's reach. It asks the disk how much
+ * room is left before writing; a picked folder has no such answer, so a card that is full
+ * fails on the write instead. And it writes the new playlist under a spare name and renames
+ * it in, which no browser lets a page do — see `writeMerlinPlaylist`.
+ */
+export async function installMerlin(pack, root) {
+  const card = await merlinMenu(root);
+  if (card === null) {
+    throw new CardError(
+      `${root.name} has no ${MERLIN_PLAYLIST} the device can read at its root: it is not a mounted Merlin`,
+    );
+  }
+  const entries = await readZip(pack.bytes);
+  const held = new Map(entries.map((entry) => [entry.name, entry.data]));
+  const oursRaw = held.get(MERLIN_PLAYLIST);
+  if (oursRaw === undefined) throw new CardError(`${MERLIN_PLAYLIST} is missing from the pack`);
+  let ours;
+  try {
+    ours = readPlaylist(oursRaw);
+  } catch (error) {
+    if (!(error instanceof MerlinError)) throw error;
+    throw new CardError(`${pack.name}: ${error.message}`);
+  }
+  const names = merlinMedia(entries);
+  for (const name of names) {
+    if ((await existingFile(root, name)) !== null) {
+      throw new CardError(`${name} is already on the card: an install never overwrites what it holds`);
+    }
+  }
+  for (const leftover of MERLIN_LEFTOVERS) {
+    if ((await existingFile(root, leftover)) !== null) {
+      throw new CardError(`${leftover} is left from an interrupted write: remove it first`);
+    }
+  }
+  const written = [];
+  try {
+    for (const name of names) {
+      await writeAt(root, name, held.get(name));
+      written.push(name);
+    }
+    const items = alreadyOnTheCard(card, ours) ? ours.map((item) => ({ ...item })) : joinCard(card, ours);
+    await writeMerlinPlaylist(root, items);
+  } catch (error) {
+    for (const name of written) await removeEntry(root, name);
+    throw error;
+  }
+  const oursRoot = ours.find((item) => item.kind === KIND_ROOT) ?? null;
+  const story = ours.find((item) => item.kind === KIND_FOLDER && item.parent === oursRoot?.id);
+  return story?.title || story?.name || MERLIN_PLAYLIST;
+}
+
 // Reading a card back.
 
 /**
  * Which machine the picked folder is a card of, or null when it is not a card at all.
  *
- * A browser is asked for a folder, not for a card, so the page has to tell the two apart
- * from what is in it: only a Flam keeps a `.mdf`, and only a Lunii keeps a `.md`.
+ * A browser is asked for a folder, not for a card, so the page has to tell the three apart
+ * from what is in it: only a Flam keeps a `.mdf`, only a Lunii keeps a `.md`, and a Merlin
+ * keeps nothing but the `playlist.bin` that is its whole menu.
  */
 export async function cardMachine(root) {
   if ((await existingFile(root, MDF_FILE)) !== null) return "flam";
   if ((await existingFile(root, MD_FILE)) !== null) return "lunii";
+  if ((await merlinMenu(root)) !== null) return "merlin";
   return null;
 }
 

@@ -4,6 +4,7 @@ import {
   flamStories,
   installFlam,
   installLunii,
+  installMerlin,
   luniiStories,
   pickCard,
   saveFlamStory,
@@ -1477,6 +1478,7 @@ function packMachine(name) {
   const lowered = name.toLowerCase();
   if (lowered.includes(".flam.")) return "flam";
   if (lowered.includes(".lunii.")) return "lunii";
+  if (lowered.endsWith("-merlin.zip")) return "merlin";
   return null;
 }
 
@@ -1514,10 +1516,14 @@ async function loadCardStories() {
   drawNames();
   const named = names(lang);
   const listed = sources();
+  // A Merlin card holds its stories as records of its own menu, which nothing here reads
+  // back — the window offers the same card as a send target only.
   cardStories =
     card.machine === "flam"
       ? await flamStories(card.root, named, listed)
-      : await luniiStories(card.root, named, listed);
+      : card.machine === "merlin"
+        ? []
+        : await luniiStories(card.root, named, listed);
   cardTicked = cardStories.map(() => true);
   drawCardStories();
 }
@@ -1548,6 +1554,8 @@ function drawCardStories() {
   storiesList.hidden = storiesHead.hidden = cardStories.length === 0;
   storiesSave.hidden = storiesAllRow.hidden = card === null || cardStories.length === 0;
   storiesPack.disabled = card === null;
+  // A Merlin card reads the export the page wrote, not a `.pk`.
+  storiesPack.accept = card !== null && card.machine === "merlin" ? ".zip" : ".pk";
   storiesDrop.hidden = card === null;
   storiesAll.checked = cardStories.length > 0 && cardTicked.every(Boolean);
   if (card === null) {
@@ -1556,7 +1564,8 @@ function drawCardStories() {
   }
   const machine = t(`machine_${card.machine}`);
   if (cardStories.length === 0) {
-    storiesNote.textContent = cardHeld || t("stories_empty", { machine });
+    storiesNote.textContent =
+      cardHeld || t(card.machine === "merlin" ? "stories_no_readback" : "stories_empty", { machine });
     return;
   }
   storiesNote.textContent = cardHeld || t("stories_count", { n: cardStories.length, machine });
@@ -1655,8 +1664,10 @@ async function saveCardStories() {
 /**
  * Packs from the disk, written onto the card one after the other.
  *
- * A pack the card cannot take - one named for the other machine, or not a pack at all -
- * is refused on its own, the way the window refuses it, and the rest are still sent.
+ * A pack the card cannot take - one named for another machine, or not an archive that card
+ * reads - is refused on its own, the way the window refuses it, and the rest are still sent.
+ * A Merlin card holds no story graph, so what goes onto it is the export the page wrote,
+ * not a `.pk`.
  */
 async function sendCardPacks(files) {
   if (card === null) {
@@ -1665,10 +1676,11 @@ async function sendCardPacks(files) {
   }
   cardHeld = "";
   const machine = t(`machine_${card.machine}`);
+  const wanted = card.machine === "merlin" ? ".zip" : ".pk";
   const accepted = [];
   for (const file of files) {
     const named = packMachine(file.name);
-    if (!file.name.toLowerCase().endsWith(".pk") || (named !== null && named !== card.machine)) {
+    if (!file.name.toLowerCase().endsWith(wanted) || (named !== null && named !== card.machine)) {
       cardHeld = t("stories_wrong_format", { pack: file.name, machine });
       log(cardHeld);
       continue;
@@ -1686,7 +1698,11 @@ async function sendCardPacks(files) {
       storiesNote.textContent = t("stories_sending", { pack: file.name });
       const pack = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
       const folder =
-        card.machine === "flam" ? await installFlam(pack, card.root) : await installLunii(pack, card.root);
+        card.machine === "flam"
+          ? await installFlam(pack, card.root)
+          : card.machine === "merlin"
+            ? await installMerlin(pack, card.root)
+            : await installLunii(pack, card.root);
       folders.push(folder);
       log(t("stories_sent", { name: folder }));
     }

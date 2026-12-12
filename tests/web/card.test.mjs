@@ -1,5 +1,6 @@
-// Writing a story onto a card from the page: the same questions tests/test_flam_device.py
-// and tests/test_lunii_device.py ask of the window, answered against a card held in memory.
+// Writing a story onto a card from the page: the same questions tests/test_flam_device.py,
+// tests/test_lunii_device.py and tests/test_merlin_device.py ask of the window, answered
+// against a card held in memory.
 //
 // The card here is a stand-in for a folder the browser was asked for: same names, same
 // `getDirectoryHandle` / `getFileHandle` / `removeEntry`, no disk and no USB.
@@ -13,12 +14,23 @@ const {
   flamStories,
   installFlam,
   installLunii,
+  installMerlin,
   luniiStories,
   saveFlamStory,
   saveLuniiStory,
 } =
   await import("../../web/card.js");
 const { cbcEncrypt, pad } = await import("../../web/aes.js");
+const {
+  IMPORT_NOTE,
+  KIND_FOLDER,
+  KIND_ROOT,
+  MAX_NAME,
+  Playlist,
+  RECORD_SIZE,
+  pack: packRecord,
+  readPlaylist,
+} = await import("../../web/merlin.js");
 const { cipherHead, encrypt: teaEncrypt } = await import("../../web/tea.js");
 const { readZip, writeZip } = await import("../../web/zip.js");
 
@@ -698,9 +710,270 @@ test("a folder that is not a mounted lunii gives no story list", async () => {
   await assert.rejects(async () => saveLuniiStory(await luniiCard(), FOREIGN), /holds no story/);
 });
 
+// A Merlin card: the flat root, and the one file that is its whole menu.
+
+const CARD_BOOK = "Le loup et les sept chevreaux";
+const CARD_PARTS = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+const OUR_PARTS = ["33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"];
+
+const text = (value) => new TextEncoder().encode(value);
+
+/** A card as the device left it: its own files at the root, and a story already on it. */
+async function merlinCard({ onlyRoot = false, broken = false } = {}) {
+  const root = new FakeFolder("MERLIN");
+  await seed(root, "sleep.cfg", text("the device made this"));
+  await seed(root, "wifi.cfg", text("the device made this"));
+  await seed(root, "default/sleep.mp3", text("the device made this"));
+  const card = new Playlist();
+  const book = card.folder(card.add(0, KIND_ROOT, "Root").id, CARD_BOOK);
+  for (const [at, name] of CARD_PARTS.entries()) {
+    card.audio(book.id, `Partie ${at + 1}`, name).addTime = 1_700_000_000 + at;
+    await seed(root, `${name}.mp3`, text(`mp3-${name}`));
+  }
+  const menu = broken ? text("not a whole record") : card.bytes();
+  await seed(root, "playlist.bin", onlyRoot ? menu.subarray(0, RECORD_SIZE) : menu);
+  return root;
+}
+
+/** The records the export writes for one story: a root, the book, one record per part. */
+function ourPlaylist(items = []) {
+  const card = new Playlist(items);
+  const root = card.root() ?? card.add(0, KIND_ROOT, "Root");
+  const book = card.folder(root.id, "Calico Jack");
+  for (const [at, name] of OUR_PARTS.entries()) {
+    card.audio(book.id, `Part ${at + 1}`, name).addTime = 1_800_000_000 + at;
+  }
+  return card;
+}
+
+/** The zip the export writes: the card's files flat, its playlist, and the note for a copy by hand. */
+async function merlinPack(playlist, extra = {}) {
+  const entries = [
+    { name: "playlist.bin", data: playlist.bytes() },
+    { name: "IMPORT.txt", data: text(IMPORT_NOTE) },
+  ];
+  for (const name of OUR_PARTS) {
+    entries.push({ name: `${name}.mp3`, data: text(`mp3-${name}`) });
+    entries.push({ name: `${name}.jpg`, data: text(`jpg-${name}`) });
+  }
+  for (const [name, data] of Object.entries(extra)) entries.push({ name, data: text(data) });
+  return { name: "calico-jack-merlin.zip", bytes: await writeZip(entries) };
+}
+
+const sendOnto = async (card, extra = {}, playlist = null) =>
+  installMerlin(await merlinPack(playlist ?? ourPlaylist(), extra), card);
+
+const menuOf = async (card) => readPlaylist(await read(card, "playlist.bin"));
+
+test("a card is the one carrying the menu the device reads", async () => {
+  assert.equal(await cardMachine(await merlinCard()), "merlin");
+
+  const stick = new FakeFolder("USB");
+  await seed(stick, "notes.txt", text("x"));
+  assert.equal(await cardMachine(stick), null);
+
+  const broken = new FakeFolder("BROKEN");
+  await seed(broken, "playlist.bin", text("not a whole record"));
+  assert.equal(await cardMachine(broken), null, "a file the device cannot read is not a card's menu");
+
+  const menu = new FakeFolder("MENU");
+  await seed(
+    menu,
+    "playlist.bin",
+    packRecord({ id: 1, parent: 0, order: 0, kind: KIND_FOLDER, title: "Contes" }),
+  );
+  assert.equal(await cardMachine(menu), null, "a playlist with no root record is not a card's menu");
+});
+
+test("the story's records join the card's own", async () => {
+  const card = await merlinCard();
+  const before = await menuOf(card);
+
+  await sendOnto(card);
+
+  const written = await menuOf(card);
+  assert.equal(written.length, before.length + 1 + OUR_PARTS.length);
+  assert.deepEqual(written.slice(1, before.length), before.slice(1), "the card's own come back as they were");
+  assert.equal(written[0].children, before[0].children + 1, "the card's root gained our story");
+
+  const [book, ...parts] = written.slice(before.length);
+  assert.equal(book.title, "Calico Jack");
+  assert.equal(book.parent, before[0].id, "our story hangs under the card's own root");
+  assert.equal(book.order, 1, "and after the story the card already held");
+  assert.equal(book.children, OUR_PARTS.length);
+  assert.deepEqual(
+    parts.map((part) => part.parent),
+    [book.id, book.id],
+  );
+  assert.deepEqual(
+    parts.map((part) => part.order),
+    [0, 1],
+  );
+  assert.deepEqual(
+    parts.map((part) => part.name),
+    OUR_PARTS,
+  );
+  assert.equal(new Set(written.map((item) => item.id)).size, written.length, "no two records share an id");
+});
+
+test("a playlist written over the card's own is installed as it stands", async () => {
+  const card = await merlinCard();
+  const own = await menuOf(card);
+  const before = own.map((item) => ({ ...item }));
+
+  await sendOnto(card, {}, ourPlaylist(own));
+
+  const written = await menuOf(card);
+  assert.equal(written.length, before.length + 1 + OUR_PARTS.length);
+  assert.deepEqual(written.slice(1, before.length), before.slice(1), "the card's own records appear once each");
+  assert.equal(written[0].children, before[0].children + 1, "and the merged file already counted ours");
+});
+
+test("a card holding nothing but its root still takes the story", async () => {
+  const card = await merlinCard({ onlyRoot: true });
+
+  await sendOnto(card);
+
+  const written = await menuOf(card);
+  assert.deepEqual(
+    written.map((item) => item.title),
+    ["Root", "Calico Jack", "Part 1", "Part 2"],
+  );
+  assert.equal(written[1].order, 0);
+});
+
+test("the card files land at its root and the note for a copy by hand stays off it", async () => {
+  const card = await merlinCard();
+
+  await sendOnto(card);
+
+  for (const name of OUR_PARTS) {
+    assert.equal(hex(await read(card, `${name}.mp3`)), hex(text(`mp3-${name}`)));
+    assert.equal(hex(await read(card, `${name}.jpg`)), hex(text(`jpg-${name}`)));
+  }
+  const names = await held(card);
+  for (const left of ["IMPORT.txt", "playlist.bin.new", "playlist.bin.bak"]) {
+    assert.ok(!names.includes(left), `${left} was left on the card`);
+  }
+});
+
+test("the files the device made are left alone", async () => {
+  const card = await merlinCard();
+  const kept = { "sleep.cfg": hex(await read(card, "sleep.cfg")), "wifi.cfg": hex(await read(card, "wifi.cfg")) };
+
+  await sendOnto(card);
+
+  assert.equal(hex(await read(card, "sleep.cfg")), kept["sleep.cfg"]);
+  assert.equal(hex(await read(card, "wifi.cfg")), kept["wifi.cfg"]);
+  assert.equal(hex(await read(card, "default/sleep.mp3")), hex(text("the device made this")));
+});
+
+test("the install names the story it added", async () => {
+  assert.equal(await sendOnto(await merlinCard()), "Calico Jack");
+});
+
+test("a pack naming a file the device made is refused", async () => {
+  await assert.rejects(async () => sendOnto(await merlinCard(), { "sleep.cfg": "ours" }), /the device made/);
+  await assert.rejects(
+    async () => sendOnto(await merlinCard(), { "SLEEP.CFG": "ours" }),
+    /the device made/,
+    "the device's own names are refused whatever their case",
+  );
+});
+
+test("a pack naming a file the card already holds is refused", async () => {
+  const card = await merlinCard();
+  await assert.rejects(() => sendOnto(card, { [`${CARD_PARTS[0]}.mp3`]: "ours" }), /already on the card/);
+  assert.equal(hex(await read(card, `${CARD_PARTS[0]}.mp3`)), hex(text(`mp3-${CARD_PARTS[0]}`)));
+});
+
+test("a pack holding a folder is refused", async () => {
+  await assert.rejects(async () => sendOnto(await merlinCard(), { "audios/one.mp3": "ours" }), /a Merlin card has none/);
+});
+
+test("a card file name the device cannot hold is refused", async () => {
+  const long = `${"x".repeat(MAX_NAME + 1)}.mp3`;
+  await assert.rejects(async () => sendOnto(await merlinCard(), { [long]: "ours" }), /is over 57 characters/);
+});
+
+test("a pack with no playlist is refused", async () => {
+  const pack = { name: "story.zip", bytes: await writeZip([{ name: `${OUR_PARTS[0]}.mp3`, data: text("mp3") }]) };
+  await assert.rejects(async () => installMerlin(pack, await merlinCard()), /missing from the pack/);
+});
+
+test("a pack whose menu the device cannot read is refused by name", async () => {
+  const pack = { name: "story.zip", bytes: await writeZip([{ name: "playlist.bin", data: text("not a whole record") }]) };
+  await assert.rejects(
+    async () => installMerlin(pack, await merlinCard()),
+    /story\.zip: .*not a whole number of records/,
+  );
+});
+
+test("a card that is not a card refuses the pack", async () => {
+  const stick = new FakeFolder("USB");
+  await seed(stick, "notes.txt", text("x"));
+  await assert.rejects(async () => installMerlin(await merlinPack(ourPlaylist()), stick), /not a mounted Merlin/);
+  await assert.rejects(
+    async () => installMerlin(await merlinPack(ourPlaylist()), await merlinCard({ broken: true })),
+    /not a mounted Merlin/,
+    "a card whose menu cannot be read is not a card",
+  );
+});
+
+test("a card left with the wreck of an interrupted write is refused", async () => {
+  const card = await merlinCard();
+  await seed(card, "playlist.bin.new", text("half a menu"));
+  await assert.rejects(() => sendOnto(card), /interrupted write/);
+});
+
+test("a menu the card will not take takes its media back off the card", async () => {
+  const card = await merlinCard();
+  const before = hex(await read(card, "playlist.bin"));
+  const menu = card.files.get("playlist.bin");
+  menu.createWritable = async () => {
+    throw new Error("Read-only file system");
+  };
+
+  await assert.rejects(() => sendOnto(card), /Read-only file system/);
+
+  assert.equal(hex(await read(card, "playlist.bin")), before, "the card's own menu is untouched");
+  const names = await held(card);
+  for (const name of OUR_PARTS) {
+    assert.ok(!names.includes(`${name}.mp3`), "and the story's files are not left on it");
+  }
+  assert.ok(names.includes(`${CARD_PARTS[0]}.mp3`));
+  assert.ok(!names.includes("playlist.bin.bak"), "and the spare is not left behind either");
+});
+
+test("a card that answers a different menu gets its own back", async () => {
+  const card = await merlinCard();
+  const before = hex(await read(card, "playlist.bin"));
+  const menu = card.files.get("playlist.bin");
+  const writable = menu.createWritable.bind(menu);
+  let once = true;
+  menu.createWritable = async () => {
+    const handle = await writable();
+    if (once) {
+      once = false;
+      handle.close = async () => {
+        menu.bytes = text("the card answered something else");
+      };
+    }
+    return handle;
+  };
+
+  await assert.rejects(() => sendOnto(card), /the card's own menu is back/);
+
+  assert.equal(hex(await read(card, "playlist.bin")), before);
+  const names = await held(card);
+  assert.ok(!names.includes("playlist.bin.bak"));
+  for (const name of OUR_PARTS) assert.ok(!names.includes(`${name}.mp3`), "its media was taken back too");
+});
+
 test("the page tells which machine a picked folder is a card of", async () => {
   assert.equal(await cardMachine(await flamCard()), "flam");
   assert.equal(await cardMachine(await luniiCard()), "lunii");
+  assert.equal(await cardMachine(await merlinCard()), "merlin");
   const folder = new FakeFolder("Downloads");
   await seed(folder, "story.pk", new TextEncoder().encode("a pack, not a card"));
   assert.equal(await cardMachine(folder), null);

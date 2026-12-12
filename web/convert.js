@@ -206,6 +206,8 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // A part's own words are only worth drawing when each part is one sentence, on a
   // screen big enough to read one on.
   const captioned = Boolean(options.captions) && cut === "sentence" && CAPTION_FORMATS.includes(options.player ?? "telmi");
+  // Capitals only letter words that are being drawn at all.
+  const capitals = captioned && Boolean(options.captionsUpper);
   // A part cut below chapter level has no name of its own: the outline names the
   // chapter, and the part is a piece of it.
   const titled = Boolean(options.cardTitle) && cut === "chapter";
@@ -262,7 +264,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     });
 
     // A part whose words cannot be drawn at all keeps the card it was read from.
-    const caption = captioned ? await captionPng(chapter.text, ...scene, style, negative) : null;
+    const caption = captioned ? await captionPng(chapter.text, ...scene, style, negative, capitals) : null;
     if (caption) {
       files.push({ name: `${dirName}/images/s${k}.png`, data: caption });
       scenes[k] = `s${k}.png`;

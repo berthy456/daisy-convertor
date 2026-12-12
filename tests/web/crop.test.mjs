@@ -286,6 +286,22 @@ test("a caption keeps every word of the sentence", () => {
   assert.equal(captionLines(ctx, LONG, 320, 212).join(" "), LONG);
 });
 
+test("capitals are put on before the sentence is measured", () => {
+  const ctx = new StubCanvas(640, 480).getContext();
+  const plain = captionFit(ctx, LONG, 640, 480);
+  const loud = captionFit(ctx, LONG, 640, 480, true);
+  assert.ok(loud.size <= plain.size, "wider lettering never gets more room than the same words in lower case");
+  assert.equal(captionLines(ctx, LONG, 640, 480, true).join(" "), LONG.toUpperCase(), "the whole sentence is still there, in capitals");
+});
+
+test("a caption asked for in capitals is drawn in capitals", async () => {
+  TEXTS.length = 0;
+  await captionPng(LONG, 640, 480, "colour", false, true);
+  const drawn = TEXTS.map(([line]) => line);
+  assert.ok(drawn.length > 1, "the sentence is written in more than one line");
+  assert.deepEqual(drawn, drawn.map((line) => line.toUpperCase()), "the tick changed nothing about what was drawn");
+});
+
 test("a sentence too tall for the screen keeps the lines it has room for", () => {
   const ctx = new StubCanvas(640, 480).getContext();
   const tooTall = "word ".repeat(1200).trim();

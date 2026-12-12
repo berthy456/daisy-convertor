@@ -374,6 +374,33 @@ test("the column naming where each story came from is in every language the page
   assert.ok(js.includes("origin_${story.origin}"), "the page never names where a story came from");
 });
 
+test("the capitals tick stands under the tick that asks for the words, and reaches the build", () => {
+  assert.ok(
+    at('id="captions-row"') < at('id="captions-upper-row"'),
+    "the capitals tick stands above the tick it is a second setting of",
+  );
+  assert.ok(at('id="captions-upper-row"') < at('id="captions-note"'), "the capitals tick stands below the words it letters");
+  assert.ok(html.includes('data-i18n="captions_upper"'), "the tick is never named");
+  assert.ok(js.includes('const STORED_CAPTIONS_UPPER = "daisy2telmi.captions_upper"'), "the tick is not kept between visits");
+  assert.ok(js.includes("captionsUpperBox.checked = captionsUpper"), "a saved tick is left unticked on the screen");
+  assert.ok(
+    js.includes("captionsUpperBox.disabled = captionsBox.disabled || !captions"),
+    "the tick stays live while no words are being drawn",
+  );
+  assert.ok(js.includes("captionsUpperRow.hidden = captionsRow.hidden"), "the tick stands on a player that cannot show a sentence");
+  assert.ok(js.includes("const captionsUpperOn = () => captionsOn() && captionsUpper"), "the capitals reach the build on their own");
+  assert.ok(js.includes("captionsUpper: captionsUpperOn(),"), "the build is never told about the capitals");
+  assert.equal(js.match(/captionsUpperOn\(\),/g).length, 2, "a rebuilt pack is not asked for again with the tick");
+});
+
+test("the capitals tick is named as the window names it, in every language", async () => {
+  const window = await readFile(`${ROOT}src/daisy2telmi/i18n.py`, "utf8");
+  const page = Object.values(UI).map((words) => words.captions_upper);
+  const asked = [...window.matchAll(/"captions_upper": "(.*)",/g)].map((match) => match[1]);
+  assert.equal(page.length, 10, "the page names the tick in every language it speaks");
+  assert.deepEqual(page, asked, "the page words the capitals another way than the window does");
+});
+
 /** The page's code, with its comments and the words inside its strings taken out. */
 function pageCode() {
   let code = "";

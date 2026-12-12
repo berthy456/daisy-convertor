@@ -733,8 +733,17 @@ function wrapWords(ctx, words, room) {
   return lines;
 }
 
+/** The sentence as it will be lettered: capitals where they were asked for. */
+export function uppered(text, upper) {
+  // The case is changed before the sentence is measured, because capitals are wider
+  // than lower case and the size the screen holds is found by measuring. A script
+  // with no case - Arabic, Chinese - answers itself.
+  return upper ? text.toUpperCase() : text;
+}
+
 /** The largest lettering the whole sentence fits at, and its lines. */
-export function captionFit(ctx, text, width, height) {
+export function captionFit(ctx, text, width, height, upper = false) {
+  text = uppered(text, upper);
   const { margin } = layout(width);
   const room = [width - 2 * margin, height - 2 * margin];
   // A sentence the chosen typeface has no letters for gets no lines at all: the audio
@@ -753,8 +762,8 @@ export function captionFit(ctx, text, width, height) {
 }
 
 /** The sentence as one screen will show it, at the largest size that holds it. */
-export function captionLines(ctx, text, width, height) {
-  return captionFit(ctx, text, width, height).lines;
+export function captionLines(ctx, text, width, height, upper = false) {
+  return captionFit(ctx, text, width, height, upper).lines;
 }
 
 /**
@@ -766,12 +775,20 @@ export function captionLines(ctx, text, width, height) {
  * null when the part has no words to draw: there is nothing to show, so the part
  * keeps the card's own picture.
  */
-export async function captionPng(text, width = IMAGE_SIZE[0], height = IMAGE_SIZE[1], style = "colour", negative = false) {
-  await prepare([text]);
+export async function captionPng(
+  text,
+  width = IMAGE_SIZE[0],
+  height = IMAGE_SIZE[1],
+  style = "colour",
+  negative = false,
+  upper = false,
+) {
+  const words = uppered(text, upper);
+  await prepare([words]);
   const canvas = surface(width, height);
   const ctx = canvas.getContext("2d");
   const { margin } = layout(width);
-  const { size, lines } = captionFit(ctx, text, width, height);
+  const { size, lines } = captionFit(ctx, words, width, height);
   if (!lines.length) return null;
   ctx.fillStyle = PALETTE[style].background;
   ctx.fillRect(0, 0, width, height);
@@ -779,7 +796,7 @@ export async function captionPng(text, width = IMAGE_SIZE[0], height = IMAGE_SIZ
   ctx.miterLimit = 2;
   ctx.textBaseline = "top";
   ctx.textAlign = "center";
-  ctx.font = letter(size, text);
+  ctx.font = letter(size, words);
   ctx.lineWidth = Math.max(2, Math.round(size / 10));
   ctx.strokeStyle = PALETTE[style].border;
   ctx.fillStyle = PALETTE[style].ink;

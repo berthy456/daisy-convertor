@@ -111,6 +111,8 @@ const negativeRow = document.getElementById("card-negative-row");
 const negativeBox = document.getElementById("card-negative");
 const captionsRow = document.getElementById("captions-row");
 const captionsBox = document.getElementById("captions");
+const captionsUpperRow = document.getElementById("captions-upper-row");
+const captionsUpperBox = document.getElementById("captions-upper");
 const partsBox = document.getElementById("parts");
 const partsList = document.getElementById("parts-list");
 const partsNote = document.getElementById("parts-note");
@@ -144,6 +146,7 @@ const STORED_CARDS = "daisy2telmi.cards";
 const STORED_CARD_LANGUAGE = "daisy2telmi.cardLanguage";
 const STORED_NEGATIVE = "daisy2telmi.negative";
 const STORED_CAPTIONS = "daisy2telmi.captions";
+const STORED_CAPTIONS_UPPER = "daisy2telmi.captions_upper";
 const STORED_CONTRAST = "daisy2telmi.contrast";
 const STORED_LUMINOSITY = "daisy2telmi.luminosity";
 // What a card plays: one of the recorded clips, the part's own opening, or nothing.
@@ -239,6 +242,8 @@ let bookLang = null;
 let negative = false;
 // Whether each part gets a picture of its own words, shown while its audio plays.
 let captions = false;
+// Whether those words are lettered in capitals.
+let captionsUpper = false;
 // The cut levels the pack being read can be cut at, empty until it has been read.
 let cutLevels = [];
 // What the pack's own reading gave the crop preview: how many parts the chosen level
@@ -583,17 +588,31 @@ function showCaptions() {
   captionsNote.hidden = captionsRow.hidden;
   // A box that could draw nothing but the card's own picture is not worth offering.
   captionsBox.disabled = cut !== "sentence" || !cutLevels.includes("sentence");
+  // The capitals letter a sentence picture: with no sentence picture there is nothing
+  // here to letter in capitals.
+  captionsUpperRow.hidden = captionsRow.hidden;
+  captionsUpperBox.disabled = captionsBox.disabled || !captions;
 }
 
 /** A part's own words need a screen big enough to read a sentence on, and one sentence per part. */
 const captionsOn = () => captions && cut === "sentence" && CAPTION_FORMATS.includes(format);
 
+/** The capitals only belong on a sentence picture that is being drawn at all. */
+const captionsUpperOn = () => captionsOn() && captionsUpper;
+
 function startCaptions() {
   captions = saved(STORED_CAPTIONS) === "1";
+  captionsUpper = saved(STORED_CAPTIONS_UPPER) === "1";
   captionsBox.checked = captions;
+  captionsUpperBox.checked = captionsUpper;
   captionsBox.addEventListener("change", () => {
     captions = captionsBox.checked;
     remember(STORED_CAPTIONS, captions ? "1" : "0");
+    showCaptions();
+  });
+  captionsUpperBox.addEventListener("change", () => {
+    captionsUpper = captionsUpperBox.checked;
+    remember(STORED_CAPTIONS_UPPER, captionsUpper ? "1" : "0");
   });
   showCaptions();
 }
@@ -1171,6 +1190,7 @@ function settingsKey() {
     contrast,
     luminosity,
     captionsOn(),
+    captionsUpperOn(),
     lang,
     cards.title,
     cards.chapter,
@@ -1245,6 +1265,7 @@ async function buildPack() {
               contrast,
               luminosity,
               captions: captionsOn(),
+              captionsUpper: captionsUpperOn(),
               cardTitle: cards.title,
               cardTitleBig: cards.titleBig,
               cardNumberAt: cards.numberAt,

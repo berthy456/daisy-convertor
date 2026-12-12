@@ -225,6 +225,24 @@ test("a screen too small for a sentence, or a cut too coarse, gets no caption pi
   }
 });
 
+test("the capitals tick draws a picture only where the words are drawn", async () => {
+  const silent = new Uint8Array(await readFile(join(ROOT, "web/silence.mp3")));
+  const source = await pack("gon-ruby-mp3.zip");
+  const scenes = (story) => story.files.filter((file) => /\/images\/s\d+\.png$/.test(file.name)).length;
+  const plain = await buildStoryFiles(source, silent, () => {}, { cut: "sentence", player: "telmi", captions: true });
+  const loud = await buildStoryFiles(source, silent, () => {}, {
+    cut: "sentence",
+    player: "telmi",
+    captions: true,
+    captionsUpper: true,
+  });
+  assert.ok(scenes(plain) > 0, "the plain run drew the parts' words");
+  assert.equal(scenes(loud), scenes(plain), "the capitals tick drew a different number of pictures");
+  // Capitals letter words, so a story drawing no words draws no capitals either.
+  const quiet = await buildStoryFiles(source, silent, () => {}, { cut: "sentence", player: "telmi", captionsUpper: true });
+  assert.equal(scenes(quiet), 0, "capitals drew a picture no part asked for");
+});
+
 test("a chapter can carry its own picture", () => {
   const nodes = buildNodes(["s0", "s1"], ["c0.mp3", null], ["s0.png", null]);
   assert.equal(nodes.stages.s0.image, "s0.png");

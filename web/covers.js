@@ -191,26 +191,38 @@ async function getJSON(url) {
 // manual search the user can run while this lookup is still trying, and a book
 // none of them carries should be said so in seconds rather than minutes.
 const TIMEOUT = 8000;
+// Four services, two asks each, every one stalled to its own timeout, is a minute
+// of nothing happening on a machine that cannot reach any of them. The pack is
+// opened on that machine either way, so the whole lookup has a ceiling and each
+// ask gets only the seconds the lookup has left.
+const BUDGET = 12000;
 
-function within(trying) {
-  const limit = new Promise((_, reject) => setTimeout(() => reject(new Error("no answer")), TIMEOUT));
-  return Promise.race([trying, limit]);
+function within(trying, left) {
+  let stop;
+  const limit = new Promise((_, reject) => {
+    stop = setTimeout(() => reject(new Error("no answer")), Math.min(TIMEOUT, left));
+  });
+  return Promise.race([trying, limit]).finally(() => clearTimeout(stop));
 }
 
 /**
  * The picture and the service it came from, or `{ bitmap: null }`. A service
  * that has no cover answers with a 1x1 GIF, which is a picture of nothing, so
- * each source is tried in turn.
+ * each source is tried in turn, until the seconds run out.
  */
-export async function findCover(book, base) {
+export async function findCover(book, base, budget = BUDGET) {
+  const start = Date.now();
   for (const [name, locate] of SOURCES) {
+    const left = budget - (Date.now() - start);
+    if (left <= 0) break;
     try {
-      const url = await within(locate(book));
+      const url = await within(locate(book), left);
       if (!url) continue;
-      const bitmap = await within(loadCoverUrl(url, base));
+      const bitmap = await within(loadCoverUrl(url, base), budget - (Date.now() - start));
       if (bitmap !== null && bitmap.width > 1) return { bitmap, source: name };
     } catch {
-      // One service refusing costs only its turn: the next is asked.
+      // One service refusing costs only its turn: the next is asked, for as long
+      // as the lookup has seconds left to ask it with.
       continue;
     }
   }

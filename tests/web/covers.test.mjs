@@ -100,6 +100,27 @@ test("a book no service has leaves nothing behind", async () => {
   );
 });
 
+/** A machine that reaches none of them: every ask is sent and never answered. */
+function stalled() {
+  const urls = [];
+  globalThis.createImageBitmap = async () => ({ width: 405, height: 600 });
+  globalThis.fetch = (url) => {
+    urls.push(String(url));
+    return new Promise(() => {});
+  };
+  return urls;
+}
+
+test("a lookup that reaches none of them stops at its own ceiling", async () => {
+  const urls = stalled();
+  const start = Date.now();
+  const found = await findCover(book(), "https://x/y/", 300);
+  const spent = Date.now() - start;
+  assert.equal(found.bitmap, null);
+  assert.equal(urls.length, 1, "the lookup kept asking after its seconds were spent");
+  assert.ok(spent < 600, `the lookup took ${spent} ms, not the 300 ms it was given`);
+});
+
 test("a book Open Library has never heard of is asked of Apple", async () => {
   const urls = asked({
     "itunes.apple.com": { results: [{ trackName: "Wesh, la fée", artworkUrl100: APPLE_ART }] },

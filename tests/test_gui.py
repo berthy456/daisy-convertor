@@ -1051,7 +1051,7 @@ def test_keeping_the_cover_leaves_the_frame_knobs_live(
     app.cover_original_var.set(True)
     app._pick_cover_original()
 
-    for widget in (app.crop_zoom_box, app.crop_zoom_in, app.crop_zoom_out, app.contrast_box, app.luminosity_box):
+    for widget in (app.crop_zoom_label, app.crop_zoom_in, app.crop_zoom_out, app.contrast_box, app.luminosity_box):
         assert "disabled" not in widget.state()
     for widget in (app.ai_cover_button, app.cover_back_button, app.cover_next_button, app.ai_advanced_button):
         assert "disabled" in widget.state(), "a redrawn cover is not one the pack carries"
@@ -1064,7 +1064,7 @@ def test_keeping_the_cover_leaves_the_frame_knobs_live(
 
     app.cover_original_var.set(False)
     app._pick_cover_original()
-    for widget in (app.crop_zoom_box, app.contrast_box, app.osd_box, app.ai_cover_button):
+    for widget in (app.crop_zoom_label, app.contrast_box, app.osd_box, app.ai_cover_button):
         assert "disabled" not in widget.state()
 
 
@@ -5335,6 +5335,14 @@ def test_the_crop_knobs_stand_beside_the_frame(app: gui.App) -> None:
     assert app.luminosity_box.winfo_rooty() == app.contrast_box.winfo_rooty()
     assert app.luminosity_box.winfo_rootx() > app.contrast_box.winfo_rootx()
     assert app.negative_box.master is side, "the inversion stands with the knobs that change the picture"
+    typed = [w for w in _walk(app.crop_zoom_out.master) if isinstance(w, (ttk.Entry, ttk.Spinbox))]
+    assert typed == [], "both knob rows are stepped, and neither number is typed into"
+    assert app.crop_zoom_out.winfo_rootx() < app.crop_zoom_label.winfo_rootx() < app.crop_zoom_in.winfo_rootx(), (
+        "the number stands between the two steps that reach it"
+    )
+    assert app.crop_zoom_label.winfo_rootx() == app.crop_aspect_label.winfo_rootx(), (
+        "the zoom number is written where the shape number is"
+    )
     beside = {w for w in _walk(side) if isinstance(w, (ttk.Button, ttk.Checkbutton))}
     assert beside == {
         app.crop_zoom_out,

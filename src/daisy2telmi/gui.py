@@ -1546,18 +1546,17 @@ class App:
         knobs = ttk.Frame(side)
         knobs.pack(anchor="w", pady=(8, 0))
 
-        # How far in is a number worth typing: a cover that has to land on one band is
-        # asked for as a percentage, and the two buttons step it the way the wheel does.
+        # How far in the cover is taken: the two buttons step it the way the wheel does,
+        # and the number between them is only what they reached, so it is written the
+        # same way the row below writes its own.
         self._label(knobs, "crop_zoom").grid(row=0, column=0, sticky="w")
         self.crop_zoom_out = ttk.Button(knobs, text="−", width=3, command=lambda: self._zoom_crop(1 / 1.2))
         self.crop_zoom_out.grid(row=0, column=1, padx=(6, 0))
         self.crop_zoom_var = tk.StringVar()
-        self.crop_zoom_box = ttk.Entry(knobs, textvariable=self.crop_zoom_var, width=5, justify="center")
-        self.crop_zoom_box.grid(row=0, column=2, padx=2)
+        self.crop_zoom_label = ttk.Label(knobs, textvariable=self.crop_zoom_var, width=5, anchor="center")
+        self.crop_zoom_label.grid(row=0, column=2, padx=2)
         self.crop_zoom_in = ttk.Button(knobs, text="+", width=3, command=lambda: self._zoom_crop(1.2))
         self.crop_zoom_in.grid(row=0, column=3)
-        for event in ("<Return>", "<FocusOut>"):
-            self.crop_zoom_box.bind(event, lambda _e: self._type_crop_zoom())
         self._show_crop_zoom()
 
         # How wide the picture stands against the frame: a cover drawn for one player's
@@ -3749,17 +3748,8 @@ class App:
             self._set_crop_zoom(0.25)
 
     def _show_crop_zoom(self) -> None:
-        """The zoom as the box writes it: a percentage of the cover's own size."""
+        """The zoom as the row writes it: a percentage of the cover's own size."""
         self.crop_zoom_var.set(f"{round(self._crop_zoom_value * 100)}%")
-
-    def _type_crop_zoom(self) -> None:
-        typed = self.crop_zoom_var.get().replace(",", ".").replace("%", "").strip()
-        try:
-            percent = float(typed)
-        except ValueError:
-            self._show_crop_zoom()
-            return
-        self._set_crop_zoom(percent / 100)
 
     def _set_crop_zoom(self, value: float) -> None:
         zoom = images.clamp_zoom(value)

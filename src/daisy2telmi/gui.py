@@ -2858,22 +2858,34 @@ class App:
         to land where the Image box can keep pointing at it and the browse button can open
         on the rest. `named` is the cover to answer with when the caller already knows which
         picture that is; otherwise it is whichever of the pack's files calls itself a cover.
+
+        A Flam story's cards are `.lif`, which nothing but the launcher's own format can
+        open, so each is redrawn as a PNG on the way in: the preview, the crop frame and
+        ffmpeg all read the PNG and none of them reads the `.lif`.
         """
         folder = at / "pack"
         shutil.rmtree(folder, ignore_errors=True)
         copies: dict[Path, Path] = {}
-        for entry in covers.pictures(root):
+        for entry in covers.pictures(root) + covers.lif_pictures(root):
             target = folder / entry.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(entry, target)
+            if entry.suffix.lower() == ".lif":
+                try:
+                    target = images.lif_png(entry, target.parent, target.stem)
+                except images.ImageError as exc:
+                    log.warning("%s", exc)
+                    continue
+            else:
+                shutil.copyfile(entry, target)
             copies[entry.resolve()] = target
         cover: Path | None = None
         if named is not None and named.is_file():
             # The cover a story names is one of its own pictures, which the scan above has
             # usually already copied. Copying it again would count it twice, and a story
             # carrying a single cover would then look like one carrying a card per part.
+            # A `.lif` that the redraw above refused is no cover at all.
             cover = copies.get(named.resolve())
-            if cover is None:
+            if cover is None and named.suffix.lower() != ".lif":
                 cover = folder / named.name
                 shutil.copyfile(named, cover)
                 copies[named.resolve()] = cover

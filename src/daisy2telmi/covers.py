@@ -264,6 +264,20 @@ def pictures(root: Path) -> list[Path]:
     return sorted(found, key=lambda entry: entry.stat().st_size, reverse=True)
 
 
+def lif_pictures(root: Path) -> list[Path]:
+    """The pictures a Flam story's cards hold, named apart from `pictures`.
+
+    A `.lif` is the launcher's own run-length format: ffmpeg, Tk and the crop tools read
+    none of them, so each has to be redrawn as a PNG before it can be shown.
+    """
+    found = [
+        entry
+        for entry in root.rglob("*")
+        if entry.is_file() and entry.suffix.lower() == ".lif" and entry.stat().st_size > PLACEHOLDER_BYTES
+    ]
+    return sorted(found, key=lambda entry: entry.stat().st_size, reverse=True)
+
+
 def in_pack(root: Path) -> Path | None:
     """The cover a pack ships as one of its own files, or None when it ships none.
 

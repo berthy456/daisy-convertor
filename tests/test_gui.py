@@ -18,9 +18,10 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 
+from PIL import Image
 from tkinter import font as tkfont, ttk
 
-from daisy2telmi import cli, covers, gui, i18n, images, jobs, merlin, ombres, settings
+from daisy2telmi import cli, covers, gui, i18n, images, jobs, lif, merlin, ombres, settings
 from daisy2telmi.detector import DaisyPack, DaisyPackError, StoryPack
 from daisy2telmi.extractor import AudioSegment, Book, Chapter
 
@@ -3494,6 +3495,45 @@ def test_a_pack_that_will_not_give_up_its_pictures_still_gives_up_its_chapters(
 
     assert app.cut_levels == ["chapter"], "the book was read, only its pictures were lost"
     assert app.cover_var.get() == "", "and the window has no cover to show"
+
+
+def _lif_card(size: int) -> bytes:
+    """A Flam card picture: a colour that changes on every pixel, which is what the
+    format has to hold and what keeps it bigger than a spacer."""
+    picture = Image.new("RGBA", (size, size))
+    picture.putdata(
+        [(x * 7 % 256, y * 5 % 256, (x + y) * 3 % 256, 255) for y in range(size) for x in range(size)]
+    )
+    return lif.encode(picture)
+
+
+def test_a_flam_backups_own_cards_are_drawn_before_the_window_shows_them(app: gui.App, tmp_path) -> None:
+    """A Flam story holds its cover and its cards as `.lif`, which ffmpeg, Tk and the crop
+    frame read nothing of. Each is redrawn as a PNG on the way into the folder the window
+    keeps, so the cover the story names is a picture and its cards are counted as its own."""
+    root = tmp_path / "story"
+    (root / "img").mkdir(parents=True)
+    for name in ("title", "m0", "m1"):
+        (root / "img" / f"{name}.lif").write_bytes(_lif_card(48))
+    cover = app._pack_pictures(root, tmp_path / "at", root / "img" / "title.lif")
+    assert cover is not None, "the cover the story names was read"
+    assert cover.suffix == ".png", "and it is a picture the preview can open"
+    assert cover.read_bytes()[:4] == b"\x89PNG"
+    drawn = sorted(entry.name for entry in app._picture_dir.rglob("*") if entry.is_file())
+    assert drawn == ["m0.png", "m1.png", "title.png"], "the cards beside it are pictures too"
+    assert app._picture_count == 3, "so the pack counts as one carrying a card per part"
+
+
+def test_a_card_that_will_not_decode_leaves_the_pack_sitting(app: gui.App, tmp_path) -> None:
+    """One unreadable card is not a reason to lose the pictures beside it: the window
+    keeps the book and the cards it can draw."""
+    root = tmp_path / "story"
+    (root / "img").mkdir(parents=True)
+    (root / "img" / "title.lif").write_bytes(_lif_card(48))
+    (root / "img" / "broken.lif").write_bytes(b"liff" + b"\x00" * 900)
+    cover = app._pack_pictures(root, tmp_path / "at", root / "img" / "title.lif")
+    assert cover is not None and cover.suffix == ".png", "the readable card was drawn"
+    assert app._picture_count == 1, "and the unreadable one is not counted among them"
 
 
 def test_a_deeper_outline_offers_every_level_it_adds_parts_to(

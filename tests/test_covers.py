@@ -321,6 +321,18 @@ def test_the_pictures_a_pack_ships_are_the_ones_a_player_can_show(tmp_path: Path
     assert covers.pictures(root) == [root / "cover.jpg", root / "img" / "plate.png"]
 
 
+def test_the_lif_pictures_a_pack_ships_are_named_apart(tmp_path: Path) -> None:
+    """A `.lif` is a picture only the launcher can open, so it is not one of `pictures`:
+    it has to be redrawn before ffmpeg, Tk or the crop frame is asked to show it."""
+    root = tmp_path / "pack"
+    (root / "img").mkdir(parents=True)
+    (root / "img" / "title.lif").write_bytes(b"liff" + b"\x00" * 900)
+    (root / "img" / "empty.lif").write_bytes(NOTHING)
+    (root / "cover.jpg").write_bytes(b"\xff\xd8\xff" + b"c" * 3000)
+    assert covers.pictures(root) == [root / "cover.jpg"]
+    assert covers.lif_pictures(root) == [root / "img" / "title.lif"]
+
+
 def test_the_cover_a_pack_ships_is_the_picture_named_for_it(tmp_path: Path) -> None:
     """The rest of the folder is the images a player reads: one of those is not the cover."""
     root = tmp_path / "pack"

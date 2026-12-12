@@ -42,7 +42,7 @@ function progressionManager.setProgression(progressionData)
 
         local loadedTable = (progression.load("chaps"))
         for pos, v in pairs(loadedTable) do
-            if (v.label == progressionData.chapterData.label) then
+            if (v.cb == progressionData.chapterData.cb) then
                 do
                     table.remove(loadedTable,pos)
                     --return

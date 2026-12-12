@@ -598,6 +598,14 @@ def test_the_pack_gives_back_the_parts_it_was_written_from(tmp_path, story) -> N
     assert [segment.src.name for segment in book.front_matter] == ["title.mp3"]
 
 
+def test_a_pack_naming_a_part_after_a_node_numbers_it_instead(tmp_path, story) -> None:
+    _rewrite(story, "notes.json", {f"s{k}": {"title": f"s{k + 1}", "notes": ""} for k in range(CHAPTERS)})
+    with detector.open_pack(flam_pk.write_pack(story)) as pack:
+        book = story_reader.read_story(pack)
+
+    assert [chapter.title for chapter in book.chapters] == [f"Part {k + 1}" for k in range(CHAPTERS)]
+
+
 def test_the_pack_gives_back_the_id_its_launcher_lists_it_under(tmp_path, story) -> None:
     pack = flam_pk.write_pack(story)
     with detector.open_pack(pack) as read:

@@ -24,6 +24,7 @@ from .flam_device import story_folder
 
 _LISTED_PART = re.compile(r"^- (.+) \(\d+/\d+\)$", re.M)
 _STAGE_NAME = re.compile(r"^[ms]\d+$")
+_NODE_ID = re.compile(r"^[msa]\d+$")
 _MENU_ACTION = "m"
 _SRT_MARK = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{3})")
 _LRC_MARK = re.compile(r"^\[(\d+):(\d{2})[,.](\d{1,3})\](.*)$")
@@ -73,6 +74,18 @@ class _Story:
 def _text(value: object) -> str | None:
     """A JSON string worth keeping: not missing, not empty."""
     return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _part_title(value: object) -> str:
+    """A part's name, unless it is only the id its own node was built with.
+
+    A story made in the Telmi studio keeps the note title the stage was given, which is
+    the stage name until its author writes one: `s1`, `s420`, `a170`. Those are the
+    graph's names, and a chapter menu of them is unreadable, so they are no title and
+    the part is named by its place in the story instead.
+    """
+    title = _text(value) or ""
+    return "" if _NODE_ID.match(title) else title
 
 
 def _read_json(path: Path | None) -> dict:
@@ -480,7 +493,7 @@ def _back_parts(
             continue
         for name, stage in nodes:
             note = notes.get(name) if notes else None
-            title = _text(note.get("title")) if isinstance(note, dict) else _text(stage.get("text"))
+            title = _part_title(note.get("title")) if isinstance(note, dict) else _part_title(stage.get("text"))
             parts.append(
                 _Part(
                     title=title or "",
@@ -595,7 +608,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     parts: list[_Part] = []
     for key, stage in stages:
         note = notes.get(key)
-        title = _text(note.get("title")) if isinstance(note, dict) else None
+        title = _part_title(note.get("title")) if isinstance(note, dict) else None
         ops, reset = operations.get(key, ((), False))
         parts.append(
             _Part(
@@ -709,7 +722,7 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
         ops, reset = operations.get(key, ((), False))
         parts.append(
             _Part(
-                title=_text(stage.get("text")) or "",
+                title=_part_title(stage.get("text")),
                 audio=_asset(root, "sounds", stage.get("audio")),
                 lines=_part_text(root, stage.get("audio")),
                 items=ops,

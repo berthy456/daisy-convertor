@@ -123,6 +123,14 @@ def test_a_story_without_a_choice_leads_from_each_part_to_the_next(tmp_path: Pat
     assert [chapter.next for chapter in book.chapters] == [None, ()]
 
 
+def test_a_part_named_after_a_node_is_named_after_its_place(tmp_path: Path) -> None:
+    notes = {key: dict(value) for key, value in NOTES.items()}
+    notes["s0"]["title"] = "s420"
+    book = extract(pack_of(write_story(tmp_path, NODES, notes)))
+
+    assert [chapter.title for chapter in book.chapters] == ["Part 1", "二"]
+
+
 def test_a_story_with_no_title_of_its_own_is_named_after_the_folder_it_lives_in(
     tmp_path: Path,
 ) -> None:

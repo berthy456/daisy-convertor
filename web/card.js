@@ -1,11 +1,13 @@
 // Writing a story onto the card itself: the ciphering the device does, done here.
-// Port of src/daisy2telmi/flam_device.py and src/daisy2telmi/lunii_device.py.
+// Port of src/daisy2telmi/flam_device.py, src/daisy2telmi/lunii_device.py and
+// src/daisy2telmi/merlin_device.py.
 //
 // A browser reaches a folder only through the File System Access API, which Chrome and
 // Edge have and no other browser does — that is why the page says which browsers can
 // write onto a card. The API has no rename, so a story folder is built in place instead
-// of being staged under another name and moved in at the end, and an existing story of
-// the same uuid is removed before the new one is written.
+// of being staged under another name and moved in at the end, an existing story of the
+// same uuid is removed before the new one is written, and a Merlin's `playlist.bin` is
+// replaced in place behind a `playlist.bin.bak` copy of the menu it held.
 
 import { cbcDecrypt, cbcEncrypt, pad, unpad } from "./aes.js";
 import { packName as flamPackName } from "./flam.js";

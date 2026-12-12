@@ -271,6 +271,8 @@ No screen, no story graph: the micro-SD card holds one flat folder of `.mp3` and
 
 `--install-merlin` does that copy itself: the media is written at the card's root, then `playlist.bin` is replaced by the card's own records with this story's renumbered above them and hung under the card's own root. Nothing the card already holds is rewritten — a media file it already carries, or a `sleep.cfg` a pack tries to name, makes the run exit 1 before anything is written — and `playlist.bin` is replaced under a `.new`/`.bak` pair, so a run that stops halfway leaves the card's own menu readable. `IMPORT.txt` is not copied onto the card.
 
+Chrome, Edge and the other browsers built on Chromium do the same from the page: **Send to the Merlin** in the archive list asks for the card's folder and `web/card.js` writes the media and replaces `playlist.bin` from the tab, from the `-merlin.zip` export rather than a `.pk`. The API has no rename, so there is no `.new`: the old menu is copied to `playlist.bin.bak`, the new one written in place, read back and compared, and the spare dropped. A run that raises removes the spare; one the browser itself stops leaves it, and the next install refuses until it is removed. Other browsers get the zip download and the page says why. A Merlin card is a send target only: the page lists the stories a Lunii or a Flam card holds, never those of a Merlin one.
+
 The format is undocumented and nothing here has been read back off a real Merlin. Telmi, Lunii and Flam are the stable outputs.
 
 ### mp3 playlist pack
@@ -478,7 +480,7 @@ pytest
 node --test tests/web/*.test.mjs
 ```
 
-1488 Python tests, 368 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
+1725 Python tests, 430 of them in `tests/test_gui.py`, 468 for the browser modules. The integration tests skip themselves if `gon-ruby-mp3.zip` or `ffprobe` is absent. `tests/test_published_pack.py` checks a real published Telmi story against the same validator; it skips unless `TELMI_SAMPLE` points at one. `tests/test_lunii_pk.py` re-encodes the pictures of a real `.plain.pk`; it skips unless `LUNII_SAMPLE` points at one. `tests/test_gui.py` skips where there is no Tk or no display.
 
 ## Build a binary
 
@@ -620,7 +622,7 @@ Builds:
 - **No resume or bookmarking.** Telmi has no position concept in this format, so a listener restarts at chapter 1.
 - **The web page does not re-encode.** It joins MP3 frame data, so audio keeps the source sample rate and bitrate, and each source file's encoder padding survives (about 0.1 s per file). The player resamples, so it plays. Use the CLI when the audio has to meet the 44100 Hz / 64–192 kbps range exactly.
 - **The web page needs a recent browser.** It relies on `DecompressionStream`/`CompressionStream` (Chrome 80+, Firefox 113+, Safari 16.4+) and `crypto.subtle`, which requires a secure context — `https://` or `localhost`.
-- **Writing onto a card from the page needs a browser built on Chromium: Chrome, Edge, Chromium, Brave, Vivaldi, Opera.** They are the browsers with the File System Access API, so **Send to the Lunii** and **Send to the Flam** stand in the archive list everywhere but only there do they reach the card; elsewhere the page says so and hands over the `.plain.pk` instead. Two things the window does that the API cannot: it reports no disk usage, so a Lunii story too big for the card is refused by the card rather than by the page; and it has no rename, so the story folder is built in place under its final name instead of under `.partiel-…` and moved in at the end — a run that raises removes that folder, and one the browser itself stops leaves it until the next run of the same uuid.
+- **Writing onto a card from the page needs a browser built on Chromium: Chrome, Edge, Chromium, Brave, Vivaldi, Opera.** They are the browsers with the File System Access API, so **Send to the Lunii**, **Send to the Flam** and **Send to the Merlin** stand in the archive list everywhere but only there do they reach the card; elsewhere the page says so and hands over the `.plain.pk` — the `-merlin.zip` for a Merlin — instead. Two things the window does that the API cannot: it reports no disk usage, so a Lunii story too big for the card is refused by the card rather than by the page; and it has no rename, so the story folder is built in place under its final name instead of under `.partiel-…` and moved in at the end, and a Merlin's `playlist.bin` is replaced in place behind a `playlist.bin.bak` copy of the menu it held instead of under `.new` — a run that raises removes what it staged, and one the browser itself stops leaves it: until the next run of the same uuid for a Lunii or a Flam folder, and until `playlist.bin.bak` is removed for a Merlin.
 
 ## Next
 

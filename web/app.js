@@ -126,6 +126,7 @@ const storiesAll = document.getElementById("stories-all");
 const storiesSave = document.getElementById("stories-save");
 const storiesPack = document.getElementById("stories-pack");
 const storiesNote = document.getElementById("stories-note");
+const storiesDrop = document.getElementById("stories-drop");
 const storiesHead = document.getElementById("stories-head");
 const storiesList = document.getElementById("stories-list");
 const namesUpdate = document.getElementById("names-update");
@@ -1414,6 +1415,9 @@ let card = null;
 let cardStories = [];
 let cardTicked = [];
 let cardBoxes = [];
+// The line an answer left under the list. A redraw brings the card's own count back, so
+// a refusal has to be held here or it vanishes the moment the list is drawn again.
+let cardHeld = "";
 
 /** A disk size the way a file list writes one: 940 KB, 12.4 MB. */
 function sizeText(bytes) {
@@ -1455,7 +1459,7 @@ async function readCard() {
   if (root === null) return null;
   const machine = await cardMachine(root);
   if (machine === null) {
-    storiesNote.textContent = t("stories_not_card");
+    cardHeld = t("stories_not_card");
     return null;
   }
   return { root, machine };
@@ -1476,22 +1480,22 @@ async function loadCardStories() {
 }
 
 async function readCardStories() {
-  storiesRead.disabled = true;
+  cardHeld = "";
+  cardWork(true);
   try {
     const picked = await readCard();
     if (picked === null) {
       cardStories = [];
       cardTicked = [];
-      drawCardStories();
       return;
     }
     card = picked;
     await loadCardStories();
   } catch (error) {
     log(t("log_error", { message: error.message ?? error }));
-    drawCardStories();
   } finally {
-    storiesRead.disabled = false;
+    cardWork(false);
+    drawCardStories();
   }
 }
 
@@ -1501,17 +1505,18 @@ function drawCardStories() {
   storiesList.hidden = storiesHead.hidden = cardStories.length === 0;
   storiesSave.hidden = storiesAllRow.hidden = card === null || cardStories.length === 0;
   storiesPack.disabled = card === null;
+  storiesDrop.hidden = card === null;
   storiesAll.checked = cardStories.length > 0 && cardTicked.every(Boolean);
   if (card === null) {
-    storiesNote.textContent = "";
+    storiesNote.textContent = cardHeld;
     return;
   }
   const machine = t(`machine_${card.machine}`);
   if (cardStories.length === 0) {
-    storiesNote.textContent = t("stories_empty", { machine });
+    storiesNote.textContent = cardHeld || t("stories_empty", { machine });
     return;
   }
-  storiesNote.textContent = t("stories_count", { n: cardStories.length, machine });
+  storiesNote.textContent = cardHeld || t("stories_count", { n: cardStories.length, machine });
   cardStories.forEach((story, index) => {
     const line = document.createElement("label");
     const box = document.createElement("input");
@@ -1541,6 +1546,11 @@ function tickAllStories() {
   for (const box of cardBoxes) box.checked = storiesAll.checked;
 }
 
+/** The card's buttons, held while the card is at work and given back when it is done. */
+function cardWork(busy) {
+  storiesRead.disabled = storiesSave.disabled = storiesPack.disabled = busy;
+}
+
 /** The ticked stories, each written out as a pack, into a folder the user picks. */
 async function saveCardStories() {
   if (card === null) return;
@@ -1559,42 +1569,81 @@ async function saveCardStories() {
   } catch {
     return;
   }
-  storiesSave.disabled = true;
+  cardWork(true);
   try {
-    for (const story of chosen) {
+    for (const [index, story] of chosen.entries()) {
+      const name = story.title || t("stories_unknown");
+      storiesNote.textContent =
+        chosen.length === 1
+          ? t("stories_saving_one", { story: name })
+          : t("stories_saving", { story: name, n: index + 1, total: chosen.length });
       const pack =
         card.machine === "flam"
           ? await saveFlamStory(card.root, story.uuid)
           : await saveLuniiStory(card.root, story.uuid, story.title);
       await writeFile(await folder.getFileHandle(pack.name, { create: true }), pack);
+      log(t("stories_saved_one", { pack: pack.name }));
     }
-    log(t("stories_saved", { n: chosen.length, name: folder.name }));
+    cardHeld = t("stories_saved", { n: chosen.length, name: folder.name });
+    log(cardHeld);
   } catch (error) {
-    log(t("log_error", { message: error.message ?? error }));
+    cardHeld = t("log_error", { message: error.message ?? error });
+    log(cardHeld);
   } finally {
-    storiesSave.disabled = false;
+    cardWork(false);
+    drawCardStories();
   }
 }
 
-/** A pack from the disk, written onto the card. A pack for the other machine is refused. */
-async function sendCardPack(file) {
+/**
+ * Packs from the disk, written onto the card one after the other.
+ *
+ * A pack the card cannot take - one named for the other machine, or not a pack at all -
+ * is refused on its own, the way the window refuses it, and the rest are still sent.
+ */
+async function sendCardPacks(files) {
   if (card === null) {
     log(t("stories_no_card"));
     return;
   }
-  const named = packMachine(file.name);
-  if (named !== null && named !== card.machine) {
-    log(t("stories_wrong_format", { pack: file.name, machine: t(`machine_${card.machine}`) }));
+  cardHeld = "";
+  const machine = t(`machine_${card.machine}`);
+  const accepted = [];
+  for (const file of files) {
+    const named = packMachine(file.name);
+    if (!file.name.toLowerCase().endsWith(".pk") || (named !== null && named !== card.machine)) {
+      cardHeld = t("stories_wrong_format", { pack: file.name, machine });
+      log(cardHeld);
+      continue;
+    }
+    accepted.push(file);
+  }
+  if (accepted.length === 0) {
+    drawCardStories();
     return;
   }
+  cardWork(true);
   try {
-    const pack = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
-    if (card.machine === "flam") await installFlam(pack, card.root);
-    else await installLunii(pack, card.root);
-    log(t("stories_sent", { name: file.name }));
+    const folders = [];
+    for (const file of accepted) {
+      storiesNote.textContent = t("stories_sending", { pack: file.name });
+      const pack = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+      const folder =
+        card.machine === "flam" ? await installFlam(pack, card.root) : await installLunii(pack, card.root);
+      folders.push(folder);
+      log(t("stories_sent", { name: folder }));
+    }
+    cardHeld =
+      folders.length === 1
+        ? t("stories_sent", { name: folders[0] })
+        : t("stories_sent_many", { n: folders.length });
     await loadCardStories();
   } catch (error) {
-    log(t("log_error", { message: error.message ?? error }));
+    cardHeld = t("log_error", { message: error.message ?? error });
+    log(cardHeld);
+  } finally {
+    cardWork(false);
+    drawCardStories();
   }
 }
 
@@ -1616,9 +1665,20 @@ function startStories() {
   storiesAll.addEventListener("change", tickAllStories);
   storiesSave.addEventListener("click", saveCardStories);
   storiesPack.addEventListener("change", () => {
-    const file = storiesPack.files[0];
+    const files = [...storiesPack.files];
     storiesPack.value = "";
-    if (file) sendCardPack(file);
+    if (files.length) sendCardPacks(files);
+  });
+  storiesDrop.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    storiesDrop.classList.add("over");
+  });
+  storiesDrop.addEventListener("dragleave", () => storiesDrop.classList.remove("over"));
+  storiesDrop.addEventListener("drop", (event) => {
+    event.preventDefault();
+    storiesDrop.classList.remove("over");
+    const files = [...event.dataTransfer.files];
+    if (files.length) sendCardPacks(files);
   });
   namesUpdate.addEventListener("click", updateStoryNames);
   drawNames();

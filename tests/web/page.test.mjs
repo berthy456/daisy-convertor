@@ -267,6 +267,7 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
     "stories-save",
     "stories-pack",
     "stories-note",
+    "stories-drop",
     "stories-head",
     "stories-list",
     "names-update",
@@ -279,6 +280,7 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
     ["stories-all", "storiesAll"],
     ["stories-save", "storiesSave"],
     ["stories-pack", "storiesPack"],
+    ["stories-drop", "storiesDrop"],
     ["stories-head", "storiesHead"],
     ["stories-list", "storiesList"],
     ["names-update", "namesUpdate"],
@@ -305,6 +307,55 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
   assert.ok(at('id="stories-list"') < at('id="names-update"'), "the story lists are not put under the card's own list");
 });
 
+test("the card work says what it is doing and writes a line for every pack it copies", async () => {
+  const words = await readFile(`${ROOT}web/i18n.js`, "utf8");
+  const desktop = await readFile(`${ROOT}src/daisy2telmi/i18n.py`, "utf8");
+  for (const key of [
+    "stories_saving",
+    "stories_saving_one",
+    "stories_saved_one",
+    "stories_sending",
+    "stories_sent_many",
+    "stories_drop",
+  ]) {
+    const page = [...words.matchAll(new RegExp(`^\\s*${key}: "(.*)",$`, "gm"))].map((match) => match[1]);
+    const window = [...desktop.matchAll(new RegExp(`"${key}": "(.*)",`, "g"))].map((match) => match[1]);
+    assert.equal(page.length, 10, `the page names ${key} in every language`);
+    assert.deepEqual(page, window, `the page words ${key} another way than the window does`);
+  }
+  assert.ok(
+    js.includes('storiesNote.textContent = t("stories_sending"') && js.includes('t("stories_saving"'),
+    "the line under the list never says what the card is doing",
+  );
+  assert.ok(
+    js.includes('log(t("stories_saved_one", { pack: pack.name }))'),
+    "a pack copied off the card is never written in the journal",
+  );
+  assert.ok(
+    js.includes("storiesRead.disabled = storiesSave.disabled = storiesPack.disabled = busy"),
+    "the card's buttons are left usable while the card is at work",
+  );
+  assert.ok(
+    js.includes('cardHeld = t("stories_saved"') && js.includes('t("stories_sent_many"'),
+    "the line under the list forgets the report the card work ended with",
+  );
+});
+
+test("a pack dropped on the story panel is sent onto the card", () => {
+  assert.ok(html.includes('id="stories-drop" class="drop stories-drop"'), "the panel has no band to drop a pack on");
+  assert.ok(html.includes('data-i18n="stories_drop"'), "the band says nothing about what it takes");
+  assert.ok(js.includes('storiesDrop.addEventListener("dragover"'), "the band never answers a drag");
+  assert.ok(js.includes('storiesDrop.classList.add("over")'), "the band does not show that a pack can be dropped on it");
+  assert.ok(js.includes('storiesDrop.addEventListener("drop"'), "a dropped pack is never taken");
+  assert.ok(js.includes("[...event.dataTransfer.files]"), "the dropped files are not taken from the drag");
+  assert.equal(
+    js.match(/if \(files\.length\) sendCardPacks\(files\);/g).length,
+    2,
+    "the band and the picker do not send a pack the same way",
+  );
+  assert.ok(js.includes("storiesDrop.hidden = card === null"), "the band stands before any card has been read");
+});
+
 test("the column naming where each story came from is in every language the page speaks", () => {
   const keys = [
     "stories_origin",
@@ -329,6 +380,7 @@ test("the story panel's words are in every language the page speaks", () => {
     "stories_hint",
     "stories_read",
     "stories_save",
+    "stories_drop",
     "stories_send",
     "stories_name",
     "stories_uuid",

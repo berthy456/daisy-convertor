@@ -586,6 +586,15 @@ button:disabled {
   margin-top: 0.5rem;
 }
 
+/* The band a pack is dropped on to reach the card: the converter's own drop, kept small
+   enough to sit between the buttons and the list it feeds. */
+.stories-drop {
+  padding: 0.6rem;
+  margin-top: 0.6rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .stories-head,
 .stories-list label {
   display: grid;

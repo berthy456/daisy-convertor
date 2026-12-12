@@ -105,6 +105,21 @@ test("a picture that is another player's own screen is stretched onto this one",
   assert.equal(DRAWS[0].args[4], 240, "a plain crop cuts 28 px off its height instead");
 });
 
+test("the picture a pack carries fills the screen it is moved onto", async () => {
+  const { pictureFit } = await import("../../web/cover.js");
+  const own = { width: 600, height: 300, close: () => {} };
+  assert.equal(pictureFit(own, [320, 212], true), "stretch", "the pack's own, whatever its shape");
+  assert.equal(pictureFit(own, [320, 212], false), "crop", "named in the user's place, it is framed");
+  const telmi = { width: 640, height: 480, close: () => {} };
+  assert.equal(pictureFit(telmi, [320, 212], false), "stretch", "one player's own screen onto another's");
+
+  DRAWS.length = 0;
+  FILLS.length = 0;
+  await coverPng(own, 320, 212, { fit: pictureFit(own, [320, 212], true) });
+  assert.deepEqual(DRAWS[0].args.slice(1), [0, 0, 320, 212], "the whole picture lands on the Flam screen");
+  assert.equal(FILLS.length, 0, "and no band is left around it");
+});
+
 test("a colour card carries the whole cover, on the same band", async () => {
   const { cardPng } = await import("../../web/cover.js");
   DRAWS.length = 0;

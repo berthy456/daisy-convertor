@@ -91,6 +91,19 @@ export function screenFit(source, target) {
   return source[0] * target[1] === source[1] * target[0] ? "crop" : "stretch";
 }
 
+/**
+ * How the picture lands on a screen of `target` size.
+ *
+ * A picture the pack carries is the story itself: it fills the screen it is moved
+ * onto, whatever shape either one has, because a cut or a band takes part of the
+ * story away. A picture the user chose keeps the frame's crop - distorting a
+ * photograph is worse than framing it - and among those, only a picture that is one
+ * player's own screen going to another's fills it: `screenFit`.
+ */
+export function pictureFit(picture, target, own) {
+  return own ? "stretch" : screenFit([picture.width, picture.height], target);
+}
+
 /** The margin and the height the cover keeps to itself: a smaller screen shrinks both. */
 function layout(width) {
   const step = width / IMAGE_SIZE[0];

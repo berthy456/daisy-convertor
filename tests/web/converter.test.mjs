@@ -915,8 +915,28 @@ test("a ground drawn for another player's screen fills this one instead of losin
     Array.from({ length: 12 }, () => [320, 240]),
     "two screens of the same shape need nothing special",
   );
-  for (const [, height] of await cardsAt({ width: 600, height: 400 }, carried, { carried: true, player: "flam" })) {
-    assert.ok(height > 212, "a book's photograph is still cut to the frame rather than distorted");
+  assert.deepEqual(
+    await cardsAt({ width: 600, height: 400 }, carried, { carried: true, player: "flam" }),
+    Array.from({ length: 12 }, () => [320, 212]),
+    "a picture of no screen at all fills the Flam screen too: a cut would take part of the story away",
+  );
+});
+
+test("the cover a pack ships fills the screen, one named in the user's place keeps the frame", async () => {
+  const picture = { width: 600, height: 400, close: () => {} };
+  const story = (await gonStory()).files;
+
+  assert.deepEqual(
+    await cardsAt({ width: 600, height: 400 }, story, { cover: picture, coverOwn: true, player: "flam" }),
+    Array.from({ length: 7 }, () => [320, 212]),
+    "the print cover the pack ships among its files is one of the pack's own pictures",
+  );
+
+  const framed = await cardsAt({ width: 600, height: 400 }, story, { cover: picture, player: "flam" });
+  assert.equal(framed.length, 7, "six cards and the title image");
+  for (const [width, height] of framed) {
+    assert.equal(width, 320);
+    assert.ok(height > 212, "a cover named in the user's place is cut to the frame, not distorted");
   }
 });
 

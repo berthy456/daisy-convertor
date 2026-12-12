@@ -8,8 +8,8 @@ import {
   cardPng,
   coverBitmap,
   coverPng,
+  pictureFit,
   screen,
-  screenFit,
 } from "./cover.js";
 import { extractBook, normalizePath } from "./daisy.js";
 import { concatSegments, mp3Duration } from "./mp3.js";
@@ -132,6 +132,9 @@ export function firstSeconds(segments, bytesOf, seconds) {
  * options.carried: the cover in force is the story pack's own, so each part keeps the
  *   picture its own card carries and its card is drawn over that, at this machine's
  *   size. A cover the user picked outranks every one of them.
+ * options.coverOwn: the cover in force is one the pack carries itself - a story's own,
+ *   or the print cover it ships among its files - and not one named in the user's
+ *   place. A picture the pack carries fills the screen it is drawn onto.
  */
 export async function buildStoryFiles(entries, silentMp3, onProgress = () => {}, options = {}) {
   const cut = options.cut ?? "chapter";
@@ -171,7 +174,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // over its own part's picture, cropped the same way at this machine's size. The
   // cover still outranks it, and a part with no picture of its own takes the cover's.
   const grounds = options.carried ? book.chapters.map((chapter) => chapter.image ?? null) : [];
-  const ownPictures = Boolean(cover) || grounds.some(Boolean);
+  const coverOwn = Boolean(options.coverOwn);
   const decoded = new Map();
   const ground = async (index) => {
     const entry = grounds[index];
@@ -185,10 +188,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     focus: options.focus ?? null,
     aspect: options.aspect ?? 1,
   };
-  /** `view`, with the shape the picture's own screen asks for. */
-  const framed = (picture, size) => {
+  /** `view`, with the fill the picture's own origin asks for. */
+  const framed = (picture, size, own) => {
     if (!picture) return view;
-    const fit = screenFit([picture.width, picture.height], size);
+    const fit = pictureFit(picture, size, own);
     return fit === (view.fit ?? "crop") ? view : { ...view, fit };
   };
   const style = options.style ?? "colour";
@@ -238,7 +241,11 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   for (const [k, chapter] of book.chapters.entries()) {
     const audio = concatSegments(chapter.segments.map(bytesOf));
     files.push({ name: `${dirName}/audios/s${k}.mp3`, data: audio });
-    const groundPicture = (await ground(k)) ?? cover;
+    const ownGround = await ground(k);
+    const groundPicture = ownGround ?? cover;
+    // A part's own picture is one the pack carries, so it fills this machine's screen;
+    // a part that fell back to the cover is filled the way the cover was chosen.
+    const ownPicture = ownGround !== null || coverOwn;
     files.push({
       name: `${dirName}/images/m${k}.png`,
       data: await cardPng(
@@ -250,7 +257,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
           : "",
         chapter.text,
         groundPicture,
-        framed(groundPicture, scene),
+        framed(groundPicture, scene, ownPicture),
         ...scene,
         style,
         negative,
@@ -268,7 +275,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     if (caption) {
       files.push({ name: `${dirName}/images/s${k}.png`, data: caption });
       scenes[k] = `s${k}.png`;
-    } else if (ownPictures && grounds[k]) {
+    } else if (ownGround) {
       // A part that brought a picture of its own gets it a second time, unlettered:
       // that is the picture its own stage shows while its audio plays.
       files.push({
@@ -277,7 +284,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
           "",
           "",
           groundPicture,
-          framed(groundPicture, scene),
+          framed(groundPicture, scene, ownPicture),
           ...scene,
           style,
           negative,
@@ -349,13 +356,13 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   files.push({
     name: `${dirName}/title.png`,
     data: cover
-      ? await coverPng(cover, ...scene, framed(cover, scene), style, negative, contrast, luminosity)
+      ? await coverPng(cover, ...scene, framed(cover, scene, coverOwn), style, negative, contrast, luminosity)
       : await placeholderPng(...scene, style, negative),
   });
   files.push({
     name: `${dirName}/cover.png`,
     data: cover
-      ? await coverPng(cover, ...coverSize, framed(cover, coverSize), style, negative, contrast, luminosity)
+      ? await coverPng(cover, ...coverSize, framed(cover, coverSize, coverOwn), style, negative, contrast, luminosity)
       : await placeholderPng(...coverSize, style, negative),
   });
   step(say("prog_title_images"));

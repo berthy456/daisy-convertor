@@ -31,6 +31,7 @@ import {
   drawPreview,
   loadCoverFile,
   loadCoverUrl,
+  pictureFit,
   rle4Bitmap,
   screen,
   searchUrls,
@@ -171,6 +172,10 @@ let coverAuto = false;
 // Whether the cover on the page is the story pack's own. Only then does each part
 // keep the picture its own card carries, instead of every card taking the cover's.
 let coverCarried = false;
+// Whether the cover on the page is a picture the pack carries itself - a story's own,
+// or the print cover it ships among its files. A picture the pack carries fills the
+// screen it is drawn onto; one named in the user's place keeps the frame's crop.
+let coverOwn = false;
 let autoTitle = "";
 let autoAuthor = "";
 let lang = "en";
@@ -730,8 +735,14 @@ function currentFocus() {
   return focus ?? CROP_FOCUS.center;
 }
 
+/**
+ * The frame's view, with the fill the cover's own origin asks for: the frame is the
+ * target screen, so it fills the way the card it becomes will be filled.
+ */
 function cropView() {
-  return { zoom, focus, aspect };
+  const view = { zoom, focus, aspect };
+  if (cover) view.fit = pictureFit(cover, screen(format)[0], coverOwn);
+  return view;
 }
 
 /**
@@ -812,7 +823,7 @@ function moveFocus(from, dx, dy) {
   const width = cropCanvas.width;
   const height = cropCanvas.height;
   const scale = cropCanvas.clientWidth / width || 1;
-  const [, , drawnWidth, drawnHeight] = cropRect(cover, width, height, { focus: from, zoom, aspect });
+  const [, , drawnWidth, drawnHeight] = cropRect(cover, width, height, { ...cropView(), focus: from });
   const out = [...from];
   if (drawnWidth > width) out[0] = clamp(out[0] - dx / scale / (drawnWidth - width), 0, 1);
   if (drawnHeight > height) out[1] = clamp(out[1] - dy / scale / (drawnHeight - height), 0, 1);
@@ -911,11 +922,17 @@ function startCrop() {
   });
 }
 
-function setCover(bitmap, lookedUp = false, carried = false) {
+/**
+ * The cover in force. `carried` says it is the story pack's own, `own` that it is a
+ * picture the pack carries at all - a story's own, or the print cover it ships - which
+ * a carried one always is.
+ */
+function setCover(bitmap, lookedUp = false, carried = false, own = carried) {
   if (cover) cover.close();
   cover = bitmap;
   coverAuto = lookedUp;
   coverCarried = carried;
+  coverOwn = own;
   coverStamp += 1;
   coverClear.hidden = false;
   log(t("log_cover_set", { w: bitmap.width, h: bitmap.height }));
@@ -927,6 +944,7 @@ function clearCover() {
   cover = null;
   coverAuto = false;
   coverCarried = false;
+  coverOwn = false;
   coverStamp += 1;
   coverClear.hidden = true;
   coverUrl.value = "";
@@ -980,7 +998,7 @@ async function suggestCover() {
   } else {
     log(found.bitmap ? `${t("cover_found")} (${found.source})` : t("cover_none"));
   }
-  if (found.bitmap) setCover(found.bitmap, true, Boolean(carried));
+  if (found.bitmap) setCover(found.bitmap, true, Boolean(carried), Boolean(own));
 }
 
 /**
@@ -1252,6 +1270,7 @@ async function buildPack() {
               pack: source.name,
               cover,
               carried: coverCarried,
+              coverOwn,
               zoom,
               focus,
               aspect,

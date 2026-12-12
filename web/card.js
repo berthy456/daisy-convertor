@@ -532,6 +532,11 @@ async function addLuniiStory(root, uuid) {
  * ciphered as the device ciphers it: the first 512 bytes with the key every Lunii shares,
  * `ni` and `nm` left plain, and `bt` cut from the ciphered `ri` with the key this card's
  * own `.md` carries.
+ *
+ * Every byte is ciphered before the card is written to. A browser cannot move a folder into
+ * place the way `flam_device.install` stages one, so the folder the card holds is gone as
+ * soon as the new one is opened: a pack this page cannot cipher has to be found out while
+ * the story it replaces is still on the card.
  */
 export async function installLunii(pack, root) {
   const md = await existingFile(root, MD_FILE);
@@ -546,25 +551,27 @@ export async function installLunii(pack, root) {
   const uuid = pack_entries.find((entry) => entry.name === "uuid.bin").data;
   const folder = luniiFolder(uuid);
   const content = await root.getDirectoryHandle(LUNII_STORIES_DIR, { create: true });
+  const planned = [];
+  for (const entry of entries) {
+    const key = storyKey(entry.name);
+    let data = entry.data;
+    if (key !== null) {
+      try {
+        data = cipherHead(data, key);
+      } catch (error) {
+        if (!(error instanceof TeaError)) throw error;
+        throw new CardError(`${entry.name} cannot be ciphered: ${error.message}`);
+      }
+    }
+    planned.push({ target: entry.target, data });
+    if (entry.name === "ri.plain") {
+      planned.push({ target: "bt", data: teaEncrypt(data.subarray(0, BT_SOURCE), device.deviceKey) });
+    }
+  }
   await removeEntry(content, folder);
   const story = await content.getDirectoryHandle(folder, { create: true });
   try {
-    for (const entry of entries) {
-      const key = storyKey(entry.name);
-      let data = entry.data;
-      if (key !== null) {
-        try {
-          data = cipherHead(data, key);
-        } catch (error) {
-          if (!(error instanceof TeaError)) throw error;
-          throw new CardError(`${entry.name} cannot be ciphered: ${error.message}`);
-        }
-      }
-      await writeAt(story, entry.target, data);
-      if (entry.name === "ri.plain") {
-        await writeAt(story, "bt", teaEncrypt(data.subarray(0, BT_SOURCE), device.deviceKey));
-      }
-    }
+    for (const entry of planned) await writeAt(story, entry.target, entry.data);
   } catch (error) {
     await removeEntry(content, folder);
     throw error;

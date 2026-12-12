@@ -374,6 +374,20 @@ test("installing a lunii story twice replaces the folder and leaves the list alo
   assert.equal(hex(await read(card, ".pi")), hex(OTHER) + hex(UUID));
 });
 
+test("a lunii pack this page cannot cipher leaves the story the card holds where it was", async () => {
+  const card = await luniiCard();
+  await installLunii(await pack(luniiEntries()), card);
+  const story = await card.getDirectoryHandle(".content").then((content) => content.getDirectoryHandle(FOLDER));
+  const before = await held(story);
+  const ri = hex(await read(card, `.content/${FOLDER}/ri`));
+
+  const broken = luniiEntries().map(([name, data]) => (name === "si.plain" ? [name, new Uint8Array(4)] : [name, data]));
+  await assert.rejects(async () => installLunii(await pack(broken), card), /si\.plain cannot be ciphered/);
+
+  assert.deepEqual(await held(story), before, "the story the card held was taken off the card");
+  assert.equal(hex(await read(card, `.content/${FOLDER}/ri`)), ri, "the story the card held was written over");
+});
+
 test("a folder that is not a mounted lunii is refused", async () => {
   const root = new FakeFolder("SD");
   await assert.rejects(async () => installLunii(await pack(luniiEntries()), root), /not a mounted Lunii/);

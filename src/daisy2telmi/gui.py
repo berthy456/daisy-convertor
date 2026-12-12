@@ -1244,6 +1244,7 @@ class App:
         # The window listing the stories a mounted card holds, and the machine it was
         # opened for: a different machine is a different card, so a different window.
         self.stories_windows: dict[str, CardStories] = {}
+        self.stories_pick: StoryPick | None = None
         self._batch: list[jobs.Job] | None = None
         # The engine answer one batch asks for once, instead of once per job.
         self._batch_speech: tuple[str, bool] | None = None
@@ -1933,6 +1934,8 @@ class App:
             self.jobs_window.relabel()
         for page in self.stories_windows.values():
             page.relabel()
+        if self.stories_pick is not None:
+            self.stories_pick.relabel()
         self._rebuild_speech()
         if not DND_FILES:
             self._append(self.t("drop_unavailable"))
@@ -3295,19 +3298,39 @@ class App:
         self._show_stories()
 
     def _show_stories(self) -> None:
-        """The button always stands where it stands; only a machine with a card can open it.
+        """The button always stands where it stands, and is always pressed.
 
         Greyed rather than put away: taking it away moved it out of the place the user had
-        learned it was in, and brought it back when another machine was chosen.
+        learned it was in, and brought it back when another machine was chosen. It is never
+        greyed now: the archive box says which file the window would write, which says
+        nothing about which story teller is plugged in - and at startup nothing has been
+        plugged in as far as the window knows, which is exactly when the button is asked for.
         """
         self.stories_button.grid()
-        self.stories_button.state(["!disabled"] if self.machine() in CARD_STORIES else ["disabled"])
+        self.stories_button.state(["!disabled"])
 
     def _open_stories(self) -> None:
-        """The stories the mounted card holds, in a window of its own."""
-        machine = self.machine()
-        if machine not in CARD_STORIES:
+        """The stories a story teller holds: the one plugged in, or a choice when the
+        window cannot tell which one was meant.
+
+        A teller plugged in after the window opened is found by this button and by nothing
+        else, so it is looked for here rather than taken from the chosen archive. The
+        archive wins only when its own teller is really there: someone who chose Flam and
+        has a Flam plugged in gets the Flam, with a Lunii sitting beside it.
+        """
+        cards = {machine: self._card_for(machine) for machine in CARD_STORIES}
+        chosen = self.machine()
+        if cards.get(chosen) is not None:
+            self._show_stories_for(chosen)
             return
+        found = [machine for machine, card in cards.items() if card is not None]
+        if len(found) == 1:
+            self._show_stories_for(found[0])
+            return
+        StoryPick(self, cards)
+
+    def _show_stories_for(self, machine: str) -> None:
+        """The stories one story teller holds, in a window of its own."""
         page = self.stories_windows.get(machine)
         if page is None:
             self.stories_windows[machine] = CardStories(self, machine)
@@ -5294,6 +5317,84 @@ def card_device(machine: str, mount: Path):
     if machine == "flam":
         return flam_device.read_mdf(mount / flam_device.MDF_FILE)
     return lunii_device.read_md(mount / lunii_device.MD_FILE)
+
+
+class StoryPick:
+    """The window that asks which story teller was meant.
+
+    It opens when the app cannot tell: nothing was found mounted, or two different tellers
+    are plugged in at once. Each button opens that teller's own list, with the folder it was
+    found under written beneath it, so two cards answer with two names rather than with two
+    identical buttons.
+
+    A teller plugged in but left unmounted is mounted by the button, the way the command
+    line does it. Only Linux is asked - Windows and macOS mount what is plugged in by
+    themselves - so the button stands there and nowhere else.
+    """
+
+    def __init__(self, app: App, cards: dict[str, Path | None]) -> None:
+        self.app = app
+        self.cards = cards
+        app.stories_pick = self
+        self.window = tk.Toplevel(app.root)
+        self.window.title(app.t("stories_window"))
+        self.window.configure(background=PAPER)
+        self.window.resizable(False, False)
+        self.window.transient(app.root)
+        self.window.protocol("WM_DELETE_WINDOW", self._close)
+        set_icon(self.window)
+
+        self.line = ttk.Label(self.window, wraplength=REPORT_WIDTH)
+        self.line.grid(padx=14, pady=(12, 6))
+        row = ttk.Frame(self.window)
+        row.grid(padx=14, pady=(0, 12))
+        self.folders: dict[str, ttk.Label] = {}
+        for column, machine in enumerate(CARD_STORIES):
+            cell = ttk.Frame(row)
+            cell.grid(row=0, column=column, padx=(10, 0) if column else (0, 0))
+            app._button(cell, f"machine_{machine}", lambda machine=machine: self._open(machine)).grid(
+                row=0, column=0
+            )
+            self.folders[machine] = ttk.Label(cell, wraplength=180)
+            self.folders[machine].grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.mount_button = None
+        if sys.platform.startswith("linux"):
+            self.mount_button = app._button(row, "stories_mount", self._mount)
+            self.mount_button.grid(row=1, column=0, columnspan=len(CARD_STORIES), pady=(10, 0))
+        self._show()
+
+    def _show(self) -> None:
+        """The line says what the window could not decide; each folder says what it did find."""
+        found = [machine for machine, card in self.cards.items() if card is not None]
+        self.line.configure(text=self.app.t("stories_which" if found else "stories_no_teller"))
+        for machine, label in self.folders.items():
+            card = self.cards.get(machine)
+            label.configure(text=str(card) if card is not None else "")
+
+    def relabel(self) -> None:
+        self.window.title(self.app.t("stories_window"))
+        self._show()
+
+    def _close(self) -> None:
+        self.app.stories_pick = None
+        self.window.destroy()
+
+    def _open(self, machine: str) -> None:
+        self._close()
+        self.app._show_stories_for(machine)
+
+    def _mount(self) -> None:
+        """Ask the machine to mount what it left unmounted, then say what was found.
+
+        The desktop answers for its own session, so a teller plugged in after this window
+        opened - or one the session would not mount on its own - is had here.
+        """
+        self.cards = {machine: self.app._card_for(machine) for machine in CARD_STORIES}
+        found = [machine for machine, card in self.cards.items() if card is not None]
+        if len(found) == 1:
+            self._open(found[0])
+            return
+        self._show()
 
 
 class CardStories:

@@ -4396,6 +4396,21 @@ def _stories_window(app: gui.App, monkeypatch, tmp_path, machine: str, stories: 
     return page
 
 
+def _plugged(app: gui.App, monkeypatch, tmp_path, **cards: Path) -> None:
+    """The story tellers this machine has plugged in: `flam=` / `lunii=` folders, or nothing.
+
+    The machine's own mount command is answered here too, so a test cannot be reached by a
+    drive the machine running it really has plugged in.
+    """
+    for machine in gui.CARD_STORIES:
+        card = cards.get(machine)
+        module = gui.CARD_DEVICES[machine]
+        monkeypatch.setattr(module, "find_mounts", lambda card=card: [card] if card is not None else [])
+        monkeypatch.setattr(module, "auto_mount", lambda: [])
+        monkeypatch.setattr(module, "stories", lambda _root, _language=None: [])
+        monkeypatch.setattr(module, "free_space", lambda _root: 0)
+
+
 def _listed(page) -> None:
     """Wait for the card read the window started on its own thread to come back."""
     for _ in range(200):
@@ -4415,7 +4430,12 @@ def _card_pack(path: Path, machine: str) -> Path:
 
 
 def test_the_stories_button_always_stands_under_the_pack_button(app: gui.App) -> None:
-    """Opening a story teller is asked for in one place, whatever the export is for."""
+    """Opening a story teller is asked for in one place, and is always asked for.
+
+    The archive box says which file the window would write, not which teller is plugged in,
+    so greying the button off it greyed it for no reason - at startup, and for every export
+    that is a file.
+    """
     assert app.stories_button.master is app._picks, "it stands with the button that opens a pack"
     assert app.stories_windows == {}, "the window exists only once it is asked for"
     app.root.update()
@@ -4426,10 +4446,7 @@ def test_the_stories_button_always_stands_under_the_pack_button(app: gui.App) ->
             app.format_var.set(fmt)
             app._show_formats()
             assert app.stories_button.grid_info(), f"{fmt} still shows the button"
-            card = machine in gui.CARD_STORIES
-            assert app.stories_button.instate(["!disabled" if card else "disabled"]), (
-                f"{fmt} has {'a card this window can list' if card else 'no card to list'}"
-            )
+            assert app.stories_button.instate(["!disabled"]), f"{fmt} can still be asked for a teller"
 
 
 def test_the_story_teller_button_carries_the_apps_own_mark(app: gui.App) -> None:
@@ -4439,6 +4456,91 @@ def test_the_story_teller_button_carries_the_apps_own_mark(app: gui.App) -> None
     assert (mark.width(), mark.height()) == (app._pick_mark_size,) * 2
     assert app.stories_button.cget("image") == (str(mark),)
     assert str(app.stories_button.cget("compound")) == "left", "the same button style as the pack's"
+
+
+def test_the_stories_button_opens_the_teller_that_is_plugged_in(app: gui.App, monkeypatch, tmp_path) -> None:
+    """The chosen archive is a file, which says nothing about what is plugged in: the teller
+    that is really there is the one the button opens, whatever the export was chosen for."""
+    flam = tmp_path / "FLAM"
+    flam.mkdir()
+    _plugged(app, monkeypatch, tmp_path, flam=flam)
+    app.format_var.set("telmi")
+    app._show_formats()
+
+    app._open_stories()
+    app.root.update()
+    page = app.stories_windows["flam"]
+    _listed(page)
+    assert page.machine == "flam", "the Flam was found although a Telmi was chosen"
+    assert page.mount == flam
+
+
+def test_two_tellers_are_asked_about_and_named_by_their_folder(app: gui.App, monkeypatch, tmp_path) -> None:
+    flam, lunii = tmp_path / "FLAM", tmp_path / "LUNII"
+    flam.mkdir()
+    lunii.mkdir()
+    _plugged(app, monkeypatch, tmp_path, flam=flam, lunii=lunii)
+    app.format_var.set("telmi")
+    app._show_formats()
+
+    app._open_stories()
+    app.root.update()
+    pick = app.stories_pick
+    assert pick is not None and pick.window.winfo_viewable(), "the window asks instead of guessing"
+    assert app.stories_windows == {}, "no list is opened before the answer"
+    assert pick.line.cget("text") == app.t("stories_which")
+    assert pick.folders["flam"].cget("text") == str(flam), "each teller is named by where it was found"
+    assert pick.folders["lunii"].cget("text") == str(lunii)
+
+    pick._open("lunii")
+    _listed(app.stories_windows["lunii"])
+    assert app.stories_pick is None, "the choice is over once it is made"
+
+
+def test_nothing_plugged_in_says_so_rather_than_opening_an_empty_list(app: gui.App, monkeypatch, tmp_path) -> None:
+    _plugged(app, monkeypatch, tmp_path)
+    app.format_var.set("flam")
+    app._show_formats()
+
+    app._open_stories()
+    app.root.update()
+    assert app.stories_windows == {}, "an empty Flam list is not an answer"
+    pick = app.stories_pick
+    assert pick.line.cget("text") == app.t("stories_no_teller")
+    assert pick.folders["flam"].cget("text") == ""
+
+
+@pytest.mark.parametrize("platform, asked", [("linux", True), ("darwin", False)])
+def test_only_linux_is_asked_to_mount(
+    app: gui.App, monkeypatch, tmp_path, platform: str, asked: bool
+) -> None:
+    """Windows and macOS mount what is plugged in by themselves; Linux leaves it to be mounted."""
+    monkeypatch.setattr(gui.sys, "platform", platform)
+    _plugged(app, monkeypatch, tmp_path)
+    app.format_var.set("telmi")
+    app._show_formats()
+    app._open_stories()
+    app.root.update()
+    assert (app.stories_pick.mount_button is not None) is asked
+
+
+def test_mounting_from_the_choice_opens_the_teller_it_found(app: gui.App, monkeypatch, tmp_path) -> None:
+    """A teller plugged in after the window opened is had by its own Mount button."""
+    monkeypatch.setattr(gui.sys, "platform", "linux")
+    flam = tmp_path / "FLAM"
+    flam.mkdir()
+    _plugged(app, monkeypatch, tmp_path)
+    app.format_var.set("telmi")
+    app._show_formats()
+    app._open_stories()
+    app.root.update()
+    pick = app.stories_pick
+    assert pick.mount_button is not None
+
+    monkeypatch.setattr(gui.CARD_DEVICES["flam"], "auto_mount", lambda: [flam])
+    pick._mount()
+    _listed(app.stories_windows["flam"])
+    assert app.stories_pick is None, "one teller found is not a question any more"
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
@@ -4476,7 +4578,7 @@ def test_the_stories_window_says_why_it_holds_no_line(app: gui.App, monkeypatch,
     monkeypatch.setattr(module, "find_mounts", lambda: [])
     app.format_var.set(machine)
     app._show_formats()
-    app._open_stories()
+    app._show_stories_for(machine)
     app.root.update()
     page = app.stories_windows[machine]
     assert not page.rows.get_children()

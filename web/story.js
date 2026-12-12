@@ -1,13 +1,16 @@
 // A story this tool already wrote, read back in: Telmi's layout, the STUdio archive a
-// Lunii takes, or the `.plain.pk` a Flam keeps on itself. Port of src/daisy2telmi/story_reader.py.
+// Lunii takes, the `.plain.pk` a Flam keeps on itself, or a story the Flam store sold, read
+// out of the scripts it ships. Port of src/daisy2telmi/story_reader.py.
 
 import { dirName, isIgnored, normalizePath } from "./daisy.js";
+import { readGraph } from "./flam_store.js";
 import { parse as parseLua } from "./lua.js";
 
 const TELMI_MARKERS = ["metadata.json", "nodes.json", "title.mp3", "title.png"];
 const STUDIO_MARKER = "story.json";
 const PLAIN_MARKERS = ["info.plain", "version"];
 const PLAIN_GRAPH = "nodes.lua";
+const PLAIN_MAIN = "main.lua";
 const MAX_SEARCH_DEPTH = 32;
 const CREDIT_LABELS = new Set(["author", "narrator", "publisher", "language"]);
 
@@ -47,8 +50,10 @@ export function findStoryDir(entries) {
     const names = dirs.get(dir);
     if (names.has(STUDIO_MARKER)) return { root: dir, layout: "studio" };
     if (TELMI_MARKERS.every((name) => names.has(name))) return { root: dir, layout: "telmi" };
-    if (PLAIN_MARKERS.every((name) => names.has(name)) && (dirs.get(join(dir, "script"))?.has(PLAIN_GRAPH) ?? false)) {
-      return { root: dir, layout: "plain" };
+    if (PLAIN_MARKERS.every((name) => names.has(name))) {
+      if (dirs.get(join(dir, "script"))?.has(PLAIN_GRAPH) ?? false) return { root: dir, layout: "plain" };
+      // A story the store sold runs on its own `main.lua` instead of the graph this tool writes.
+      if (names.has(PLAIN_MAIN)) return { root: dir, layout: "flam-store" };
     }
   }
   return null;
@@ -70,6 +75,17 @@ export function findStoryCover(entries) {
     }
     return null;
   }
+  if (story.layout === "flam-store") {
+    // A story the store sold names its title picture in its own scripts, and that picture
+    // is the cover whatever it is called. The player's own card names only answer after it.
+    const own = ownTitle(entries, story.root);
+    for (const name of [own, "title_card.lif", "thumbnail.lif", "title.lif"]) {
+      if (!name) continue;
+      const found = child(join(story.root, "img"), name) ?? child(story.root, name);
+      if (found) return found;
+    }
+    return null;
+  }
   const metadata = jsonOf(child(story.root, "metadata.json"), "metadata.json");
   const named = typeof metadata.image === "string" ? metadata.image : null;
   for (const name of [named, "cover.png", "title.png"]) {
@@ -77,6 +93,15 @@ export function findStoryCover(entries) {
     if (found) return found;
   }
   return null;
+}
+
+/** The picture a story the store sold names for its own title screen. */
+function ownTitle(entries, root) {
+  try {
+    return kept(readGraph(entries, root).title.image);
+  } catch {
+    return null;
+  }
 }
 
 function jsonOf(entry, name) {
@@ -458,18 +483,36 @@ function stagePicture(reader, folder, key, stage, drawn) {
  * card a part is landed on from counts: the story's own cover sits further up the
  * graph, and every part would take that one picture.
  */
-function cardPictures(reader, folder, order, land, drawn) {
+function cardPictures(reader, folder, order, land, drawn, opening = null) {
   const parts = new Set(storyStages(order).map(([key]) => key));
   const found = new Map();
   for (const [key, stage] of order) {
-    if (parts.has(key)) continue;
+    if (parts.has(key) || key === opening) continue;
     const picture = stagePicture(reader, folder, key, stage, drawn);
     if (picture === null) continue;
-    for (const [target] of land(stage.ok || stage.okTransition)) {
-      if (parts.has(target) && !found.has(target)) found.set(target, picture);
+    for (const target of landedParts(stage.ok || stage.okTransition, land, parts, new Set([key]))) {
+      if (!found.has(target)) found.set(target, picture);
     }
   }
   return found;
+}
+
+/**
+ * The parts a card leads on to, walking past the cards and options in between.
+ *
+ * A choice option carries the picture of the part it was offered for, and that part
+ * sits behind the title card the option leads to. Stopping at the card would miss the
+ * option's picture, which is the one that differs between its parts.
+ */
+function landedParts(move, land, parts, walked) {
+  const reached = [];
+  for (const [key, stage] of land(move)) {
+    if (walked.has(key)) continue;
+    walked.add(key);
+    if (parts.has(key)) reached.push(key);
+    else reached.push(...landedParts(stage.ok || stage.okTransition, land, parts, walked));
+  }
+  return reached;
 }
 
 /**
@@ -517,6 +560,7 @@ function storyReader(entries, root) {
   const child = (dir, name) => files.get(`${dir}\u0000${name.toLowerCase()}`) ?? null;
   return {
     root,
+    entries,
     child,
     json: (name) => jsonOf(child(root, name), name),
     asset: (folder, name) => {
@@ -605,7 +649,7 @@ function studioStory(reader) {
   const targets = partTargets(order, land, choiceActions(walkedMoves(order, opening), land, opening));
   const stages = storyStages(order);
   const listed = [...(story.description ?? "").matchAll(LISTED_PART)].map((part) => part[1]);
-  const cards = cardPictures(reader, "assets", order, land, true);
+  const cards = cardPictures(reader, "assets", order, land, true, cover?.uuid ?? null);
   const sounds = cardAudio(reader, "assets", order, land, cover?.uuid ?? null);
   const parts = stages.map(([key, stage], index) => {
     const name = kept(stage.name) ?? "";
@@ -633,8 +677,7 @@ function studioStory(reader) {
   };
 }
 
-function plainStory(reader) {
-  const graph = reader.lua("script/nodes.lua");
+function graphStory(reader, graph) {
   const meta = graph.meta && typeof graph.meta === "object" ? graph.meta : {};
   const card = graph.title && typeof graph.title === "object" ? graph.title : {};
   const land = graphLand(graph);
@@ -671,6 +714,15 @@ function plainStory(reader) {
   };
 }
 
+function plainStory(reader) {
+  return graphStory(reader, reader.lua("script/nodes.lua"));
+}
+
+/** A story the Flam store sold: its own scripts hold the graph, `flam_store` reads them back. */
+function flamStoreStory(reader) {
+  return graphStory(reader, readGraph(reader.entries, reader.root));
+}
+
 /**
  * The story's parts, as the part list a DAISY pack would give.
  *
@@ -681,11 +733,19 @@ function plainStory(reader) {
 export function readStory(entries, level = "chapter") {
   const story = findStoryDir(entries);
   if (!story) {
-    throw new Error("no story (metadata.json and nodes.json, story.json, or info.plain and script/nodes.lua) found in this pack");
+    throw new Error(
+      "no story (metadata.json and nodes.json, story.json, or info.plain with script/nodes.lua or main.lua) found in this pack",
+    );
   }
   const reader = storyReader(entries, story.root);
   const read =
-    story.layout === "telmi" ? telmiStory(reader) : story.layout === "studio" ? studioStory(reader) : plainStory(reader);
+    story.layout === "telmi"
+      ? telmiStory(reader)
+      : story.layout === "studio"
+        ? studioStory(reader)
+        : story.layout === "flam-store"
+          ? flamStoreStory(reader)
+          : plainStory(reader);
   const chapters = [];
   const keptAt = [];
   read.parts.forEach((part, index) => {

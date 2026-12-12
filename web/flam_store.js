@@ -1,0 +1,721 @@
+// The story a Flam's own store sold, read back out of the scripts it ships.
+// Port of src/daisy2telmi/flam_store.py.
+
+import { dirName, isIgnored, normalizePath } from "./daisy.js";
+
+const TOKEN =
+  /\s+|--\[[\s\S]*?\]|--[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?(?:0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]*)?(?:[eE][-+]?[0-9]+)?)|[A-Za-z_][A-Za-z0-9_.]*|[[\]{}().,;:=<>!~+\-*/%#&|^]/y;
+const NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/;
+const OPEN = new Set(["if", "do", "function", "repeat"]);
+const CLOSE = new Set(["end", "until"]);
+const ESCAPES = { a: "\x07", b: "\x08", f: "\x0C", n: "\n", r: "\r", t: "\t", v: "\x0B" };
+const GRANT = /^state\.inventory\.([A-Za-z0-9_]+)\.saved\.hidden$/;
+const HOLDING = /^state\.(inventory|compendium)\.([A-Za-z0-9_]+)$/;
+const BUILTINS = ["Global.", "table.", "string.", "math.", "state.", "context_menu."];
+const BARE_BUILTINS = new Set([
+  "require", "print", "ipairs", "pairs", "error", "assert", "tostring", "tonumber", "select",
+]);
+// A keyword followed by `(` is the story testing something, not calling one of its own screens.
+const KEYWORDS = new Set(
+  "if then else elseif end for in while do repeat until function local return break and or not nil true false".split(" "),
+);
+
+// The player modules the card ships beside the story: they are not the story's own scripts.
+export const RUNTIME_SCRIPTS = new Set(
+  `audio-player_1_0_0.lua button-theme-default.lua button-theme-interactive.lua button-theme.lua button.lua
+   carousel_1_0_0.lua chapterView.lua collection.lua composer.lua detail.lua dialog-interactive.lua dialog.lua
+   dialog_1_0_0.lua dice-roll.lua full-screen-image.lua global.lua h-container.lua horizontal-notification.lua
+   image-Button.lua image-choice_1_0_0.lua image-panoramic.lua image-stress.lua list-choice-circular.lua
+   list-choice_1_0_0.lua list-quiz.lua minimal.lua modal-info_0_9_0.lua notification.lua progressionManager.lua
+   thread.lua title-card.lua title-screen.lua v-container.lua v-scroll.lua`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+// What each screen of the store's player is in the graph our launcher writes.
+const PART = "part";
+const CARD = "card";
+const CHOICE = "choice";
+const FORK = "fork";
+const OWN = "own";
+const SCREENS = {
+  "audio-player": PART,
+  "modal-info": PART,
+  "horizontal-notification": CARD,
+  notification: CARD,
+  "list-choice": CHOICE,
+  "list-choice-circular": CHOICE,
+  "image-choice": CHOICE,
+  "list-quiz": CHOICE,
+  "title-card": OWN,
+  "title-screen": OWN,
+  collection: OWN,
+  detail: OWN,
+};
+// The main.lua functions that are the player's own menu, not a screen of the story.
+const MENU = new Set(["Start", "EndStory", "LateralBackStory", "DisplayInventory", "DisplayCompendium"]);
+
+export class FlamStoreError extends Error {}
+
+/** A value the script writes as a name rather than as text: a function to call, or a field of
+ *  `state` the screen reads its wording from. */
+class Name {
+  constructor(path) {
+    this.path = path;
+  }
+}
+
+const isName = (value) => value instanceof Name;
+const isDict = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const quoted = (token) => Boolean(token) && "\"'".includes(token[0]);
+const bare = (name) => name.split(".").pop();
+const text = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
+const named = (value) => (isName(value) ? value.path : null);
+const order = (table) => (Number.isInteger(table.order) ? table.order : 0);
+
+function tokens(text) {
+  const out = [];
+  let at = 0;
+  while (at < text.length) {
+    TOKEN.lastIndex = at;
+    const found = TOKEN.exec(text);
+    if (found === null) throw new FlamStoreError(`unexpected ${text[at]}`);
+    at = found.index + found[0].length;
+    const piece = found[0];
+    if (piece.trim() && !piece.startsWith("--")) out.push(piece);
+  }
+  return out;
+}
+
+function unquote(token) {
+  const body = token.slice(1, -1);
+  const out = [];
+  let at = 0;
+  while (at < body.length) {
+    const char = body[at];
+    if (char !== "\\") {
+      out.push(char);
+      at += 1;
+      continue;
+    }
+    at += 1;
+    if (at >= body.length) break;
+    const mark = body[at];
+    at += 1;
+    if (Object.hasOwn(ESCAPES, mark) || mark === '"' || mark === "'" || mark === "\\") {
+      out.push(ESCAPES[mark] ?? mark);
+    } else if (mark === "\n") {
+      out.push("\n");
+    } else if (mark === "z") {
+      while (at < body.length && body[at].trim() === "") at += 1;
+    } else if (mark === "x" && at + 2 <= body.length) {
+      out.push(String.fromCharCode(parseInt(body.slice(at, at + 2), 16)));
+      at += 2;
+    } else if (mark >= "0" && mark <= "9") {
+      let digits = mark;
+      while (at < body.length && digits.length < 3 && body[at] >= "0" && body[at] <= "9") {
+        digits += body[at];
+        at += 1;
+      }
+      out.push(String.fromCharCode(Number(digits)));
+    } else {
+      out.push(mark);
+    }
+  }
+  return out.join("");
+}
+
+function number(token) {
+  return /^0[xX]/.test(token) ? parseInt(token, 16) : Number(token);
+}
+
+/** The index just past the bracket closing the one at `at`. */
+function balanced(tokens, at) {
+  const opening = tokens[at];
+  const closing = { "(": ")", "[": "]", "{": "}" }[opening] ?? opening;
+  let depth = 0;
+  while (at < tokens.length) {
+    if (tokens[at] === opening) depth += 1;
+    else if (tokens[at] === closing) {
+      depth -= 1;
+      if (!depth) return at + 1;
+    }
+    at += 1;
+  }
+  throw new FlamStoreError(`the ${opening} opened at ${at} is never closed`);
+}
+
+/** One value of a table: text, a number, a flag, another table, or a name the script reads. */
+function value(tokens, at) {
+  if (at >= tokens.length) return [null, at];
+  const piece = tokens[at];
+  if (quoted(piece)) return [unquote(piece), at + 1];
+  if (piece === "{") return fields(tokens, at);
+  if (piece === "(") {
+    const [found, next] = value(tokens, at + 1);
+    return [found, closing(tokens, next, ")")];
+  }
+  if (piece === "function") return [null, end(tokens, at)];
+  if (piece === "true" || piece === "false" || piece === "nil") {
+    return [piece === "true" ? true : piece === "false" ? false : null, at + 1];
+  }
+  if (/^-?[0-9]/.test(piece)) return [number(piece), at + 1];
+  if (NAME.test(piece)) return reached(tokens, at);
+  return [null, at + 1];
+}
+
+/**
+ * One name, with the calls and the fields the script reaches through it.
+ *
+ * The name itself is what the value stands for: `state.compendium.inv_portes.notification
+ * .notif_title` is that field's text, and `Hotel_Fantastique_A.A09` is that function. A call
+ * is no value at all, so `Global.sortCollectionTable(state.inventory)` comes back as nothing.
+ */
+function reached(tokens, at) {
+  const piece = tokens[at];
+  at += 1;
+  let called = false;
+  while (at < tokens.length) {
+    if (tokens[at] === "(") {
+      at = balanced(tokens, at);
+      called = true;
+      continue;
+    }
+    if (tokens[at] === "[") {
+      at = balanced(tokens, at);
+      continue;
+    }
+    if (tokens[at] === "." && at + 1 < tokens.length && NAME.test(tokens[at + 1])) {
+      at += 2;
+      continue;
+    }
+    break;
+  }
+  return [called ? null : new Name(piece), at];
+}
+
+function closing(tokens, at, token) {
+  return at < tokens.length && tokens[at] === token ? at + 1 : at;
+}
+
+/** The index just past the `end` closing the `function` at `at`. */
+function end(tokens, at) {
+  let depth = 0;
+  while (at < tokens.length) {
+    if (OPEN.has(tokens[at])) depth += 1;
+    else if (CLOSE.has(tokens[at])) {
+      depth -= 1;
+      if (!depth) return at + 1;
+    }
+    at += 1;
+  }
+  return at;
+}
+
+/** One table: named fields keyed as spelled, the rest kept in the order they are written. */
+function fields(tokens, at) {
+  at += 1;
+  const held = new Map();
+  let position = 0;
+  while (at < tokens.length && tokens[at] !== "}") {
+    const piece = tokens[at];
+    if (piece === "," || piece === ";") {
+      at += 1;
+      continue;
+    }
+    let key;
+    if (piece === "[") {
+      [key, at] = value(tokens, at + 1);
+      at = closing(tokens, at, "]");
+      at = closing(tokens, at, "=");
+    } else if (NAME.test(piece) && at + 1 < tokens.length && tokens[at + 1] === "=") {
+      key = piece;
+      at += 2;
+    } else {
+      position += 1;
+      key = position;
+    }
+    const [item, next] = joined(tokens, at);
+    held.set(key, item);
+    at = next;
+  }
+  if (position && held.size === position) {
+    const run = [];
+    for (let step = 1; step <= position; step += 1) {
+      if (!held.has(step)) return [object(held), at + 1];
+      run.push(held.get(step));
+    }
+    return [run, at + 1];
+  }
+  return [object(held), at + 1];
+}
+
+function object(held) {
+  const out = {};
+  for (const [key, item] of held) out[key] = item;
+  return out;
+}
+
+/** One value, and the ones `..` joins onto it: the scripts write a sentence in pieces. */
+function joined(tokens, at) {
+  const first = value(tokens, at);
+  const parts = [first[0]];
+  let next = first[1];
+  while (next < tokens.length && tokens[next] === "." && next + 1 < tokens.length && tokens[next + 1] === ".") {
+    next += 2;
+    const piece = value(tokens, next);
+    parts.push(piece[0]);
+    next = piece[1];
+  }
+  if (parts.length === 1) return [parts[0], next];
+  if (parts.every((part) => typeof part === "string")) return [parts.join(""), next];
+  const names = parts.filter(isName);
+  return [names.length === 1 ? names[0] : null, next];
+}
+
+/** Every `function <name> ... end`, with the tokens of its body. */
+function functions(tokens) {
+  const out = [];
+  let at = 0;
+  while (at < tokens.length) {
+    if (tokens[at] !== "function") {
+      at += 1;
+      continue;
+    }
+    const name = at + 1 < tokens.length ? tokens[at + 1] : "";
+    at += 2;
+    let depth = 1;
+    const body = [];
+    while (at < tokens.length && depth) {
+      const piece = tokens[at];
+      if (OPEN.has(piece)) depth += 1;
+      else if (CLOSE.has(piece)) {
+        depth -= 1;
+        if (!depth) {
+          at += 1;
+          break;
+        }
+      }
+      body.push(piece);
+      at += 1;
+    }
+    if (NAME.test(name)) out.push([name, body]);
+  }
+  return out;
+}
+
+/** The one table a call like `setProgression({...})` is handed. */
+function argument(tokens, at) {
+  at += 1;
+  if (at >= tokens.length || tokens[at] !== "(") return null;
+  return value(tokens, at + 1)[0];
+}
+
+/** `Global.load_module("<module>", "<version>").create({...})`, and the table it is handed. */
+function create(tokens, at) {
+  at += 1;
+  if (at >= tokens.length || tokens[at] !== "(") return null;
+  at += 1;
+  const module = quoted(tokens[at]) ? unquote(tokens[at]) : "";
+  at = balanced(tokens, at - 1);
+  const shown = tokens.slice(at, at + 2);
+  if (shown.length !== 2 || shown[0] !== "." || (shown[1] !== "create" && shown[1] !== "display")) return null;
+  at += 2;
+  if (at < tokens.length && tokens[at] === "(") at += 1;
+  const [args, next] = value(tokens, at);
+  return [module, args, next];
+}
+
+/** What one function of the story's scripts shows, and where its buttons go. */
+function screen(name, script, body, scripts) {
+  const found = { name, script, module: "", args: {}, chapter: null, grants: [], calls: [], branch: "", jump: "" };
+  let at = 0;
+  while (at < body.length) {
+    const piece = body[at];
+    if (piece.endsWith(".load_module") || piece === "load_module") {
+      const made = create(body, at);
+      if (made !== null) {
+        const [module, args, next] = made;
+        found.module = module;
+        if (isDict(args)) found.args = args;
+        at = next;
+        continue;
+      }
+    } else if (piece.endsWith(".setProgression")) {
+      const table = argument(body, at);
+      if (isDict(table) && isDict(table.chapterData)) found.chapter = table.chapterData;
+    } else if (piece.endsWith(".loadBranch")) {
+      const given = argument(body, at);
+      if (typeof given === "string") found.branch = given;
+    } else if (piece === "Global.current_branch" && at + 1 < body.length && body[at + 1] === "[") {
+      const given = at + 2 < body.length ? body[at + 2] : "";
+      if (quoted(given)) found.jump = unquote(given);
+    } else if (NAME.test(piece) && piece.startsWith("state.")) {
+      const held = HOLDING.exec(piece);
+      const following = at + 1 < body.length ? body[at + 1] : "";
+      if (held && following === "=" && body[at + 2] === "{") {
+        const [table, next] = fields(body, at + 2);
+        if (isDict(table)) {
+          const where = held[1] === "inventory" ? scripts.inventory : scripts.compendium;
+          where.set(held[2], table);
+        }
+        at = next;
+        continue;
+      }
+      const grant = GRANT.exec(piece);
+      if (grant && following === "=" && body[at + 2] === "false") found.grants.push(grant[1]);
+    } else if (
+      NAME.test(piece) &&
+      body[at + 1] === "(" &&
+      body[at - 1] !== "." &&
+      !BUILTINS.some((prefix) => piece.startsWith(prefix)) &&
+      !BARE_BUILTINS.has(piece) &&
+      !KEYWORDS.has(piece) &&
+      bare(piece) !== bare(name)
+    ) {
+      found.calls.push(piece);
+    }
+    at += 1;
+  }
+  if (found.module === "title-card") scripts.title = found.args;
+  return found;
+}
+
+/** The scripts in the story's own `script/` folder, which are not the player's modules. */
+export function storyScripts(entries, root = "") {
+  const folder = root ? `${root}/script` : "script";
+  const main = root ? `${root}/main.lua` : "main.lua";
+  const branch = [];
+  for (const entry of entries) {
+    if (isIgnored(entry.name)) continue;
+    const name = normalizePath(entry.name);
+    const base = name.split("/").pop();
+    if (!base.toLowerCase().endsWith(".lua")) continue;
+    if (dirName(name) !== folder) continue;
+    if (RUNTIME_SCRIPTS.has(base.toLowerCase())) continue;
+    branch.push({ name, base, entry });
+  }
+  branch.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const found = [];
+  const opening = entries.find((item) => normalizePath(item.name) === main);
+  if (opening) found.push({ stem: "main", source: decode(opening, base(main)) });
+  for (const item of branch) found.push({ stem: item.base.replace(/\.lua$/iu, ""), source: decode(item.entry, item.base) });
+  return found;
+}
+
+function decode(entry, name) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(entry.data);
+  } catch (error) {
+    throw new FlamStoreError(`could not read ${name}: ${error.message ?? error}`);
+  }
+}
+
+const base = (path) => path.split("/").pop();
+
+/** Every script the story ships: its own, apart from the player modules it calls. */
+function read(scripts, files) {
+  for (const { stem, source } of files) {
+    for (const [name, body] of functions(tokens(source))) {
+      scripts.screens.set(name, screen(name, stem, body, scripts));
+    }
+  }
+  return scripts;
+}
+
+/** Which part of the graph one screen of the store's player becomes. */
+function kind(screen) {
+  if (screen.module) {
+    if (Object.hasOwn(SCREENS, screen.module)) return SCREENS[screen.module];
+    return typeof screen.args.audio_path === "string" ? PART : CARD;
+  }
+  if (screen.calls.length || screen.jump) return FORK;
+  return OWN;
+}
+
+/**
+ * The function the story opens on: the chapter the store numbered first.
+ *
+ * A story whose screens carry no chapter numbering at all opens on the first one of them
+ * that plays a part of its own.
+ */
+function entry(scripts) {
+  const chapters = [];
+  for (const [name, screen] of scripts.screens) {
+    if (isDict(screen.chapter) && Number.isInteger(screen.chapter.order)) chapters.push([screen.chapter.order, name]);
+  }
+  if (chapters.length) {
+    return chapters.reduce((a, b) => (b[0] < a[0] || (b[0] === a[0] && b[1] < a[1]) ? b : a))[1];
+  }
+  for (const screen of scripts.screens.values()) {
+    if (isDict(screen.chapter)) return screen.name;
+  }
+  for (const screen of scripts.screens.values()) {
+    if (kind(screen) === PART) return screen.name;
+  }
+  return null;
+}
+
+/** The story's screens, written as the graph our launcher reads. */
+class Graph {
+  constructor(scripts) {
+    this.screens = scripts.screens;
+    this.jumps = new Map();
+    for (const screen of scripts.screens.values()) {
+      if (screen.jump) this.jumps.set(screen.name, this.branchTarget(screen));
+    }
+    this.items = [...scripts.inventory.keys()].sort(
+      (a, b) => order(scripts.inventory.get(a)) - order(scripts.inventory.get(b)) || (a < b ? -1 : a > b ? 1 : 0),
+    );
+    this.stages = {};
+    this.actions = {};
+    this.landed = new Map();
+    this.keys = new Map();
+    this.grants = new Map();
+    this.start = {};
+  }
+
+  /** The function `Global.current_branch["<name>"]()` calls, in the branch it just loaded. */
+  branchTarget(screen) {
+    if (!screen.jump) return null;
+    const table = screen.branch.replace(/-/g, "_");
+    for (const name of this.screens.keys()) {
+      if (name === `${table}.${screen.jump}`) return name;
+    }
+    for (const name of this.screens.keys()) {
+      if (bare(name) === screen.jump && name !== screen.name) return name;
+    }
+    return null;
+  }
+
+  /** Our stage name for one of the story's functions: its own name, kept short. */
+  key(name) {
+    const known = this.keys.get(name);
+    if (known !== undefined) return known;
+    const short = bare(name);
+    const taken = new Set(this.keys.values());
+    const key = !taken.has(short) ? short : `${this.screens.get(name).script}.${short}`;
+    this.keys.set(name, key);
+    return key;
+  }
+
+  /** The story function a button names, following the jumps `main.lua` makes on its way. */
+  resolve(name, seen = new Set()) {
+    if (!name || MENU.has(name) || seen.has(name)) return null;
+    const jumped = this.jumps.get(name);
+    if (jumped !== undefined && jumped !== null) return this.resolve(jumped, new Set([...seen, name]));
+    return this.screens.has(name) ? name : null;
+  }
+
+  move(name) {
+    const landed = this.ensure(name);
+    return landed ? { action: landed, index: 0 } : null;
+  }
+
+  /** The key a move lands on to show this function, writing the screens it needs first. */
+  ensure(name) {
+    const resolved = this.resolve(name);
+    if (resolved === null) return null;
+    if (this.landed.has(resolved)) return this.landed.get(resolved);
+    const screen = this.screens.get(resolved);
+    const what = kind(screen);
+    if (what === OWN) {
+      this.landed.set(resolved, null);
+      return null;
+    }
+    const key = this.key(resolved);
+    const card = screen.chapter && what !== FORK ? `${key}_c` : null;
+    this.landed.set(resolved, card ?? key);
+    if (what === FORK) {
+      this.actions[key] = this.targets(screen).map((target) => ({ stage: target }));
+      return this.landed.get(resolved);
+    }
+    const stage = { ctrl: { ok: true, home: true, autoplay: what !== CARD } };
+    let title = text(screen.args.song_name) ?? text(screen.args.title);
+    if (what === CARD) title = text(screen.args.upText) ?? title;
+    if (title) stage.text = title;
+    const sound = text(screen.args.audio_path) ?? text(screen.args.audio) ?? text(screen.args.title_audio);
+    if (sound) stage.audio = sound;
+    const picture = text(screen.args.image) ?? text(screen.args.image_path);
+    if (picture) stage.image = picture;
+    if (what === CHOICE) {
+      const options = this.options(key, screen);
+      if (options.length) {
+        this.actions[`${key}_ch`] = options.map((option) => ({ stage: option }));
+        stage.ok = { action: `${key}_ch`, index: 0 };
+      } else {
+        stage.ok = this.move(this.callback(screen));
+      }
+    } else {
+      stage.ok = this.move(this.callback(screen));
+    }
+    if (what !== CARD) stage.home = this.start;
+    this.stages[key] = stage;
+    this.actions[key] = [{ stage: key }];
+    if (card) {
+      const chapter = screen.chapter ?? {};
+      this.stages[card] = {
+        text: text(chapter.label) ?? stage.text ?? "",
+        audio: text(chapter.audio),
+        image: text(chapter.img),
+        ok: { action: key, index: 0 },
+        home: null,
+        ctrl: { ok: true, home: true, autoplay: true },
+        role: "chapter",
+      };
+      this.actions[card] = [{ stage: card }];
+    }
+    this.grant(resolved, key, what);
+    return this.landed.get(resolved);
+  }
+
+  /** The function the screen's own button calls, under whichever name that module uses. */
+  callback(screen) {
+    for (const field of ["callback", "cb", "primary_button_cb"]) {
+      const called = named(screen.args[field]);
+      if (called) return called;
+    }
+    return null;
+  }
+
+  /**
+   * The screens a `Condition_*` function can call, each written as the screens it shows.
+   *
+   * A test calling another test is written as one action: our graph has no name a second
+   * test could be reached by, so the screens the inner one can call stand in the outer's
+   * place. The two tests of a story like this always lead to the same screens in the end.
+   */
+  targets(screen) {
+    return this.lands(screen, new Set());
+  }
+
+  lands(screen, seen) {
+    const found = [];
+    for (const call of screen.calls) {
+      for (const landed of this.callLands(call, new Set([...seen, screen.name]))) {
+        if (landed && !found.includes(landed)) found.push(landed);
+      }
+    }
+    const jumped = this.ensure(this.jumps.get(screen.name));
+    if (jumped && !found.includes(jumped)) found.push(jumped);
+    return found;
+  }
+
+  callLands(name, seen) {
+    const resolved = this.resolve(name, seen);
+    if (resolved === null) return [];
+    if (!seen.has(resolved) && kind(this.screens.get(resolved)) === FORK) {
+      return this.lands(this.screens.get(resolved), new Set([...seen, resolved]));
+    }
+    const landed = this.ensure(resolved);
+    return landed ? [landed] : [];
+  }
+
+  /** One stage per entry of a choice list, each introducing the part it leads to. */
+  options(key, screen) {
+    const raw = screen.args.choices;
+    const found = [];
+    if (!Array.isArray(raw)) return found;
+    raw.forEach((item, position) => {
+      if (!isDict(item)) return;
+      const option = `${key}_${position}`;
+      const stage = { ctrl: { ok: true, home: false, autoplay: false } };
+      const label = text(item.label);
+      if (label) stage.text = label;
+      const sound = text(item.audio);
+      if (sound) stage.audio = sound;
+      const picture = text(item.img);
+      if (picture) stage.image = picture;
+      stage.ok = this.move(named(item.cb));
+      this.stages[option] = stage;
+      this.actions[option] = [{ stage: option }];
+      found.push(option);
+    });
+    return found;
+  }
+
+  /** The items a screen hands over, written onto the part that plays after them. */
+  grant(name, key, what) {
+    const screen = this.screens.get(name);
+    if (!screen.grants.length) return;
+    const operations = screen.grants
+      .filter((item) => this.items.includes(item))
+      .map((item) => ({ type: 2, item: this.items.indexOf(item), number: 1 }));
+    if (!operations.length) return;
+    const holder = what !== CARD ? key : this.partOf(key);
+    if (holder === null) return;
+    const held = this.grants.get(holder) ?? [];
+    this.grants.set(holder, [...held, ...operations]);
+  }
+
+  /** The part a card runs on to: the first stage behind it that the player can go back from. */
+  partOf(key) {
+    const seen = new Set([key]);
+    for (;;) {
+      const stage = this.stages[key] ?? {};
+      if (stage.home) return key;
+      const move = stage.ok;
+      if (!isDict(move)) return null;
+      const entries = this.actions[move.action] ?? [];
+      const landed = entries.find((item) => isDict(item) && !seen.has(item.stage))?.stage;
+      if (landed === undefined || landed === null) return null;
+      seen.add(landed);
+      key = landed;
+    }
+  }
+
+  build(entry) {
+    const start = this.key(entry);
+    this.start = { action: start, index: 0 };
+    const landed = this.ensure(entry);
+    for (const name of this.screens.keys()) this.ensure(name);
+    for (const [key, operations] of this.grants) {
+      if (this.stages[key] !== undefined) this.stages[key].items = operations;
+    }
+    return landed;
+  }
+}
+
+/** The story's own name, from the first line of the `info` the card holds. */
+function infoTitle(entries, root) {
+  const found = entries.find((item) => normalizePath(item.name) === (root ? `${root}/info.plain` : "info.plain"));
+  if (!found) return "";
+  let lines;
+  try {
+    lines = decode(found, "info.plain").split("\n");
+  } catch (error) {
+    return "";
+  }
+  return lines.length ? lines[0].trim() : "";
+}
+
+/**
+ * The story graph the store's own scripts describe, in the shape our launcher reads.
+ *
+ * `entries` and `root` are the story as it sits on the card or in a backup of it: `main.lua`,
+ * the branch scripts under `script/`, its pictures under `img/` and its sounds under `sounds/`.
+ */
+export function readGraph(entries, root = "") {
+  const scripts = { screens: new Map(), inventory: new Map(), compendium: new Map(), title: {} };
+  read(scripts, storyScripts(entries, root));
+  const opening = entry(scripts);
+  const folder = root.split("/").filter(Boolean).pop() ?? "";
+  if (opening === null) throw new FlamStoreError(`${folder} holds no chapter these scripts open on`);
+  const graph = new Graph(scripts);
+  const start = graph.build(opening);
+  if (start === null) throw new FlamStoreError(`${folder} holds no screen the story can begin on`);
+  const title = scripts.title;
+  return {
+    meta: { title: text(title.title) ?? infoTitle(entries, root), subtitle: text(title.subtitle) ?? "" },
+    title: { audio: text(title.audio), image: text(title.img) },
+    start: { action: start, index: 0 },
+    stages: graph.stages,
+    actions: graph.actions,
+    inventory: graph.items.map((key) => ({
+      name: text(scripts.inventory.get(key).title) ?? key,
+      init: 0,
+      max: 1,
+      image: text(scripts.inventory.get(key).img),
+    })),
+  };
+}

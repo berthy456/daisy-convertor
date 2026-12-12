@@ -1,0 +1,491 @@
+// A story the Flam's own store sold, read back by the page out of the scripts it ships.
+// Each case mirrors the one in tests/test_flam_store.py, against the same small story.
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { installCanvasStub } from "./canvas-stub.mjs";
+
+installCanvasStub();
+
+const ROOT = new URL("../..", import.meta.url);
+
+const { extractBook } = await import("../../web/daisy.js");
+const { findStoryCover, findStoryDir } = await import("../../web/story.js");
+const { RUNTIME_SCRIPTS, readGraph } = await import("../../web/flam_store.js");
+const { buildStoryZip } = await import("../../web/convert.js");
+const { buildFlamPk, flamRuntime } = await import("../../web/flam.js");
+const { readZip } = await import("../../web/zip.js");
+
+// The page fetches the story runtime from its own folder; the test answers with the files on disk.
+globalThis.fetch = async (url) => {
+  try {
+    const data = readFileSync(new URL(`web/flam_runtime/${String(url).replace("./flam_runtime/", "")}`, ROOT));
+    const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
+    return { ok: true, status: 200, arrayBuffer: async () => buffer, text: async () => Buffer.from(buffer).toString("utf8") };
+  } catch {
+    return { ok: false, status: 404 };
+  }
+};
+
+const SILENCE = new Uint8Array(readFileSync(new URL("web/silence.mp3", ROOT)));
+const bytes = (text) => new TextEncoder().encode(text);
+const text = (entries, name) => new TextDecoder("utf-8").decode(entries.find((entry) => entry.name === name).data);
+const withScript = (name, change) =>
+  PACK.map((entry) => (entry.name === name ? { ...entry, data: bytes(change(text(PACK, name))) } : entry));
+
+const TITLE = "Le loup et le renard";
+const SUBTITLE = "Un conte de la foret";
+const ITEM_TITLE = "La clef du moulin";
+const CHAPTERS = ["Autour de la maison", "Ou vont le loup et le renard ?", "Le pont", "Le moulin", "Fin"];
+
+const MAIN_LUA = `
+function IntroCard()
+    Global.load_module("title-card", "").display({
+        title = "Le loup et le renard",
+        subtitle = "Un conte de la foret",
+        audio = "title_card.mp3",
+        img = "title_card.lif",
+        cb = Start
+    })
+end
+
+function LoadStartFunction()
+    Global.loadBranch("Mini-Story")
+    Global.current_branch["A01"]()
+end
+
+function DisplayInventory(backTarget)
+    Global.load_module("collection", "").create({
+        title = "La besace du loup",
+        items = Global.sortCollectionTable(state.inventory),
+        back_cb = Start
+    })
+end
+
+function setup()
+    Global = require("global")
+    Global.progression.create({ totalChapters = 3, backBehavior = Start })
+    InitVariables()
+    IntroCard()
+end
+
+function Start()
+    local items = {}
+    table.insert(items, {
+        label = "Demarrer l'histoire",
+        cb = LoadStartFunction,
+        img = "start.lif",
+        audio = "start.mp3"
+    })
+    table.insert(items, { label = "La besace du loup", cb = DisplayInventory, img = "besace.lif" })
+    Global.load_module("list-choice", "1_0_0").create({ choices = items })
+end
+
+function RestartStory()
+    LoadStartFunction()
+end
+
+function EndStory()
+    Start()
+end
+
+function InitVariables()
+    Global.loadResource("Mini-Inventory").InitVariables()
+end
+`;
+
+const BRANCH_LUA = `
+local Mini_Story = {}
+
+function Mini_Story.A01()
+    Global.progression.setProgression({
+        currentFunction = "A01",
+        ischapter = true,
+        chapterData = {
+            label = "Autour de la maison",
+            order = 1,
+            audio = "titre_A01.mp3",
+            img = "titre_chapitre.lif",
+            cb = "A01"
+        }
+    })
+    Global.load_module("audio-player", "1_0_0").create({
+        song_name = "Autour de la maison",
+        audio_path = "A01.mp3",
+        callback = Mini_Story.A01_list
+    })
+end
+
+function Mini_Story.A01_list()
+    Global.progression.setProgression({ currentFunction = "A01_list" })
+    Global.load_module("list-choice", "1_0_0").create({
+        title = "Ou vont le loup et le renard ?",
+        title_audio = "A01_list.mp3",
+        choices = {
+            { label = "Le pont", audio = "A01_list_ch1.mp3", img = "A01_list_ch1.lif", cb = Mini_Story.A02 },
+            { label = "Le moulin", audio = "A01_list_ch2.mp3", img = "A01_list_ch2.lif", cb = Mini_Story.A03 }
+        }
+    })
+end
+
+function Mini_Story.A02()
+    Global.progression.setProgression({
+        currentFunction = "A02",
+        ischapter = true,
+        chapterData = {
+            label = "Le pont",
+            order = 2,
+            audio = "titre_A02.mp3",
+            img = "titre_chapitre.lif",
+            cb = "A02"
+        }
+    })
+    Global.load_module("audio-player", "1_0_0").create({
+        song_name = "Le pont",
+        audio_path = "A02.mp3",
+        callback = Mini_Story.A02_hnotif
+    })
+end
+
+function Mini_Story.A02_hnotif()
+    state.inventory.clef.saved.hidden = false
+    Global.load_module("horizontal-notification", "").create({
+        upText = "Nouvel objet !",
+        title = "La clef du moulin",
+        buttonText = "Continuer",
+        audio = "ajout_clef.mp3",
+        image = "A02_hnotif.lif",
+        anim = 1,
+        cb = Mini_Story.A03
+    })
+end
+
+function Mini_Story.A03()
+    Global.progression.setProgression({
+        currentFunction = "A03",
+        ischapter = true,
+        chapterData = {
+            label = "Le moulin",
+            order = 3,
+            audio = "titre_A03.mp3",
+            img = "titre_chapitre.lif",
+            cb = "A03"
+        }
+    })
+    Global.load_module("audio-player", "1_0_0").create({
+        song_name = "Le moulin",
+        audio_path = "A03.mp3",
+        callback = Mini_Story.Condition_A03
+    })
+end
+
+function Mini_Story.Condition_A03()
+    if (state.compendium.meule.notification.A02_played and state.compendium.meule.saved.locked) then
+        Mini_Story.Condition_A03_bis()
+    else
+        Mini_Story.Fin()
+    end
+end
+
+function Mini_Story.Condition_A03_bis()
+    if (state.inventory.clef.saved.hidden) then
+        Mini_Story.A03_hnotif()
+    else
+        Mini_Story.Fin()
+    end
+end
+
+function Mini_Story.A03_hnotif()
+    state.compendium.meule.saved.locked = false
+    Global.load_module("horizontal-notification", "").create({
+        upText = "Souvenir !",
+        title = "La meule du moulin",
+        buttonText = "Continuer",
+        audio = "ajout_meule.mp3",
+        image = "A03_hnotif.lif",
+        anim = 1,
+        cb = Mini_Story.Fin
+    })
+end
+
+function Mini_Story.Fin()
+    Global.load_module("modal-info", "0_9_0").create({
+        title = "Fin",
+        message = "Le loup et le renard rentrent chez eux.",
+        audio = "fin.mp3",
+        image_path = "fin.lif",
+        primary_button_text = "Recommencer",
+        primary_button_cb = RestartStory,
+        secondary_button_text = "Retour au menu",
+        secondary_button_cb = EndStory
+    })
+end
+`;
+
+const INVENTORY_LUA = `
+local Mini_Inventory = {}
+
+function Mini_Inventory.InitVariables()
+    if (state.inventory == nil) then
+        state.inventory = {}
+
+        state.inventory.clef = {
+            title = "La clef du moulin",
+            description = "Une clef trouvee sous le pont.",
+            order = 1,
+            audio = "titre_inv_clef.mp3",
+            img = "titre_inv_clef.lif",
+            saved = {
+                hidden = true
+            }
+        }
+    end
+
+    if (state.compendium == nil) then
+        state.compendium = {}
+
+        state.compendium.meule = {
+            title = "La meule",
+            order = 1,
+            img = "titre_inv_meule.lif",
+            saved = {
+                locked = true
+            }
+        }
+    end
+end
+`;
+
+const PICTURES = [
+  "title_card.lif",
+  "thumbnail.lif",
+  "titre_chapitre.lif",
+  "start.lif",
+  "besace.lif",
+  "A01_list_ch1.lif",
+  "A01_list_ch2.lif",
+  "A02_hnotif.lif",
+  "A03_hnotif.lif",
+  "fin.lif",
+  "titre_inv_clef.lif",
+  "titre_inv_meule.lif",
+];
+
+const SOUNDS = [
+  "title_card.mp3",
+  "start.mp3",
+  "titre_A01.mp3",
+  "A01.mp3",
+  "A01_list.mp3",
+  "A01_list_ch1.mp3",
+  "A01_list_ch2.mp3",
+  "titre_A02.mp3",
+  "A02.mp3",
+  "ajout_clef.mp3",
+  "titre_A03.mp3",
+  "A03.mp3",
+  "ajout_meule.mp3",
+  "fin.mp3",
+  "titre_inv_clef.mp3",
+];
+
+const PACK = [
+  { name: "info.plain", data: bytes(`${TITLE}\n${TITLE}\n123345\n${TITLE}`) },
+  { name: "version", data: bytes("1") },
+  { name: "main.lua", data: bytes(MAIN_LUA) },
+  { name: "script/Mini-Story.lua", data: bytes(BRANCH_LUA) },
+  { name: "script/Mini-Inventory.lua", data: bytes(INVENTORY_LUA) },
+  ...PICTURES.map((name) => ({ name: `img/${name}`, data: bytes(name) })),
+  // A real MP3, so the Flam build can count its frames.
+  ...SOUNDS.map((name) => ({ name: `sounds/${name}`, data: SILENCE })),
+];
+
+const graph = () => readGraph(PACK, "");
+const stages = () => graph().stages;
+const entered = (name) => graph().actions[name].map((entry) => entry.stage);
+
+// The screens, and where they lead.
+
+test("the folder is read as a story the store sold", () => {
+  assert.deepEqual(findStoryDir(PACK), { root: "", layout: "flam-store" });
+});
+
+test("the story opens on the chapter the store numbered first", () => {
+  const story = graph();
+
+  assert.deepEqual(story.start, { action: "A01_c", index: 0 });
+  assert.equal(story.stages.A01_c.text, "Autour de la maison");
+  assert.equal(story.stages.A01_c.audio, "titre_A01.mp3");
+  assert.equal(story.stages.A01_c.image, "titre_chapitre.lif");
+});
+
+test("the chapter title the store showed becomes the card that introduces it", () => {
+  const story = stages();
+
+  assert.deepEqual(story.A01_c.ok, { action: "A01", index: 0 });
+  assert.deepEqual(story.A01_list_0.ok, { action: "A02_c", index: 0 }, "the option leads to the chapter's title card, not past it");
+  assert.deepEqual(story.A02_hnotif.ok, { action: "A03_c", index: 0 });
+});
+
+test("a wheel of options becomes a question and one card per option", () => {
+  const story = stages();
+
+  assert.deepEqual(story.A01_list.ok, { action: "A01_list_ch", index: 0 });
+  assert.deepEqual(entered("A01_list_ch"), ["A01_list_0", "A01_list_1"]);
+  assert.equal(story.A01_list_0.text, "Le pont");
+  assert.equal(story.A01_list_0.audio, "A01_list_ch1.mp3");
+  assert.equal(story.A01_list_0.image, "A01_list_ch1.lif");
+  assert.equal(story.A01_list_0.ctrl.home, false, "an option is not a place to come back to");
+});
+
+test("an item the story handed over is granted on the part it ran on to", () => {
+  const story = graph();
+
+  assert.ok(!story.stages.A02_hnotif.home, "the notification is a card, not a part");
+  assert.deepEqual(story.stages.A03.items, [{ type: 2, item: 0, number: 1 }]);
+  assert.deepEqual(story.inventory, [{ name: ITEM_TITLE, init: 0, max: 1, image: "titre_inv_clef.lif" }]);
+});
+
+test("a test calling a test is written as one action", () => {
+  const story = graph();
+
+  assert.deepEqual(entered("Condition_A03"), ["A03_hnotif", "Fin"]);
+  assert.equal(story.stages.Condition_A03_bis, undefined);
+  assert.deepEqual(story.stages.A03.ok, { action: "Condition_A03", index: 0 });
+});
+
+test("the closing modal sends the player back to the first chapter", () => {
+  const story = graph();
+
+  assert.deepEqual(story.stages.Fin.ok, { action: "RestartStory", index: 0 });
+  assert.deepEqual(entered("RestartStory"), ["A01_c"]);
+  assert.deepEqual(story.stages.Fin.home, { action: "A01", index: 0 });
+});
+
+test("the player's own menu is not part of the story", () => {
+  const story = graph();
+
+  for (const name of ["Start", "DisplayInventory", "EndStory", "IntroCard", "setup"]) {
+    assert.equal(story.stages[name], undefined);
+  }
+  assert.deepEqual(story.title, { audio: "title_card.mp3", image: "title_card.lif" });
+  assert.deepEqual(story.meta, { title: TITLE, subtitle: SUBTITLE });
+});
+
+test("scripts that open on no chapter are refused", () => {
+  const empty = [
+    { name: "info.plain", data: bytes("Rien\n") },
+    { name: "version", data: bytes("1") },
+    { name: "main.lua", data: bytes("function setup() Global.init() end\n") },
+  ];
+
+  assert.throws(() => readGraph(empty, ""), /holds no chapter these scripts open on/);
+});
+
+test("a script the card's keys never opened is refused by name", () => {
+  const ciphered = withScript("main.lua", () => "x").map((entry) =>
+    entry.name === "main.lua" ? { ...entry, data: new Uint8Array([0xd0, 0xff, 0xfe, 0x80]) } : entry,
+  );
+
+  assert.throws(() => readGraph(ciphered, ""), /could not read main\.lua/);
+});
+
+// The story the graph describes.
+
+test("the store's own folder is read as a story", () => {
+  const book = extractBook(PACK);
+
+  assert.equal(book.title, TITLE);
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.title),
+    CHAPTERS,
+  );
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.image?.name ?? null),
+    ["img/titre_chapitre.lif", null, "img/A01_list_ch1.lif", "img/A01_list_ch2.lif", "img/fin.lif"],
+    "a chapter reached from an option keeps the picture that option was shown with",
+  );
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.cardAudio?.name ?? null),
+    ["sounds/titre_A01.mp3", null, "sounds/titre_A02.mp3", "sounds/titre_A03.mp3", "sounds/ajout_meule.mp3"],
+  );
+  assert.deepEqual(book.chapters[1].next, [2, 3]);
+  assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
+  assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE]);
+  assert.deepEqual(
+    book.frontMatter.map((segment) => segment.src),
+    ["sounds/title_card.mp3"],
+    "the store's own spoken title",
+  );
+  assert.equal(findStoryCover(PACK).name, "img/title_card.lif", "the picture its title screen shows");
+});
+
+test("the picture a choice option carries becomes the chapter it offers", () => {
+  const book = extractBook(PACK);
+
+  assert.deepEqual(book.chapters[1].next, [2, 3]);
+  assert.deepEqual(
+    book.chapters.slice(2, 4).map((chapter) => chapter.image.name),
+    ["img/A01_list_ch1.lif", "img/A01_list_ch2.lif"],
+  );
+  assert.deepEqual(
+    book.chapters.slice(2, 4).map((chapter) => chapter.cardAudio.name),
+    ["sounds/titre_A02.mp3", "sounds/titre_A03.mp3"],
+    "the chapter is still announced by its own title",
+  );
+});
+
+test("the cover a story names in its own scripts is read whatever it is called", () => {
+  const renamed = withScript("main.lua", (lua) => lua.replace('img = "title_card.lif"', 'img = "le-loup.lif"')).map(
+    (entry) => (entry.name === "img/title_card.lif" ? { ...entry, name: "img/le-loup.lif" } : entry),
+  );
+
+  assert.equal(findStoryCover(renamed).name, "img/le-loup.lif");
+});
+
+// The player modules the card ships beside the story.
+
+test("the modules left out of the story's own scripts are the ones the card ships", () => {
+  const manifest = readFileSync(new URL("../../web/flam_runtime/runtime/manifest.txt", import.meta.url), "utf8");
+  const wanted = manifest
+    .split("\n")
+    .map((line) => line.trim().replace(/^!/, ""))
+    .filter((line) => line.startsWith("script/"))
+    .map((line) => line.slice("script/".length));
+  const shipped = readdirSync(new URL("../../web/flam_runtime/runtime/script/", import.meta.url)).filter((name) =>
+    name.endsWith(".lua"),
+  );
+
+  assert.deepEqual([...RUNTIME_SCRIPTS].sort(), [...wanted].sort());
+  assert.deepEqual([...RUNTIME_SCRIPTS].sort(), shipped.sort());
+});
+
+test("a player module sitting in the story's own folder is not read as the story", () => {
+  const withModule = [...PACK, { name: "script/audio-player_1_0_0.lua", data: bytes('function play() Global.beep() end\n') }];
+
+  assert.equal(readGraph(withModule, "").start.action, "A01_c");
+  assert.equal(stagesOf(withModule).play, undefined);
+});
+
+const stagesOf = (entries) => readGraph(entries, "").stages;
+
+// The page's own export of it.
+
+test("a story the store sold is written out as a standard pack, and reads back as one", async () => {
+  const story = await buildStoryZip(PACK, SILENCE, () => {}, { pack: "Mini-Story", player: "flam-pk", style: "colour" });
+  const pack = await buildFlamPk(story, { runtime: await flamRuntime() });
+  const entries = await readZip(pack.bytes);
+
+  assert.ok(pack.name.endsWith(".plain.pk"), pack.name);
+  assert.deepEqual(findStoryDir(entries), { root: "", layout: "plain" }, "the pack the Flam card holds has no folder of its own");
+
+  const book = extractBook(entries, "chapter");
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.title),
+    CHAPTERS,
+  );
+  assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE]);
+  assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
+});

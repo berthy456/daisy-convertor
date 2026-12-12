@@ -263,6 +263,7 @@ test("the card players are offered the sending, and the page says which browsers
 test("the stories a card holds are read, saved back and sent onto it from one panel", () => {
   const order = [
     "stories-read",
+    "stories-all-row",
     "stories-save",
     "stories-pack",
     "stories-note",
@@ -275,6 +276,7 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
   assert.deepEqual(places, [...places].sort((a, b) => a - b), "the story panel's fields are out of order");
   for (const [id, name] of [
     ["stories-read", "storiesRead"],
+    ["stories-all", "storiesAll"],
     ["stories-save", "storiesSave"],
     ["stories-pack", "storiesPack"],
     ["stories-head", "storiesHead"],
@@ -289,7 +291,16 @@ test("the stories a card holds are read, saved back and sent onto it from one pa
     js.includes("flamStories(card.root, named, listed)") && js.includes("luniiStories(card.root, named, listed)"),
     "the card's stories are never read",
   );
-  assert.ok(js.includes("saveFlamStory(card.root, story.uuid)") && js.includes("saveLuniiStory(card.root, story.uuid)"), "no story is saved back off the card");
+  assert.ok(
+    js.includes("saveFlamStory(card.root, story.uuid)") && js.includes("saveLuniiStory(card.root, story.uuid, story.title)"),
+    "no story is saved back off the card",
+  );
+  assert.ok(html.includes('data-i18n="stories_all"'), "the tick naming the whole list has no word for it");
+  assert.ok(
+    js.includes('storiesAll.addEventListener("change", tickAllStories)'),
+    "the tick naming the whole list answers nothing",
+  );
+  assert.ok(js.includes("box.checked = storiesAll.checked"), "the tick leaves the list's own ticks alone");
   assert.ok(js.includes("installFlam(pack, card.root)") && js.includes("installLunii(pack, card.root)"), "no pack is sent onto the card");
   assert.ok(at('id="stories-list"') < at('id="names-update"'), "the story lists are not put under the card's own list");
 });

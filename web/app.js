@@ -121,6 +121,8 @@ const negativeNote = document.getElementById("negative-note");
 const testPlayer = document.getElementById("test-player");
 const testFrame = document.getElementById("test-frame");
 const storiesRead = document.getElementById("stories-read");
+const storiesAllRow = document.getElementById("stories-all-row");
+const storiesAll = document.getElementById("stories-all");
 const storiesSave = document.getElementById("stories-save");
 const storiesPack = document.getElementById("stories-pack");
 const storiesNote = document.getElementById("stories-note");
@@ -1411,6 +1413,7 @@ async function writeFile(handle, pack) {
 let card = null;
 let cardStories = [];
 let cardTicked = [];
+let cardBoxes = [];
 
 /** A disk size the way a file list writes one: 940 KB, 12.4 MB. */
 function sizeText(bytes) {
@@ -1494,9 +1497,11 @@ async function readCardStories() {
 
 function drawCardStories() {
   storiesList.textContent = "";
+  cardBoxes = [];
   storiesList.hidden = storiesHead.hidden = cardStories.length === 0;
-  storiesSave.hidden = card === null || cardStories.length === 0;
+  storiesSave.hidden = storiesAllRow.hidden = card === null || cardStories.length === 0;
   storiesPack.disabled = card === null;
+  storiesAll.checked = cardStories.length > 0 && cardTicked.every(Boolean);
   if (card === null) {
     storiesNote.textContent = "";
     return;
@@ -1514,6 +1519,7 @@ function drawCardStories() {
     box.checked = cardTicked[index];
     box.addEventListener("change", () => {
       cardTicked[index] = box.checked;
+      storiesAll.checked = cardTicked.every(Boolean);
     });
     const title = document.createElement("span");
     title.textContent = story.title || t("stories_unknown");
@@ -1525,7 +1531,14 @@ function drawCardStories() {
     size.textContent = sizeText(story.bytes);
     line.append(box, title, origin, uuid, size);
     storiesList.append(line);
+    cardBoxes.push(box);
   });
+}
+
+/** The tick above the list is the state of every line at once. */
+function tickAllStories() {
+  cardTicked = cardStories.map(() => storiesAll.checked);
+  for (const box of cardBoxes) box.checked = storiesAll.checked;
 }
 
 /** The ticked stories, each written out as a pack, into a folder the user picks. */
@@ -1552,7 +1565,7 @@ async function saveCardStories() {
       const pack =
         card.machine === "flam"
           ? await saveFlamStory(card.root, story.uuid)
-          : await saveLuniiStory(card.root, story.uuid);
+          : await saveLuniiStory(card.root, story.uuid, story.title);
       await writeFile(await folder.getFileHandle(pack.name, { create: true }), pack);
     }
     log(t("stories_saved", { n: chosen.length, name: folder.name }));
@@ -1600,6 +1613,7 @@ async function updateStoryNames() {
 
 function startStories() {
   storiesRead.addEventListener("click", readCardStories);
+  storiesAll.addEventListener("change", tickAllStories);
   storiesSave.addEventListener("click", saveCardStories);
   storiesPack.addEventListener("change", () => {
     const file = storiesPack.files[0];

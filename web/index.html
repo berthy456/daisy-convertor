@@ -310,6 +310,12 @@
         <p class="muted" data-i18n="stories_hint"></p>
         <div class="stories-row">
           <button id="stories-read" type="button" data-i18n="stories_read"></button>
+          <!-- One tick for the whole list: the stories are read off a slow card and
+               saved together, so ticking them one by one is work nothing asked for. -->
+          <label class="crop" id="stories-all-row" hidden>
+            <input id="stories-all" type="checkbox" />
+            <span data-i18n="stories_all"></span>
+          </label>
           <button id="stories-save" type="button" data-i18n="stories_save" hidden></button>
           <label class="button">
             <span data-i18n="stories_send"></span>

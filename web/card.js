@@ -838,8 +838,11 @@ export async function luniiStories(root, names = {}, sources = {}) {
  * card keeps plain. `bt` is left out: it is cut with this device's own key, so it says only
  * that this device may read this story. What is left is the story before any device
  * ciphered it, which is what `installLunii` writes onto any other Lunii.
+ *
+ * `title` is the name the card's story list gave this uuid. A Lunii card holds no title of
+ * its own, so the pack is named by that list or by nothing.
  */
-export async function saveLuniiStory(root, uuid) {
+export async function saveLuniiStory(root, uuid, title = "") {
   const content = await existingFolder(root, LUNII_STORIES_DIR);
   if (content === null) throw new CardError(`${root.name} has no ${LUNII_STORIES_DIR} folder: it is not a mounted Lunii`);
   const folder = await storyFolderAt(content, uuid, luniiFolder(uuidBytes(uuid)), (one) => one.toUpperCase());
@@ -859,5 +862,5 @@ export async function saveLuniiStory(root, uuid) {
     entries.push({ name: planned.name, data });
   }
   entries.push({ name: "uuid.bin", data: uuidBytes(uuid) });
-  return { name: luniiPackName("", uuid), bytes: await writeZip(entries) };
+  return { name: luniiPackName(title, uuid), bytes: await writeZip(entries) };
 }

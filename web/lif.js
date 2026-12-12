@@ -157,10 +157,29 @@ export function decode(data) {
   return { width, height, rows };
 }
 
+/** The picture as the launcher draws it: its transparent pixels over black.
+ *
+ * A `.lif` leaves its empty pixels transparent and the Flam draws them on a black
+ * screen. The store's own pictures hold a near-white colour under that transparency,
+ * so a picture taken out of that world and laid onto anything else shows a white
+ * field where the store drew none. */
+function onBlack(rows) {
+  return rows.map((row) => {
+    const out = new Uint8Array((row.length / 4) * 3);
+    for (let at = 0, to = 0; at < row.length; at += 4, to += 3) {
+      const alpha = row[at + 3];
+      out[to] = Math.round((row[at] * alpha) / 255);
+      out[to + 1] = Math.round((row[at + 1] * alpha) / 255);
+      out[to + 2] = Math.round((row[at + 2] * alpha) / 255);
+    }
+    return out;
+  });
+}
+
 /** A `.lif` as a PNG, which is the only one of these a browser can show. */
 export async function lifPng(data) {
   const { width, height, rows } = decode(data);
-  return png(width, height, rows, true);
+  return png(width, height, onBlack(rows));
 }
 
 /** The move along one channel: the short way round, which may be backwards. */

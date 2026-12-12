@@ -374,6 +374,93 @@ test("the column naming where each story came from is in every language the page
   assert.ok(js.includes("origin_${story.origin}"), "the page never names where a story came from");
 });
 
+/** The page's code, with its comments and the words inside its strings taken out. */
+function pageCode() {
+  let code = "";
+  for (let i = 0; i < js.length; ) {
+    const pair = js.slice(i, i + 2);
+    if (pair === "//") {
+      while (i < js.length && js[i] !== "\n") i++;
+      continue;
+    }
+    if (pair === "/*") {
+      i = js.indexOf("*/", i) + 2;
+      continue;
+    }
+    const quote = pair[0];
+    if (quote === '"' || quote === "'" || quote === "`") {
+      i++;
+      while (i < js.length) {
+        if (js[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (js[i] === quote) {
+          i++;
+          break;
+        }
+        // A template holds code: what its ${ } wraps stays in the scan.
+        if (quote === "`" && js.slice(i, i + 2) === "${") {
+          let depth = 1;
+          i += 2;
+          while (i < js.length && depth) {
+            if (js[i] === "{") depth++;
+            else if (js[i] === "}") depth--;
+            if (depth) code += js[i++];
+          }
+          i++;
+          continue;
+        }
+        i++;
+      }
+      code += " ";
+      continue;
+    }
+    code += js[i++];
+  }
+  return code;
+}
+
+const GIVEN_BY_THE_BROWSER = new Set(
+  `Number String Boolean JSON Math Object Array Set Map WeakMap WeakSet Promise Error TypeError RangeError
+   URL URLSearchParams fetch setTimeout clearTimeout queueMicrotask requestAnimationFrame document window
+   globalThis localStorage sessionStorage structuredClone encodeURIComponent decodeURIComponent parseInt
+   parseFloat navigator performance Date RegExp Blob File FileReader FileSystemFileHandle Image Audio
+   AudioContext AbortController crypto atob btoa Intl Symbol Proxy Reflect DOMParser matchMedia CustomEvent
+   Event DataView TextEncoder TextDecoder console alert confirm FontFace OffscreenCanvas createImageBitmap
+   Response ShowDirectoryPicker Uint8Array ArrayBuffer if for while switch catch return function new typeof
+   await of in do else
+   async yield this class extends instanceof delete void break continue case try finally throw null true
+   false get set static`.split(/\s+/),
+);
+
+test("the page calls nothing that stands behind no name of its own", () => {
+  const code = pageCode();
+  const declared = new Set();
+  const list = (names) => {
+    for (const one of names.split(",")) {
+      const head = one.split("=")[0].replace(/^\.\.\./, "").replace(/[{}\[\]]/g, " ").split(/\s+as\s+/).pop();
+      for (const piece of head.split(":")) {
+        const name = piece.trim();
+        if (/^[A-Za-z_$][\w$]*$/.test(name)) declared.add(name);
+      }
+    }
+  };
+  for (const match of code.matchAll(/\bfunction\s+([\w$]+)\s*\(([^)]*)/g)) {
+    declared.add(match[1]);
+    list(match[2]);
+  }
+  for (const match of code.matchAll(/\bimport\s*\{([^}]*)\}/g)) list(match[1]);
+  for (const match of code.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=/g)) declared.add(match[1]);
+  for (const match of code.matchAll(/\b(?:const|let|var)\s*[\{[]([^\}\]]*)[\}\]]\s*=/g)) list(match[1]);
+  for (const match of code.matchAll(/\(([^()]*)\)\s*=>/g)) list(match[1]);
+  for (const match of code.matchAll(/\bcatch\s*\(([^)]*)\)/g)) list(match[1]);
+  for (const match of code.matchAll(/\bfor\s+(?:const|let|var)\s+([\w$]+)/g)) declared.add(match[1]);
+  const called = [...code.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\(/g)].map((match) => match[2]);
+  const missing = [...new Set(called.filter((name) => !declared.has(name) && !GIVEN_BY_THE_BROWSER.has(name)))];
+  assert.deepEqual(missing, [], `the page calls ${missing.join(", ")} with nothing behind the name`);
+});
+
 test("the story panel's words are in every language the page speaks", () => {
   const keys = [
     "stories_title",

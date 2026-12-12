@@ -585,6 +585,9 @@ function showCaptions() {
   captionsBox.disabled = cut !== "sentence" || !cutLevels.includes("sentence");
 }
 
+/** A part's own words need a screen big enough to read a sentence on, and one sentence per part. */
+const captionsOn = () => captions && cut === "sentence" && CAPTION_FORMATS.includes(format);
+
 function startCaptions() {
   captions = saved(STORED_CAPTIONS) === "1";
   captionsBox.checked = captions;

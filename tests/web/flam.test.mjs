@@ -111,6 +111,28 @@ test("the cards announcing the parts are marked their titles", () => {
   );
 });
 
+test("a node id is never written as a part's name", async () => {
+  // The launcher prints the words the pack put on the stage, so a pack carrying `s1`
+  // there showed its chapter menu as `s1`, `s420`, `s176`. A title an author wrote stays.
+  const runtime = await flamRuntime();
+  const named = async (titles) => {
+    const notes = { ...story().notes };
+    for (const [name, title] of Object.entries(titles)) notes[name] = { title, notes: "" };
+    const built = await buildFlamPk({ ...story(), notes }, { runtime });
+    const entry = (await readZip(built.bytes)).find((one) => one.name === "script/nodes.lua");
+    const graph = parse(Buffer.from(entry.data).toString("utf8"));
+    return ["s0", "s1", "s2"].map((name) => graph.stages[name].text ?? null);
+  };
+
+  assert.deepEqual(await named({ s0: "s1", s1: "s2", s2: "s3" }), [null, null, null], "the next node's id reached the card");
+  assert.deepEqual(await named({ s0: "a170", s1: "a170", s2: "a170" }), [null, null, null], "an action id reached the card");
+  assert.deepEqual(
+    await named({ s0: "Le capuchon 0", s1: "Le capuchon 1", s2: "Le capuchon 2" }),
+    ["Le capuchon 0", "Le capuchon 1", "Le capuchon 2"],
+    "an author's title was dropped",
+  );
+});
+
 test("the silent sound and its seek table are the launcher's own", () => {
   assert.equal(written.get("sounds/silent.mp3").length, 10_008);
   assert.equal(written.get("sounds/silent.mp3map").length, 12);

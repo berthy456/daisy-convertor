@@ -259,6 +259,10 @@ function fontSafe(text, replaced) {
 
 const textOf = (value, replaced) => flat(fontSafe(value, replaced));
 
+// A name the graph gives one of its own nodes. Both ends of a conversion need it: the
+// reader renumbers a part named this way, the writer keeps it off the card.
+const NODE_ID = /^[msa]\d+$/;
+
 /** The words the launcher shows for this stage: its title, its text, its notes. */
 function choiceLabel(note, name, replaced) {
   if (note === null || typeof note !== "object") return "";
@@ -266,7 +270,7 @@ function choiceLabel(note, name, replaced) {
     const value = note[key];
     if (typeof value !== "string" || !value.trim()) continue;
     let label = flat(value);
-    if (label === flat(name)) continue;
+    if (label === flat(name) || NODE_ID.test(label)) continue;
     label = textOf(label, replaced);
     if (!label) continue;
     return label.length > LABEL_MAX ? `${label.slice(0, LABEL_MAX - 3).replace(/\s+$/g, "")}...` : label;

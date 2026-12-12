@@ -24,7 +24,9 @@ from .flam_device import story_folder
 
 _LISTED_PART = re.compile(r"^- (.+) \(\d+/\d+\)$", re.M)
 _STAGE_NAME = re.compile(r"^[ms]\d+$")
-_NODE_ID = re.compile(r"^[msa]\d+$")
+# A name the graph gives one of its own nodes. Both ends of a conversion need it: the
+# reader renumbers a part named this way, the writer keeps it off the card.
+NODE_ID = re.compile(r"^[msa]\d+$")
 _MENU_ACTION = "m"
 _SRT_MARK = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{3})")
 _LRC_MARK = re.compile(r"^\[(\d+):(\d{2})[,.](\d{1,3})\](.*)$")
@@ -85,7 +87,7 @@ def _part_title(value: object) -> str:
     the part is named by its place in the story instead.
     """
     title = _text(value) or ""
-    return "" if _NODE_ID.match(title) else title
+    return "" if NODE_ID.match(title) else title
 
 
 def _read_json(path: Path | None) -> dict:

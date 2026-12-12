@@ -426,6 +426,9 @@ MIN_HEIGHT = 560
 WINDOW_MARGIN = 40
 # How far one notch of the mouse wheel moves the sections.
 WHEEL_NOTCH = 48
+# Widgets Tk already moves with the wheel: a notch on one of them is spent there, and
+# the window does not move as well.
+WHEEL_OWN_WIDGETS = (tk.Text, tk.Listbox, ttk.Treeview, ttk.Scale)
 # The padding the top line carries on its own two sides.
 HEAD_PADDING = 24
 REFIT_WAIT = 50
@@ -1355,8 +1358,12 @@ class App:
         self._cards_window = self._cards_canvas.create_window((0, 0), window=grid, anchor="nw")
         grid.bind("<Configure>", self._cards_fitted)
         self._cards_canvas.bind("<Configure>", self._canvas_fitted)
+        # The wheel is asked for on the window, not on the canvas: a notch lands on
+        # whichever widget is under the pointer, and Tk hands it to the window only after
+        # the widget itself has had its turn. Bound on the canvas alone, a notch over a
+        # card - which is most of the window - reached nothing.
         for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self._cards_canvas.bind(event, self._wheel_cards)
+            self.root.bind(event, self._wheel_window, add="+")
         grid.columnconfigure(0, weight=1)
 
         # The window's own title block stands at the top left - the mark, the name with
@@ -2121,6 +2128,13 @@ class App:
             self._cards_bar.grid(row=0, column=1, sticky="ns")
         elif not needed and self._cards_bar.winfo_manager() == "grid":
             self._cards_bar.grid_forget()
+
+    def _wheel_window(self, event: tk.Event) -> None:
+        """A notch anywhere on the window moves it, unless it landed on something the
+        wheel already moves: a list, the log, a slider, or the cover under the pointer."""
+        if isinstance(event.widget, WHEEL_OWN_WIDGETS):
+            return
+        self._wheel_cards(event)
 
     def _wheel_cards(self, event: tk.Event) -> None:
         """The wheel moves the sections, wherever on them it lands. macOS reports a notch

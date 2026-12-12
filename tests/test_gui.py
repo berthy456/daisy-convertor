@@ -5596,6 +5596,35 @@ def test_the_wheel_on_the_cover_zooms_it_and_moves_nothing(app: gui.App) -> None
     assert app._cards_canvas.yview()[0] == 0.0, "the sections did not move"
 
 
+def test_the_wheel_moves_the_window_from_the_things_standing_on_it(app: gui.App) -> None:
+    """Almost all of the window is cards and their fields, not the canvas behind them:
+    a notch on any of them has to move the window, or only the bar reaches its last line."""
+    _open_every_card(app)
+    app.root.geometry(f"{app.root.winfo_width()}x{gui.MIN_HEIGHT}+0+0")
+    app.root.update()
+    assert app._cards_canvas.yview()[1] < 1.0, "the short window has something below its edge"
+
+    for widget in (app.chapters_card, app.crop_zoom_label):
+        widget.event_generate("<Button-5>", x=4, y=4)
+        app.root.update()
+
+    assert app._cards_canvas.yview()[0] > 0.0, "a notch on a card or a field moved the window"
+
+
+def test_a_notch_on_a_widget_the_wheel_already_moves_leaves_the_window_still(app: gui.App) -> None:
+    """The log, a list and a slider take the wheel for themselves: a notch on one of them
+    is spent there, and the window does not move as well."""
+    _open_every_card(app)
+    app.root.geometry(f"{app.root.winfo_width()}x{gui.MIN_HEIGHT}+0+0")
+    app.root.update()
+
+    for widget in (app.log_view, app.contrast_box):
+        widget.event_generate("<Button-5>", x=4, y=4)
+        app.root.update()
+
+    assert app._cards_canvas.yview()[0] == 0.0, "the notch was spent on the widget under it"
+
+
 def test_the_window_is_dragged_by_the_space_around_its_fields(app: gui.App, monkeypatch) -> None:
     asked: list[str] = []
     monkeypatch.setattr(app.root, "geometry", lambda spec="": asked.append(spec))

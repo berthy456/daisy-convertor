@@ -104,11 +104,17 @@ function direct(stage, actions) {
   return { action: stage, index: 0 };
 }
 
-function nextMove(k, targets, count, actions, entry) {
-  if (targets === null || targets === undefined) return k + 1 < count ? direct(`${entry}${k + 1}`, actions) : null;
+/**
+ * `entries[k]` is what a move names chapter k by: the card of a chapter the story's own
+ * menu holds, the chapter's own stage for one it does not.
+ */
+function nextMove(k, targets, count, actions, entries) {
+  if (targets === null || targets === undefined) {
+    return k + 1 < count ? direct(`${entries[k + 1]}${k + 1}`, actions) : null;
+  }
   if (!targets.length) return null;
-  if (targets.length === 1) return direct(`${entry}${targets[0]}`, actions);
-  actions[`c${k}`] = targets.map((target) => ({ stage: `${entry}${target}` }));
+  if (targets.length === 1) return direct(`${entries[targets[0]]}${targets[0]}`, actions);
+  actions[`c${k}`] = targets.map((target) => ({ stage: `${entries[target]}${target}` }));
   return { action: `c${k}`, index: 0 };
 }
 
@@ -151,6 +157,12 @@ function nextMove(k, targets, count, actions, entry) {
  * published in that shape hold only their scenes: no `m` action, no `m<k>` card, `ok` naming
  * `s<k>`. Telmi-Sync's own sample names every `home` after the stage it stands on, which
  * this tool's launcher reads as no home at all: Back stays the player's own way out.
+ *
+ * `menuParts` narrows that menu to the parts the story's own player lists. A story the Flam
+ * store sold numbers its chapters on the card it announces each one on, and its own list
+ * holds those and none of the screens a chapter runs through after them; a move to a part
+ * the list holds names that part directly, so the player is not pressed through a card the
+ * story never showed.
  */
 export function buildNodes(
   chapterNames,
@@ -167,6 +179,7 @@ export function buildNodes(
   chapterAudio = null,
   cardRole = null,
   menu = true,
+  menuParts = null,
 ) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
@@ -178,11 +191,21 @@ export function buildNodes(
   const back = chapterBack ?? chapterNames.map(() => null);
   const sounds = chapterAudio ?? chapterNames.map((name) => `${name}.mp3`);
   const visible = chapterNames.map((_, k) => k).filter((k) => !hidden[k]);
-  const menuAt = new Map(visible.map((k, at) => [k, at]));
+  const listed = menuParts ?? chapterNames.map(() => true);
+  const held = visible.filter((k) => menu && listed[k]);
+  menu = held.length > 0;
+  const menuAt = new Map(held.map((k, at) => [k, at]));
   const following = new Map(visible.map((k, at) => [k, at + 1 < visible.length ? visible[at + 1] : null]));
-  const entry = menu ? "m" : "s";
+  const entries = chapterNames.map((_, k) => (menuAt.has(k) ? "m" : "s"));
   const stages = {};
-  const actions = menu ? { m: visible.map((k) => ({ stage: `m${k}` })) } : {};
+  const actions = menu ? { m: held.map((k) => ({ stage: `m${k}` })) } : {};
+  // Back to chapter k: onto its card where the menu holds one, onto its stage where it does not.
+  const backTo = (k) =>
+    k === null || k === undefined
+      ? null
+      : menuAt.has(k)
+        ? { action: "m", index: menuAt.get(k) }
+        : { action: `s${k}`, index: 0 };
   const leads = (chapterNext ?? chapterNames.map(() => null)).map((targets, k) => {
     if (targets !== null && targets !== undefined) return targets;
     const next = following.get(k);
@@ -205,12 +228,7 @@ export function buildNodes(
         image: chapterImages[k] ?? null,
         audio: sounds[k],
         ok: lead === undefined ? null : { action: `s${lead}`, index: 0 },
-        home:
-          lead === undefined
-            ? null
-            : menu
-              ? { action: "m", index: menuAt.get(lead) }
-              : { action: `s${lead}`, index: 0 },
+        home: backTo(lead),
         control: { ok: true, home: true, autoplay: false },
       };
       if (changes[k]?.length) stage.items = changes[k].map(operation);
@@ -219,7 +237,7 @@ export function buildNodes(
       actions[`s${k}`] = [{ stage: `s${k}` }];
       return;
     }
-    if (menu) {
+    if (menuAt.has(k)) {
       const card = {
         image: `m${k}.png`,
         audio: cardAudio[k] ?? null,
@@ -234,17 +252,12 @@ export function buildNodes(
     // A part the wheel is scrolled onto waits for OK: a player that reaches an
     // autoplaying option takes it without ever showing the wheel. In a story read as a
     // book the wheel holds the cards instead, and those already wait above.
-    const wheel = !menu && branches.has(k);
+    const wheel = entries[k] === "s" && branches.has(k);
     const stage = {
       image: chapterImages[k] ?? null,
       audio: sounds[k],
-      ok: nextMove(k, leads[k], chapterNames.length, actions, entry),
-      home:
-        target !== null && target !== undefined
-          ? { action: `s${target}`, index: 0 }
-          : menu
-            ? { action: "m", index: menuAt.get(k) }
-            : { action: `s${k}`, index: 0 },
+      ok: nextMove(k, leads[k], chapterNames.length, actions, entries),
+      home: target !== null && target !== undefined ? { action: `s${target}`, index: 0 } : backTo(k),
       control: { ok: !plays[k] || wheel, home: true, autoplay: plays[k] && !wheel },
     };
     if (changes[k]?.length) stage.items = changes[k].map(operation);
@@ -253,7 +266,15 @@ export function buildNodes(
     actions[`s${k}`] = [{ stage: `s${k}` }];
   });
 
-  const nodes = { startAction: menu ? { action: "m", index: 0 } : { action: `s${visible[0]}`, index: 0 }, stages, actions };
+  // The story opens on its first part: on its card where the menu holds one, and on the part
+  // itself where the story's own list starts later, so the parts before it are not left with
+  // nothing leading to them.
+  const opening = menu && menuAt.has(visible[0]);
+  const nodes = {
+    startAction: opening ? { action: "m", index: 0 } : { action: `s${visible[0]}`, index: 0 },
+    stages,
+    actions,
+  };
   if (inventory.length) nodes.inventory = inventory.map(inventoryEntry);
   return nodes;
 }
@@ -287,10 +308,14 @@ export function buildMetadata(book, uuid) {
   };
 }
 
-export function buildNotes(book, menu = true) {
+/**
+ * Only the parts a card is drawn for get a card slot: a story that lists some of its parts
+ * and runs the rest straight through has no card to name.
+ */
+export function buildNotes(book, menu = true, listed = null) {
   const notes = {};
   book.chapters.forEach((chapter, k) => {
-    if (menu) notes[`m${k}`] = { title: `m${k}`, notes: chapter.title };
+    if (menu && (listed === null || listed[k])) notes[`m${k}`] = { title: `m${k}`, notes: chapter.title };
     notes[`s${k}`] = { title: chapter.title, notes: "" };
   });
   return notes;

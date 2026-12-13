@@ -218,6 +218,73 @@ def test_a_story_without_cards_takes_every_stage_as_a_part(tmp_path: Path) -> No
     assert [chapter.segments[0].src.name for chapter in book.chapters] == ["0.mp3", "1.mp3"]
 
 
+def test_a_story_whose_menu_holds_some_of_its_parts_lists_only_those(tmp_path: Path) -> None:
+    """A story that runs some of its screens straight through holds only the others in its
+    own chapter list, and the list is what a rebuild counts as its chapters."""
+    nodes = {
+        "startAction": {"action": "m", "index": 0},
+        "stages": {
+            "m0": stage("m0.png", "c0.mp3", {"action": "s0", "index": 0}, None),
+            "s0": stage(None, "s0.mp3", {"action": "s1", "index": 0}, {"action": "m", "index": 0}),
+            "s1": stage("s1.png", "s1.mp3", None, {"action": "s1", "index": 0}),
+        },
+        "actions": {"m": [{"stage": "m0"}], "s0": [{"stage": "s0"}], "s1": [{"stage": "s1"}]},
+    }
+    notes = {
+        "m0": {"title": "m0", "notes": "一"},
+        "s0": {"title": "一", "notes": ""},
+        "s1": {"title": "二", "notes": ""},
+    }
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes=notes)))
+
+    assert [chapter.listed for chapter in book.chapters] == [True, False]
+
+
+def test_a_card_marked_as_a_chapter_lists_the_part_it_announces(tmp_path: Path) -> None:
+    """The store stories mark the card they announce a chapter on; the screens that chapter
+    runs through after it carry no mark."""
+    nodes = {
+        "startAction": {"action": "ch0", "index": 0},
+        "stages": {
+            "ch0": stage("m0.png", "c0.mp3", {"action": "s0", "index": 0}, None),
+            "s0": stage(None, "s0.mp3", {"action": "s1", "index": 0}, {"action": "ch0", "index": 0}),
+            "s1": stage("s1.png", "s1.mp3", None, {"action": "s1", "index": 0}),
+        },
+        "actions": {"ch0": [{"stage": "ch0"}], "s0": [{"stage": "s0"}], "s1": [{"stage": "s1"}]},
+    }
+    nodes["stages"]["ch0"]["role"] = "chapter"
+    notes = {
+        "s0": {"title": "一", "notes": ""},
+        "s1": {"title": "二", "notes": ""},
+    }
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes=notes)))
+
+    assert [chapter.listed for chapter in book.chapters] == [True, False]
+
+
+def test_a_story_whose_menu_holds_every_card_lists_every_part(tmp_path: Path) -> None:
+    """An ordinary book holds a card for every part, so its own list marks them all."""
+    book = extract(pack_of(write_story(tmp_path)))
+
+    assert [chapter.listed for chapter in book.chapters] == [True, True]
+
+
+def test_a_story_that_numbers_nothing_leaves_its_parts_unmarked(tmp_path: Path) -> None:
+    """A graph with no chapter menu says nothing about its own list; the conversion counts
+    every part it plays."""
+    nodes = {
+        "startAction": {"action": "a", "index": 0},
+        "stages": {
+            "a0": stage("0.png", "0.mp3", {"action": "a", "index": 1}, None),
+            "a1": stage("1.png", "1.mp3", None, None),
+        },
+        "actions": {"a": [{"stage": "a0"}, {"stage": "a1"}]},
+    }
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes={})))
+
+    assert [chapter.listed for chapter in book.chapters] == [False, False]
+
+
 def test_a_story_whose_graph_loops_is_read_once(tmp_path: Path) -> None:
     nodes = json.loads(json.dumps(NODES))
     nodes["stages"]["s1"]["ok"] = {"action": "m", "index": 0}

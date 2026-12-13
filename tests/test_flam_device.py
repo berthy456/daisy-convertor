@@ -745,8 +745,14 @@ def test_a_story_the_store_sold_is_rewritten_as_a_pack_of_our_own(tmp_path: Path
     assert all(f"sounds/s{n}.mp3" in names for n in chapters), "each chapter plays its own sound"
     assert all(f"img/s{n}.lif" in names for n in chapters if n != 1), "each part carries its own picture"
     assert "img/s1.lif" not in names, "the part that brought no picture of its own is left without one"
-    assert not any(name.startswith("img/m") for name in names), "a branching story ships no card picture"
-    assert not any(name.startswith("sounds/c") for name in names), "no card speaks a chapter title"
+    assert [name for name in names if name.startswith("img/m")] == ["img/m0.lif", "img/m2.lif", "img/m3.lif"], (
+        "a card is drawn for each chapter the store announced, and none for the screens it ran through"
+    )
+    assert sorted(name for name in names if name.startswith("sounds/c") and name.endswith(".mp3")) == [
+        "sounds/c0.mp3",
+        "sounds/c2.mp3",
+        "sounds/c3.mp3",
+    ], "the card speaks the chapter the store announced"
     assert "sounds/title.mp3" in names and "img/title.lif" in names
 
 
@@ -763,9 +769,14 @@ def test_the_rewritten_story_reads_back_as_a_story_of_its_own(tmp_path: Path) ->
     assert [chapter.segments[0].src.name for chapter in book.chapters] == [f"s{n}.mp3" for n in parts], (
         "each part still plays its own sound"
     )
-    assert [chapter.card_audio for chapter in book.chapters] == [None] * len(book.chapters), (
-        "the story branches, so it is read as its parts with no chapter card in front of them"
-    )
+    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
+        "c0.mp3",
+        None,
+        "c2.mp3",
+        "c3.mp3",
+        None,
+    ], "the chapters the store announced keep their card, the screens it ran through inside them do not"
+    assert [chapter.listed for chapter in book.chapters] == [True, False, True, True, False]
     assert book.chapters[1].next == (2, 3), "the wheel the store drew is still a choice"
     assert book.chapters[3].items[0].type == 2, "the item the store handed over is still granted"
     assert book.inventory[0].name == flam_store_story.ITEM_TITLE

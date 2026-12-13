@@ -512,12 +512,16 @@ test("a story the store sold is written out as a standard pack, and reads back a
     "each part carries its own picture, except the one that brought none",
   );
   assert.equal(holds("img/m1.lif"), false, "the part that brought no picture of its own is left without one");
-  assert.equal(
-    names.some((name) => name.startsWith("img/m")),
-    false,
-    "a branching story ships no card picture",
+  assert.deepEqual(
+    names.filter((name) => name.startsWith("img/m")).sort(),
+    ["img/m0.lif", "img/m2.lif", "img/m3.lif"],
+    "a card is drawn for each chapter the store announced, and none for the screens it ran through",
   );
-  assert.equal(names.some((name) => name.startsWith("sounds/c")), false, "no card speaks a chapter title");
+  assert.deepEqual(
+    names.filter((name) => name.startsWith("sounds/c") && name.endsWith(".mp3")).sort(),
+    ["sounds/c0.mp3", "sounds/c2.mp3", "sounds/c3.mp3"],
+    "the card speaks the chapter the store announced",
+  );
   assert.ok(holds("sounds/title.mp3") && holds("img/title.lif"), "the title card the store drew travels with it");
 
   const book = extractBook(entries, "chapter");
@@ -525,14 +529,25 @@ test("a story the store sold is written out as a standard pack, and reads back a
     book.chapters.map((chapter) => chapter.title),
     CHAPTERS,
   );
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.listed),
+    [true, false, true, true, false],
+    "the chapters the store announced are the ones its own list holds",
+  );
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.cardAudio?.name ?? null),
+    ["sounds/c0.mp3", null, "sounds/c2.mp3", "sounds/c3.mp3", null],
+    "the chapters the store announced keep their card, the screens it ran through inside them do not",
+  );
   assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE]);
   assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
 });
 
-// The store story branches, so its rewrite shows no card and asks the caller for no
-// wording. The cards themselves, and the words drawn on them, are covered in
-// converter.test.mjs on a story that runs in order.
-test("the rewrite of a branching store story asks for no card wording", async () => {
+// The store story branches, yet its own chapter list holds the chapters it announced, so
+// its rewrite words a card for each of them and for none of the other screens. The cards
+// themselves, and the words drawn on them, are covered in converter.test.mjs on a story
+// that runs in order.
+test("the rewrite of a branching store story words only the chapters the store announced", async () => {
   const said = [];
   await rewriteFlamStory(
     { folder: "Mini-Story", title: TITLE, entries: PACK },
@@ -545,5 +560,5 @@ test("the rewrite of a branching store story asks for no card wording", async ()
       },
     },
   );
-  assert.deepEqual(said, [], "a story that shows no card was asked to word one");
+  assert.deepEqual(said, [[1, 3], [2, 3], [3, 3]], "the cards are numbered among the chapters the store announced");
 });

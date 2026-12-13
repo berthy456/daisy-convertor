@@ -231,8 +231,12 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const titles = book.chapters.map((chapter) => partTitle(chapter.title, words));
   const autoplay = Boolean(options.autoplay);
   // A part only the Back button reaches is not one of the chapters the story counts:
-  // it gets no number on a card, and no place in the chapter menu.
-  const shown = book.chapters.map((_, k) => k).filter((k) => !book.chapters[k].hidden);
+  // it gets no number on a card, and no place in the chapter menu. A story that numbers
+  // its own chapters lists those and none of the screens it runs through inside them; a
+  // story that numbers none counts every part, which is what a book does.
+  const named = book.chapters.some((chapter) => chapter.listed);
+  const listed = named ? book.chapters.map((chapter) => Boolean(chapter.listed)) : book.chapters.map(() => true);
+  const shown = book.chapters.map((_, k) => k).filter((k) => !book.chapters[k].hidden && listed[k]);
   const cardAt = new Map(shown.map((k, at) => [k, at]));
   const pauses = pausePoints(book.chapters, cut, autoplay ? options.pauseAfter ?? "chapter" : "chapter").map(
     (stop, k) => stop && cardAt.has(k),
@@ -240,7 +244,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // A part several parts lead to is a choice, and a story of choices has no chapter order to
   // announce: its published form is the scenes themselves, each leading onto the next.
   const choices = book.chapters.filter((chapter) => chapter.next && chapter.next.length > 1).length;
-  const menu = choices === 0;
+  const menu = choices === 0 || named;
   const cards = [];
   const scenes = [];
   const sceneAudio = [];
@@ -265,7 +269,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     const framedGround = ownGround ? groundView(ownGround) : framed(cover, scene, coverOwn);
     // A story whose parts lead onto each other has no card stage at all, so it gets
     // no card picture: only the parts that brought a picture of their own are drawn.
-    if (menu)
+    if (menu && listed[k])
       files.push({
         name: `${dirName}/images/m${k}.png`,
         data: await cardPng(
@@ -320,7 +324,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
       // A story read as its parts alone has no card to borrow a picture from: such a
       // part is left with none, as the published branching packs leave theirs, and the
       // player keeps showing the picture of the part before it.
-      scenes[k] = menu ? `m${k}.png` : null;
+      scenes[k] = menu && cardAt.has(k) ? `m${k}.png` : null;
     }
 
     let card = null;
@@ -409,8 +413,9 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     sceneAudio,
     FLAM_FORMATS.includes(options.player ?? "telmi") ? "title" : null,
     menu,
+    listed,
   );
-  const notes = buildNotes(book, menu);
+  const notes = buildNotes(book, menu, listed);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });
   files.push({ name: `${dirName}/nodes.json`, data: json(nodes) });
   files.push({ name: `${dirName}/notes.json`, data: json(notes) });

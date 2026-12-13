@@ -119,6 +119,10 @@ class Chapter:
     hidden: bool = False
     # Which part's Back button leads to this one.
     back: int | None = None
+    # Whether the story's own player lists this part. A story that numbers its chapters
+    # lists those and none of the screens inside them; a story that says nothing leaves
+    # every part unset, and the conversion counts its parts as chapters.
+    listed: bool = False
 
 
 @dataclass(frozen=True)

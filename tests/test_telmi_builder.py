@@ -368,7 +368,119 @@ def test_a_branching_story_asks_for_no_card_picture(tmp_path, monkeypatch) -> No
             pictures=(tmp_path / "own.png",) + (None,) * (len(chapters) - 1),
         )
 
-    assert asked == [False, True]
+    assert asked == [[False] * 3, [True] * 2]
+
+
+def test_the_menu_holds_only_the_parts_the_story_lists() -> None:
+    """A story the store sold numbers its chapters on the card it announces each one on,
+    and its own list holds those and none of the screens a chapter runs through."""
+    nodes = build_nodes(SAMPLE, menu_parts=[True, False, True])
+
+    assert nodes["actions"]["m"] == [{"stage": "m0"}, {"stage": "m2"}]
+    assert sorted(name for name in nodes["stages"] if name.startswith("m")) == ["m0", "m2"]
+    assert nodes["stages"]["s1"]["home"] == {"action": "s1", "index": 0}
+    assert validate_nodes(nodes) == []
+
+
+def test_a_listed_chapter_holds_the_slot_the_menu_counts() -> None:
+    """The menu's slots are counted over the cards it holds, not over the parts of the
+    story, or a chapter listed far down asks for a slot the menu never wrote."""
+    nodes = build_nodes(SAMPLE, menu_parts=[True, False, True])
+
+    assert nodes["actions"]["m"] == [{"stage": "m0"}, {"stage": "m2"}]
+    assert nodes["stages"]["s2"]["home"] == {"action": "m", "index": 1}
+    assert validate_nodes(nodes) == []
+
+
+def test_a_story_whose_list_starts_later_opens_on_its_first_part() -> None:
+    """The menu holds the chapters the story lists, but the story still begins on its first
+    part, or the parts before the first listed chapter would have nothing leading to them."""
+    nodes = build_nodes(SAMPLE, menu_parts=[False, True, True])
+
+    assert nodes["startAction"] == {"action": "s0", "index": 0}
+    assert nodes["actions"]["m"] == [{"stage": "m1"}, {"stage": "m2"}]
+    assert validate_nodes(nodes) == []
+
+
+def test_a_move_to_an_unlisted_part_names_the_part_itself() -> None:
+    """The player is not pressed through a card the story never showed."""
+    nodes = build_nodes(SAMPLE, **BRANCH, menu_parts=[True, False, True])
+
+    assert nodes["stages"]["s0"]["ok"] == {"action": "s1", "index": 0}
+    assert validate_nodes(nodes) == []
+
+
+def test_a_choice_names_the_card_of_one_option_and_the_stage_of_another() -> None:
+    nodes = build_nodes(SAMPLE, **BRANCH, menu_parts=[True, False, False])
+
+    assert nodes["actions"]["c1"] == [{"stage": "m0"}, {"stage": "s2"}]
+    assert validate_nodes(nodes) == []
+
+
+def test_a_branching_story_that_numbers_its_own_chapters_keeps_the_menu(tmp_path, monkeypatch) -> None:
+    """The chapter list is the story's own, so branching among the parts it lists does not
+    take the list away."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: True)
+
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), next=(1, 2), listed=True),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), next=()),
+                Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), next=(), listed=True),
+            )
+        ),
+        out,
+        Announce(mode="chapter"),
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert nodes["actions"]["m"] == [{"stage": "m0"}, {"stage": "m2"}]
+    assert nodes["actions"]["c0"] == [{"stage": "s1"}, {"stage": "m2"}]
+    assert validate_nodes(nodes) == []
+
+
+def test_only_a_listed_part_is_drawn_a_card(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    asked: list[list[bool]] = []
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: asked.append(named["cards"]) or True)
+
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), listed=True),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),)),
+                Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), listed=True),
+            )
+        ),
+        tmp_path / "story",
+        Announce(mode="chapter"),
+        pictures=(tmp_path / "own.png",) + (None,) * 2,
+    )
+
+    assert asked == [[True, False, True]]
+
+
+def test_the_notes_name_only_the_parts_the_menu_holds() -> None:
+    book = make_book(
+        chapters=(
+            Chapter("Un", (AudioSegment(Path("a.mp3")),), listed=True),
+            Chapter("Deux", (AudioSegment(Path("b.mp3")),)),
+            Chapter("Trois", (AudioSegment(Path("c.mp3")),), listed=True),
+        )
+    )
+    notes = build_notes(book, True, [True, False, True])
+
+    assert sorted(notes) == ["m0", "m2", "s0", "s1", "s2"]
+    assert notes["m0"]["notes"] == "Un"
 
 
 def test_a_story_that_runs_in_order_keeps_its_chapter_menu(tmp_path, monkeypatch) -> None:

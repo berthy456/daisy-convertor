@@ -14,7 +14,7 @@ const { readZip, writeZip } = await import("../../web/zip.js");
 const { extractBook } = await import("../../web/daisy.js");
 const { buildStoryFiles, buildStoryZip, pausePoints, partTitle } = await import("../../web/convert.js");
 const { buildDaisyZip } = await import("../../web/daisy2.js");
-const { buildNodes, normalizeFileName, slugify, storyDirName, storyUuid } = await import("../../web/telmi.js");
+const { buildNodes, buildNotes, normalizeFileName, slugify, storyDirName, storyUuid } = await import("../../web/telmi.js");
 const { mp3Frames, trimFrames } = await import("../../web/mp3.js");
 const { findStoryCover } = await import("../../web/story.js");
 const { cardWords, screen } = await import("../../web/cover.js");
@@ -678,16 +678,25 @@ test("a story with a choice says which parts it offers", async () => {
 
 test("the choice a story carries is written back into it", async () => {
   const again = await gonStory(branchingStory(await gonStory()));
-  assert.equal(again.nodes.actions.m, undefined, "a branching story is written as its scenes");
-  assert.deepEqual(again.nodes.startAction, { action: "s0", index: 0 });
-  assert.deepEqual(again.nodes.actions.c0, [{ stage: "s1" }, { stage: "s2" }]);
+  assert.deepEqual(
+    again.nodes.actions.m,
+    [0, 1, 2, 3, 4, 5].map((k) => ({ stage: `m${k}` })),
+    "the pack holds its parts in its own chapter list, so branching among them keeps it",
+  );
+  assert.deepEqual(again.nodes.startAction, { action: "m", index: 0 });
+  assert.deepEqual(again.nodes.actions.c0, [{ stage: "m1" }, { stage: "m2" }]);
   assert.deepEqual(again.nodes.stages.s0.ok, { action: "c0", index: 0 });
-  assert.deepEqual(again.nodes.stages.s1.ok, { action: "s2", index: 0 });
+  assert.deepEqual(again.nodes.stages.s1.ok, { action: "m2", index: 0 });
   assert.equal(again.nodes.stages.s5.ok, null);
   assert.deepEqual(
-    again.nodes.stages.s1.control,
+    again.nodes.stages.m1.control,
     { ok: true, home: true, autoplay: false },
-    "the parts a choice offers wait to be scrolled onto",
+    "the cards a choice offers wait to be scrolled onto",
+  );
+  assert.deepEqual(
+    again.nodes.stages.s1.control,
+    { ok: false, home: true, autoplay: true },
+    "the part behind a card runs on as the story was cut",
   );
   assert.deepEqual(
     again.nodes.stages.s0.control,
@@ -703,11 +712,72 @@ test("dropping a part a choice offers leaves the choice a plain way on", async (
   assert.equal(kept.nodes.stages.s4.ok, null);
 });
 
+const PARTS = ["s0", "s1", "s2"];
+const CHOICE = [[1], [0, 2], []];
+const held = (menuParts, next = null) =>
+  buildNodes(PARTS, [], [], false, [], null, null, next, true, null, null, null, null, true, menuParts);
+
+test("the menu holds only the parts the story lists", () => {
+  const nodes = held([true, false, true]);
+  assert.deepEqual(nodes.actions.m, [{ stage: "m0" }, { stage: "m2" }]);
+  assert.deepEqual(
+    Object.keys(nodes.stages)
+      .filter((name) => name.startsWith("m"))
+      .sort(),
+    ["m0", "m2"],
+  );
+  assert.deepEqual(nodes.stages.s1.home, { action: "s1", index: 0 }, "a part the story's list does not hold leaves Back to the player");
+});
+
+test("a listed chapter holds the slot the menu counts", () => {
+  assert.deepEqual(held([true, false, true]).stages.s2.home, { action: "m", index: 1 }, "the slots are counted over the cards the menu holds");
+});
+
+test("a story whose list starts later opens on its first part", () => {
+  const nodes = held([false, true, true]);
+  assert.deepEqual(nodes.startAction, { action: "s0", index: 0 }, "the parts before the first listed chapter would have nothing leading to them");
+  assert.deepEqual(nodes.actions.m, [{ stage: "m1" }, { stage: "m2" }]);
+});
+
+test("a move to an unlisted part names the part itself", () => {
+  assert.deepEqual(
+    held([true, false, true], CHOICE).stages.s0.ok,
+    { action: "s1", index: 0 },
+    "the player is pressed through no card the story never showed",
+  );
+});
+
+test("a choice names the card of one option and the stage of another", () => {
+  assert.deepEqual(held([true, false, false], CHOICE).actions.c1, [{ stage: "m0" }, { stage: "s2" }]);
+});
+
+test("the notes name only the parts the menu holds", () => {
+  const notes = buildNotes({ chapters: [{ title: "Un" }, { title: "Deux" }, { title: "Trois" }] }, true, [true, false, true]);
+  assert.deepEqual(Object.keys(notes).sort(), ["m0", "m2", "s0", "s1", "s2"]);
+  assert.equal(notes.m0.notes, "Un");
+});
+
 /**
  * A Telmi-layout story whose first part keeps a hint behind its Back button.
  * Without it, that Back button leads to the other part's card, a stage the story
  * walks to anyway.
  */
+/** A Telmi-layout pack: its graph, its notes, and the assets its stages name. */
+function telmiPack(nodes, notes) {
+  const entries = [
+    { name: "story/metadata.json", data: utf8(JSON.stringify({ title: "épreuve", image: "cover.png" })) },
+    { name: "story/nodes.json", data: utf8(JSON.stringify(nodes)) },
+    { name: "story/notes.json", data: utf8(JSON.stringify(notes)) },
+    { name: "story/title.mp3", data: utf8("x") },
+    { name: "story/title.png", data: utf8("x") },
+  ];
+  for (const stage of Object.values(nodes.stages)) {
+    if (stage.audio) entries.push({ name: `story/audios/${stage.audio}`, data: utf8("x") });
+    if (stage.image) entries.push({ name: `story/images/${stage.image}`, data: utf8("x") });
+  }
+  return entries;
+}
+
 function hintPack(withHint = true) {
   const nodes = {
     startAction: { action: "m", index: 0 },
@@ -727,18 +797,7 @@ function hintPack(withHint = true) {
     delete notes.h0;
     nodes.stages.s0.home = { action: "m", index: 1 };
   }
-  const entries = [
-    { name: "story/metadata.json", data: utf8(JSON.stringify({ title: "épreuve", image: "cover.png" })) },
-    { name: "story/nodes.json", data: utf8(JSON.stringify(nodes)) },
-    { name: "story/notes.json", data: utf8(JSON.stringify(notes)) },
-    { name: "story/title.mp3", data: utf8("x") },
-    { name: "story/title.png", data: utf8("x") },
-  ];
-  for (const stage of Object.values(nodes.stages)) {
-    if (stage.audio) entries.push({ name: `story/audios/${stage.audio}`, data: utf8("x") });
-    if (stage.image) entries.push({ name: `story/images/${stage.image}`, data: utf8("x") });
-  }
-  return entries;
+  return telmiPack(nodes, notes);
 }
 
 test("the hint a chapter keeps behind its back button reads back as a hidden part", () => {
@@ -753,6 +812,98 @@ test("a back menu made of the story's own parts adds no part", () => {
   assert.deepEqual(book.chapters.map((part) => part.title), ["Un", "Deux"]);
   assert.deepEqual(book.chapters.map((part) => part.hidden), [false, false]);
   assert.deepEqual(book.chapters.map((part) => part.back), [null, null]);
+});
+
+/** A two-part story whose chapter menu holds only the card before its first part. */
+function halfMenuPack() {
+  const nodes = {
+    startAction: { action: "m", index: 0 },
+    stages: {
+      m0: { image: "m0.png", audio: "c0.mp3", ok: { action: "s0", index: 0 }, home: null, control: { ok: true, home: true, autoplay: false } },
+      s0: { image: null, audio: "s0.mp3", ok: { action: "s1", index: 0 }, home: { action: "m", index: 0 }, control: { ok: true, home: true, autoplay: true } },
+      s1: { image: "s1.png", audio: "s1.mp3", ok: null, home: { action: "s1", index: 0 }, control: { ok: true, home: true, autoplay: true } },
+    },
+    actions: { m: [{ stage: "m0" }], s0: [{ stage: "s0" }], s1: [{ stage: "s1" }] },
+  };
+  return telmiPack(nodes, { m0: { title: "m0", notes: "Un" }, s0: { title: "Un", notes: "" }, s1: { title: "Deux", notes: "" } });
+}
+
+/** A story whose stages say nothing about Back: no cards to tell apart. */
+function noMenuPack() {
+  const nodes = {
+    startAction: { action: "a", index: 0 },
+    stages: {
+      a0: { image: "0.png", audio: "0.mp3", ok: { action: "a", index: 1 }, control: { ok: true, home: true, autoplay: true } },
+      a1: { image: "1.png", audio: "1.mp3", control: { ok: true, home: true, autoplay: true } },
+    },
+    actions: { a: [{ stage: "a0" }, { stage: "a1" }] },
+  };
+  return telmiPack(nodes, {});
+}
+
+test("a story whose menu holds some of its parts lists only those", () => {
+  assert.deepEqual(
+    extractBook(halfMenuPack(), "chapter").chapters.map((part) => part.listed),
+    [true, false],
+    "the screens the story runs straight through are not chapters of its own list",
+  );
+});
+
+test("a story whose menu holds every card lists every part", () => {
+  assert.deepEqual(
+    extractBook(hintPack(false), "chapter").chapters.map((part) => part.listed),
+    [true, true],
+  );
+});
+
+test("a story that numbers nothing leaves its parts unmarked", () => {
+  assert.deepEqual(
+    extractBook(noMenuPack(), "chapter").chapters.map((part) => part.listed),
+    [false, false],
+  );
+});
+
+/** A branching story whose chapter menu holds two of its three parts. */
+function listedBranchPack() {
+  const nodes = {
+    startAction: { action: "m", index: 0 },
+    stages: {
+      m0: { image: "m0.png", audio: "c0.mp3", ok: { action: "s0", index: 0 }, home: null, control: { ok: true, home: true, autoplay: false } },
+      m1: { image: "m1.png", audio: "c1.mp3", ok: { action: "s1", index: 0 }, home: null, control: { ok: true, home: true, autoplay: false } },
+      s0: { image: "s0.png", audio: "s0.mp3", ok: { action: "c0", index: 0 }, home: { action: "m", index: 0 }, control: { ok: false, home: true, autoplay: true } },
+      s1: { image: "s1.png", audio: "s1.mp3", ok: null, home: { action: "m", index: 1 }, control: { ok: true, home: true, autoplay: false } },
+      s2: { image: "s2.png", audio: "s2.mp3", ok: null, home: { action: "s2", index: 0 }, control: { ok: true, home: true, autoplay: false } },
+    },
+    actions: {
+      m: [{ stage: "m0" }, { stage: "m1" }],
+      c0: [{ stage: "s1" }, { stage: "s2" }],
+      s0: [{ stage: "s0" }],
+      s1: [{ stage: "s1" }],
+      s2: [{ stage: "s2" }],
+    },
+  };
+  const notes = {
+    m0: { title: "m0", notes: "Un" },
+    m1: { title: "m1", notes: "Deux" },
+    s0: { title: "Un", notes: "" },
+    s1: { title: "Deux", notes: "" },
+    s2: { title: "Trois", notes: "" },
+  };
+  return telmiPack(nodes, notes);
+}
+
+test("a branching story that lists its own chapters keeps its menu", async () => {
+  const book = extractBook(listedBranchPack(), "chapter");
+  assert.deepEqual(book.chapters.map((part) => part.listed), [true, true, false]);
+  assert.deepEqual(book.chapters.map((part) => part.next), [[1, 2], [], []]);
+
+  const story = await buildStoryFiles(listedBranchPack(), await silence(), () => {}, {});
+  assert.deepEqual(story.nodes.actions.m, [{ stage: "m0" }, { stage: "m1" }], "branching among the listed parts takes the story's own list away from no part");
+  assert.deepEqual(
+    story.nodes.actions.c0,
+    [{ stage: "m1" }, { stage: "s2" }],
+    "the choice names the card of the option the story lists, and the part itself for the one it does not",
+  );
 });
 
 test("a part that waits for an answer keeps that through the web export", async () => {

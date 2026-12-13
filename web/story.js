@@ -351,6 +351,37 @@ function storyStages(order) {
   return parts.length ? parts : order.filter(([, stage]) => stage.audio);
 }
 
+/** The cards the graph's own chapter menu holds. */
+function menuStages(actions) {
+  const entries = actions && typeof actions === "object" ? actions[MENU_ACTION] : null;
+  return new Set(
+    (entries || [])
+      .map((entry) => (entry && typeof entry === "object" ? entry.stage : null))
+      .filter((stage) => typeof stage === "string"),
+  );
+}
+
+/**
+ * The parts the story's own player counts as its chapters.
+ *
+ * A story that numbers its chapters says so on the card it announces each one on: the graph
+ * keeps that mark, or holds those cards in its own chapter menu. The screens a chapter runs
+ * through after that card carry no mark of their own, and the story's own list holds none of
+ * them. A graph that marks nothing says nothing about its own list, and every part is counted.
+ */
+function namedParts(order, parts, land, actions) {
+  const named = new Set(order.filter(([, stage]) => stage.role === "chapter").map(([key]) => key));
+  for (const card of menuStages(actions)) named.add(card);
+  const found = new Set();
+  for (const [key, stage] of order) {
+    if (!named.has(key)) continue;
+    for (const [landed] of land(stage.ok || stage.okTransition)) {
+      if (parts.has(landed)) found.add(landed);
+    }
+  }
+  return found;
+}
+
 /**
  * The stages a part's Back button leads to that nothing else ever reaches.
  *
@@ -631,6 +662,7 @@ function telmiStory(reader) {
   const cards = cardPictures(reader, "images", order, land, drawn);
   const sounds = cardAudio(reader, "audios", order, land);
   const stages = storyStages(order);
+  const named = namedParts(order, new Set(stages.map(([key]) => key)), land, nodes.actions);
   const parts = stages.map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
@@ -643,6 +675,7 @@ function telmiStory(reader) {
       image: stagePicture(reader, "images", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
       autoplay: stageAutoplay(stage),
+      listed: named.has(key),
     };
   });
   backParts(reader, parts, stages, backStages(order, land), notes, "audios", "images", drawn);
@@ -707,6 +740,7 @@ function graphStory(reader, graph) {
   const cards = cardPictures(reader, "img", order, land, drawn);
   const sounds = cardAudio(reader, "sounds", order, land);
   const stages = storyStages(order);
+  const named = namedParts(order, new Set(stages.map(([key]) => key)), land, graph.actions);
   const parts = stages.map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
     return {
@@ -719,6 +753,7 @@ function graphStory(reader, graph) {
       image: stagePicture(reader, "img", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
       autoplay: stageAutoplay(stage),
+      listed: named.has(key),
     };
   });
   backParts(reader, parts, stages, backStages(order, land), null, "sounds", "img", drawn);
@@ -791,6 +826,7 @@ export function readStory(entries, level = "chapter") {
       autoplay: part.autoplay !== false,
       hidden: Boolean(part.hidden),
       back: part.back ?? null,
+      listed: Boolean(part.listed),
     });
   });
   return {

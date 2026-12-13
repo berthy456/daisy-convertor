@@ -54,6 +54,7 @@ class _Part:
     autoplay: bool = True
     hidden: bool = False
     back: int | None = None
+    listed: bool = False
 
 
 @dataclass(frozen=True)
@@ -601,6 +602,41 @@ def _card_audio(
     return found
 
 
+def _menu_stages(actions: object) -> set[str]:
+    """The cards the graph's own chapter menu holds."""
+    entries = actions.get("m") if isinstance(actions, dict) else None
+    return {
+        entry["stage"]
+        for entry in entries or ()
+        if isinstance(entry, dict) and isinstance(entry.get("stage"), str)
+    }
+
+
+def _named_parts(
+    order: list[tuple[str, dict]],
+    parts: set[str],
+    lands: Callable[[object], list[tuple[str, dict, int]]],
+    menu: object = None,
+) -> set[str]:
+    """The parts the story's own player counts as its chapters.
+
+    A story that numbers its chapters says so on the card it announces each one on: the
+    graph keeps that mark, or holds those cards in its own chapter menu. The screens a
+    chapter runs through after that card carry no mark of their own, and the story's own
+    list holds none of them. A graph that marks nothing says nothing about its own list,
+    and every part is counted.
+    """
+    named = {key for key, stage in order if stage.get("role") == "chapter"} | _menu_stages(menu)
+    found: set[str] = set()
+    for key, stage in order:
+        if key not in named:
+            continue
+        for landed, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
+            if landed in parts:
+                found.add(landed)
+    return found
+
+
 def _walked_moves(order: list[tuple[str, dict]], start: object) -> list[object]:
     """Every move the story's stages make, and the one it starts on."""
     return [start] + [stage.get("ok") or stage.get("okTransition") for _, stage in order]
@@ -620,6 +656,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     cards = _card_pictures(root, "images", order, lands, drawn)
     sounds = _card_audio(root, "audios", order, lands)
     stages = _story_stages(order)
+    named = _named_parts(order, {key for key, _ in stages}, lands, nodes.get("actions"))
     parts: list[_Part] = []
     for key, stage in stages:
         note = notes.get(key)
@@ -636,6 +673,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 image=_stage_picture(root, "images", key, stage, drawn) or cards.get(key),
                 card_audio=sounds.get(key),
                 autoplay=_stage_autoplay(stage),
+                listed=key in named,
             )
         )
     _back_parts(root, parts, stages, _back_stages(order, lands), notes, "audios", "images", drawn)
@@ -732,6 +770,7 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
     cards = _card_pictures(root, "img", order, lands, drawn)
     sounds = _card_audio(root, "sounds", order, lands)
     stages = _story_stages(order)
+    named = _named_parts(order, {key for key, _ in stages}, lands, graph.get("actions"))
     parts: list[_Part] = []
     for key, stage in stages:
         ops, reset = operations.get(key, ((), False))
@@ -746,6 +785,7 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
                 image=_stage_picture(root, "img", key, stage, _drawn_cards(graph)) or cards.get(key),
                 card_audio=sounds.get(key),
                 autoplay=_stage_autoplay(stage),
+                listed=key in named,
             )
         )
     _back_parts(root, parts, stages, _back_stages(order, lands), None, "sounds", "img", drawn)
@@ -815,6 +855,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 autoplay=part.autoplay,
                 hidden=part.hidden,
                 back=part.back,
+                listed=part.listed,
             )
         )
     return Book(

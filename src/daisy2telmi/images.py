@@ -1097,7 +1097,7 @@ def write_cover(
     title_big: bool = False,
     grounds: Sequence[Path | None] = (),
     own_pictures: bool = False,
-    cards: bool = True,
+    cards: bool | Sequence[bool] = True,
 ) -> None:
     """`title.png`, `cover.png`, `images/play.png` and one card per part, all from `source`.
 
@@ -1124,8 +1124,9 @@ def write_cover(
 
     `cards` is false for a story whose parts lead onto each other: no stage of it shows
     a card, so none is drawn, and a part that brought no picture of its own is left with
-    none. The cover, the title image and the grounds the `s<k>.png` pictures are cut from
-    are drawn whatever the answer.
+    none. It is one answer per part for a story that shows a card before some of its parts
+    and runs straight through the rest. The cover, the title image and the grounds the
+    `s<k>.png` pictures are cut from are drawn whatever the answer.
     """
     ffmpeg = require_ffmpeg()
     images = out_dir / "images"
@@ -1204,6 +1205,7 @@ def write_cover(
             return picture
 
         named = list(titles) + [""] * len(labels)
+        carded = [cards] * len(labels) if isinstance(cards, bool) else list(cards)
         for index, (label, text) in enumerate(zip(labels, texts)):
             ground = card_base
             if own[index] is not None:
@@ -1214,7 +1216,7 @@ def write_cover(
                     view, ink = ground_frame(picture)
                     _crop(ffmpeg, picture, scene, ground, crop, view, ink, contrast, luminosity)
                     cut[own[index]] = ground
-            if cards:
+            if carded[index]:
                 Image.alpha_composite(
                     ground_of(ground),
                     card_layer(
@@ -1233,7 +1235,7 @@ def write_cover(
             if style == "bw":
                 # Flattened last, once the compositing is done, so a card cannot
                 # pick up a grey the screen lacks where two layers meet.
-                if cards:
+                if carded[index]:
                     _flatten(ffmpeg, images / f"m{index}.png", negative)
                 if own[index] is not None:
                     _flatten(ffmpeg, images / f"s{index}.png", negative)

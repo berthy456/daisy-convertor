@@ -256,7 +256,7 @@ def test_a_choice_shows_its_options_one_at_a_time_like_a_telmi(tmp_path, story) 
     assert 'selector = "image"' in _graph(flam_pk.write_pack(story))
 
 
-def test_the_chapters_are_counted_along_the_longest_run(tmp_path, story) -> None:
+def test_the_chapters_are_counted_whatever_led_the_player_there(tmp_path, story) -> None:
     """The gauge counts every part the pack reads aloud, the card announcing it included.
 
     The launcher adds one chapter for each stage it enters with audio, whatever led
@@ -264,6 +264,60 @@ def test_the_chapters_are_counted_along_the_longest_run(tmp_path, story) -> None
     the card carries the role that says it is only the part's title.
     """
     assert "totalChapters = 6" in _graph(flam_pk.write_pack(story))
+
+
+def test_a_branching_story_counts_the_parts_of_every_branch(tmp_path, story) -> None:
+    """The gauge's total is the whole story, not the longest way through it.
+
+    The chapter book fills up across every run the player makes, so a choice whose two
+    options lead to different parts counts both, even though one run walks only one.
+    """
+    (story / "audios" / "s3.mp3").write_bytes(MP3)
+    (story / "audios" / "c3.mp3").write_bytes(MP3)
+    (story / "images" / "m3.png").write_bytes(images.placeholder_png(320, 240))
+    _rewrite(
+        story,
+        "nodes.json",
+        build_nodes(
+            [f"s{k}" for k in range(4)],
+            [f"c{k}.mp3" for k in range(4)],
+            chapter_next=[(1, 2), (3,), (3,), ()],
+            card_role="title",
+        ),
+    )
+    graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
+    assert graph["totalChapters"] == 4
+
+
+def test_a_part_the_launcher_cannot_name_is_numbered(tmp_path, story) -> None:
+    """A title the launcher's fonts cannot draw leaves the part with its number.
+
+    `progressionManager` keeps one chapter book entry per label: six parts all labelled
+    with the "?" a foreign title leaves behind would form one entry, and the launcher's
+    own fallback - the stage id - is what the chapter book was not supposed to show.
+    """
+    _rewrite(story, "notes.json", {f"s{k}": {"title": "一", "notes": ""} for k in range(CHAPTERS)})
+    _rewrite(
+        story,
+        "nodes.json",
+        build_nodes([f"s{k}" for k in range(CHAPTERS)], [f"c{k}.mp3" for k in range(CHAPTERS)], card_role="title"),
+    )
+    graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
+    assert [graph["stages"][f"s{k}"]["text"] for k in range(CHAPTERS)] == ["1", "2", "3"]
+    assert graph["totalChapters"] == CHAPTERS
+
+
+def test_two_parts_sharing_a_title_are_told_apart(tmp_path, story) -> None:
+    """A label two parts share carries the number of each, for the same reason."""
+    _rewrite(story, "notes.json", {f"s{k}": {"title": "Le départ", "notes": ""} for k in range(CHAPTERS)})
+    _rewrite(
+        story,
+        "nodes.json",
+        build_nodes([f"s{k}" for k in range(CHAPTERS)], [f"c{k}.mp3" for k in range(CHAPTERS)], card_role="title"),
+    )
+    graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
+    assert [graph["stages"][f"s{k}"]["text"] for k in range(CHAPTERS)] == ["Le départ 1", "Le départ 2", "Le départ 3"]
+    assert graph["totalChapters"] == CHAPTERS
 
 
 def test_a_card_marked_a_spoken_title_is_not_a_chapter(tmp_path, story) -> None:
@@ -747,6 +801,7 @@ def test_a_story_on_the_card_reads_back_as_the_story_that_was_written(tmp_path, 
     nodes["inventory"] = [{"name": "Épée", "initialNumber": 1, "maxNumber": 3, "display": 1, "image": "m0.png"}]
     nodes["stages"]["s1"]["control"] = {"ok": True, "home": True, "autoplay": False}
     _rewrite(story, "nodes.json", nodes)
+    _rewrite(story, "notes.json", {f"s{k}": {"title": f"Partie {k}", "notes": ""} for k in range(CHAPTERS)})
     card = _card(tmp_path)
     folder = flam_device.install(flam_pk.write_pack(story), _device(), card)
 

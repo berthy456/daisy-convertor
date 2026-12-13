@@ -24,6 +24,7 @@ import sys
 import unicodedata
 import uuid as uuid_module
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from PIL import Image, ImageFilter
@@ -440,6 +441,27 @@ def _chapters(stages: dict) -> list[bool]:
     return [bool(stage.get("audio")) and stage.get("role") != "title" for stage in stages.values()]
 
 
+def _chapter_labels(stages: dict) -> None:
+    """Give every chapter a label the launcher can tell apart from the next.
+
+    `progressionManager` keeps one chapter book entry per label, so two parts sharing a
+    label - or sharing the "?" the launcher's fonts leave a foreign title with - would
+    form one entry and cap the gauge. A part whose words the launcher cannot draw is
+    named by its number, and a label two parts share carries the number of each.
+    """
+    chapters = [name for name, chapter in zip(stages, _chapters(stages)) if chapter]
+    words = {
+        name: label if any(char.isalnum() for char in label) else ""
+        for name, label in ((name, str(stages[name].get("text") or "")) for name in chapters)
+    }
+    shared = {label for label, count in Counter(words.values()).items() if label and count > 1}
+    for number, name in enumerate(chapters, start=1):
+        label = words[name]
+        if label in shared:
+            label = f"{label[: LABEL_MAX - len(str(number)) - 1].rstrip()} {number}"
+        stages[name]["text"] = label or str(number)
+
+
 def _opening(actions: dict, start: dict) -> dict:
     """The action the launcher begins on, holding only the stage Telmi starts on.
 
@@ -460,11 +482,12 @@ def _opening(actions: dict, start: dict) -> dict:
 
 
 def _total_chapters(stages: dict, actions: dict, start: str) -> int:
-    """The most chapters one run of the story can reach, conditions ignored.
+    """The chapters the story can fill the chapter book with.
 
-    Each stage links to the action of its OK press, and of its home press when
-    the stage answers to home; each action links back to its stages. An action
-    is a node that is not a chapter, so a run counts the chapters along it.
+    The launcher adds one chapter for each stage it enters with audio, whatever led the
+    player there, and `_chapter_labels` gave each of them a label of its own, so the
+    total is the number of those stages the story can reach - across every run of it,
+    not along one of them.
     """
     order = list(stages)
     stage_at = {name: at for at, name in enumerate(order)}
@@ -481,60 +504,18 @@ def _total_chapters(stages: dict, actions: dict, start: str) -> int:
         successors.append([stage_at[entry["stage"]] for entry in entries if entry["stage"] in stage_at])
 
     roots = [stage_at[entry["stage"]] for entry in actions.get(start, []) if entry["stage"] in stage_at]
-    unvisited = -1
-    seen = [unvisited] * len(successors)
-    low = [0] * len(successors)
-    part = [unvisited] * len(successors)
-    open_part = [False] * len(successors)
-    stack: list[int] = []
-    best: list[int] = []
-    counter = 0
-
-    for root in roots:
-        if seen[root] != unvisited:
+    seen = [False] * len(successors)
+    reached = 0
+    walking = list(roots)
+    while walking:
+        node = walking.pop()
+        if seen[node]:
             continue
-        seen[root] = low[root] = counter
-        counter += 1
-        stack.append(root)
-        open_part[root] = True
-        walking = [[root, 0]]
-        while walking:
-            node, link = walking[-1]
-            if link < len(successors[node]):
-                walking[-1][1] = link + 1
-                step = successors[node][link]
-                if seen[step] == unvisited:
-                    seen[step] = low[step] = counter
-                    counter += 1
-                    stack.append(step)
-                    open_part[step] = True
-                    walking.append([step, 0])
-                elif open_part[step]:
-                    low[node] = min(low[node], seen[step])
-                continue
-            walking.pop()
-            if walking:
-                low[walking[-1][0]] = min(low[walking[-1][0]], low[node])
-            if low[node] != seen[node]:
-                continue
-            # A part is closed once every part it reaches has been closed, so the
-            # longest run past it is already known.
-            number = len(best)
-            members = []
-            while True:
-                member = stack.pop()
-                open_part[member] = False
-                part[member] = number
-                members.append(member)
-                if member == node:
-                    break
-            own = sum(1 for member in members if member < len(order) and weight[member])
-            ahead = max(
-                (best[part[step]] for member in members for step in successors[member] if part[step] != number),
-                default=0,
-            )
-            best.append(own + ahead)
-    return max((best[part[root]] for root in roots), default=0)
+        seen[node] = True
+        if node < len(order) and weight[node]:
+            reached += 1
+        walking.extend(successors[node])
+    return reached
 
 
 def _silent() -> tuple[bytes, bytes]:
@@ -734,6 +715,7 @@ def write_pack(story_dir: Path, pk_path: Path | None = None, thumb_fit: str = TH
         if node.get("role") in ("chapter", "title"):
             stage["role"] = node["role"]
         stages[name] = {key: value for key, value in stage.items() if value is not None}
+    _chapter_labels(stages)
 
     for name, entries in (nodes.get("actions") or {}).items():
         if not isinstance(entries, list):

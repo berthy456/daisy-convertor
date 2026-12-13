@@ -300,17 +300,35 @@ function item(value, what) {
   return out;
 }
 
-/** Which stages the launcher counts as a chapter: reached, spoken, not the title. */
-function chapters(stages, actions) {
-  const playable = new Map(Object.keys(stages).map((name) => [name, false]));
-  for (const entries of Object.values(actions)) {
-    const direct = entries.length <= 1 || entries.some((entry) => "cond" in entry);
-    for (const entry of entries) {
-      const stage = stages[entry.stage];
-      if (stage !== undefined && (direct || stage.ctrl.autoplay)) playable.set(entry.stage, true);
+/** Which stages the launcher counts as a chapter: every one it reads aloud. */
+function chapters(stages) {
+  return Object.keys(stages).map((name) => Boolean(stages[name].audio && stages[name].role !== "title"));
+}
+
+/** Give every chapter a label the launcher can tell apart from the next.
+ *
+ *  `progressionManager` keeps one chapter book entry per label, so two parts sharing a
+ *  label - or sharing the "?" the launcher's fonts leave a foreign title with - would
+ *  form one entry and cap the gauge. A part whose words the launcher cannot draw is
+ *  named by its number, and a label two parts share carries the number of each. */
+function chapterLabels(stages) {
+  const names = Object.keys(stages).filter((name) => stages[name].audio && stages[name].role !== "title");
+  const words = new Map(
+    names.map((name) => {
+      const label = String(stages[name].text ?? "");
+      return [name, /[\p{L}\p{N}]/u.test(label) ? label : ""];
+    }),
+  );
+  const count = new Map();
+  for (const label of words.values()) count.set(label, (count.get(label) ?? 0) + 1);
+  names.forEach((name, at) => {
+    const number = String(at + 1);
+    let label = words.get(name);
+    if (label && count.get(label) > 1) {
+      label = `${label.slice(0, LABEL_MAX - number.length - 1).replace(/\s+$/g, "")} ${number}`;
     }
-  }
-  return Object.keys(stages).map((name) => Boolean(playable.get(name) && stages[name].audio && stages[name].role !== "title"));
+    stages[name].text = label || number;
+  });
 }
 
 /** The action the launcher begins on, holding only the stage Telmi starts on.
@@ -329,17 +347,17 @@ function opening(actions, start) {
   return { action: name, index: 0 };
 }
 
-/** The most chapters one run of the story can reach, conditions ignored.
+/** The chapters the story can fill the chapter book with.
  *
- *  Each stage links to the action of its OK press, and of its home press when the
- *  stage answers to home; each action links back to its stages. An action is a node
- *  that is not a chapter, so a run counts the chapters along it. */
+ *  The launcher adds one chapter for each stage it enters with audio, whatever led the
+ *  player there, and `chapterLabels` gave each of them a label of its own, so the total
+ *  is the number of those stages the story can reach - across every run of it, not along
+ *  one of them. */
 function totalChapters(stages, actions, start) {
   const order = Object.keys(stages);
   const stageAt = new Map(order.map((name, at) => [name, at]));
-  const actionNames = Object.keys(actions);
-  const actionAt = new Map(actionNames.map((name, at) => [name, order.length + at]));
-  const weight = chapters(stages, actions);
+  const actionAt = new Map(Object.keys(actions).map((name, at) => [name, order.length + at]));
+  const weight = chapters(stages);
 
   const successors = [];
   for (const stage of Object.values(stages)) {
@@ -352,66 +370,17 @@ function totalChapters(stages, actions, start) {
   }
 
   const roots = (actions[start] ?? []).map((entry) => stageAt.get(entry.stage)).filter((at) => at !== undefined);
-  const unvisited = -1;
-  const seen = new Array(successors.length).fill(unvisited);
-  const low = new Array(successors.length).fill(0);
-  const part = new Array(successors.length).fill(unvisited);
-  const openPart = new Array(successors.length).fill(false);
-  const stack = [];
-  const best = [];
-  let counter = 0;
-
-  for (const root of roots) {
-    if (seen[root] !== unvisited) continue;
-    seen[root] = low[root] = counter;
-    counter += 1;
-    stack.push(root);
-    openPart[root] = true;
-    const walking = [[root, 0]];
-    while (walking.length) {
-      const top = walking[walking.length - 1];
-      const node = top[0];
-      const link = top[1];
-      if (link < successors[node].length) {
-        top[1] = link + 1;
-        const step = successors[node][link];
-        if (seen[step] === unvisited) {
-          seen[step] = low[step] = counter;
-          counter += 1;
-          stack.push(step);
-          openPart[step] = true;
-          walking.push([step, 0]);
-        } else if (openPart[step]) {
-          low[node] = Math.min(low[node], seen[step]);
-        }
-        continue;
-      }
-      walking.pop();
-      if (walking.length) {
-        const parent = walking[walking.length - 1][0];
-        low[parent] = Math.min(low[parent], low[node]);
-      }
-      if (low[node] !== seen[node]) continue;
-      // A part is closed once every part it reaches has been closed, so the longest
-      // run past it is already known.
-      const number = best.length;
-      const members = [];
-      for (;;) {
-        const member = stack.pop();
-        openPart[member] = false;
-        part[member] = number;
-        members.push(member);
-        if (member === node) break;
-      }
-      const own = members.filter((member) => member < order.length && weight[member]).length;
-      const ahead = members
-        .flatMap((member) => successors[member])
-        .filter((step) => part[step] !== number)
-        .reduce((longest, step) => Math.max(longest, best[part[step]]), 0);
-      best.push(own + ahead);
-    }
+  const seen = new Array(successors.length).fill(false);
+  let reached = 0;
+  const walking = [...roots];
+  while (walking.length) {
+    const node = walking.pop();
+    if (seen[node]) continue;
+    seen[node] = true;
+    if (node < order.length && weight[node]) reached += 1;
+    walking.push(...successors[node]);
   }
-  return roots.reduce((longest, root) => Math.max(longest, best[part[root]]), 0);
+  return reached;
 }
 
 /** `sounds/silent.mp3`: one silent frame repeated, and its seek table.
@@ -554,6 +523,7 @@ export async function buildFlamPk(story, { runtime }) {
     if (node.role === "chapter" || node.role === "title") stage.role = node.role;
     stages[name] = Object.fromEntries(Object.entries(stage).filter(([, value]) => value !== null));
   }
+  chapterLabels(stages);
 
   for (const [name, entries] of Object.entries(nodes.actions ?? {})) {
     if (!Array.isArray(entries)) throw new FlamError(`action ${name} is not a list of stages`);

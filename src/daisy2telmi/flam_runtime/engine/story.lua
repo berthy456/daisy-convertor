@@ -219,7 +219,10 @@ end
 -- (`getProgressionValue() = #chapitres/totalChapters`). NB : un `.prog` a 0 n'est
 -- PAS la cause de l'ecran noir a la relance (piste ecartee ; la cause etait la
 -- sortie brutale goto_library depuis une scene : Bug C, DEVICE_VS_SIM.md §10).
--- Label unique par scene => un chapitre par scene visitee (dedup par label).
+-- Label : les mots de la scene, comme l'officiel (chapterData.label =
+-- "Frapper à la porte"), l'id de scene en secours. Le writer rend chaque label
+-- unique (les mots du chapitre, sinon son numero) : progressionManager deduppe par
+-- label, donc deux scenes du meme nom ne formeraient qu'un chapitre.
 -- N'est appele QUE pour les scenes AVEC audio (= vrais chapitres / contenu
 -- ecoute). Les choix et les noeuds de passage n'appellent pas saveProgress :
 -- ainsi #chapitres <= nb de scenes-audio = totalChapters, donc .prog in [0,100].
@@ -231,13 +234,13 @@ local function setKind(kind, choiceIndex)
     state.choice_index = choiceIndex
 end
 
-local function saveProgress(fn, img, audio)
+local function saveProgress(fn, words, img, audio)
     Global.progression.setProgression({
         currentFunction = fn,
         branch = BRANCH,
         ischapter = true,
         chapterData = {
-            label = fn,
+            label = words or fn,
             cb = fn,
             branch = BRANCH,
             img = img or "empty.lif",
@@ -423,7 +426,7 @@ function enterStage(id, isResume)
             setKind("s", nil)
         else
             -- scene avec audio = un VRAI chapitre (contenu ecoute) => alimente .prog
-            saveProgress(id, picture, st.audio)
+            saveProgress(id, st.text, picture, st.audio)
         end
         -- Entree par le graphe (pas une reprise) : l'audio repart du debut. La
         -- position sauvee (seekposition, lue par audio-player au 1er 'play') ne

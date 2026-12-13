@@ -90,7 +90,7 @@ test("the story graph is one Lua table the launcher returns", () => {
   assert.ok(text.startsWith("-- written by daisy2telmi, do not edit by hand\nreturn {\n"));
   assert.ok(text.includes('title = "Wesh la fée"'), "the title did not reach the graph");
   assert.ok(text.includes('name = "pièce dorée"'), "the inventory item did not reach the graph");
-  assert.ok(text.includes("totalChapters = 3"), "the longest run was not counted");
+  assert.ok(text.includes("totalChapters = 3"), "the parts the story reads aloud were not counted");
 });
 
 test("the pack begins on the chapter it starts on, and keeps its menu", () => {
@@ -197,6 +197,27 @@ test("a story read off a card keeps the id the card named it by", async () => {
   const again = await buildFlamPk(source, { runtime: await flamRuntime() });
   const entries = new Map((await readZip(again.bytes)).map((entry) => [entry.name, entry.data]));
   assert.equal(Buffer.from(entries.get("uuid.bin")).toString("hex"), cardUuid.replace(/-/g, ""));
+});
+
+test("a part the launcher cannot name is numbered, so no two parts share a label", async () => {
+  const source = story();
+  source.notes = {
+    m0: { title: "m0" },
+    m1: { title: "m1" },
+    m2: { title: "m2" },
+    s0: { title: "一" },
+    s1: { title: "一" },
+    s2: { title: "Partie 2" },
+  };
+  const again = await buildFlamPk(source, { runtime: await flamRuntime() });
+  const entries = new Map((await readZip(again.bytes)).map((entry) => [entry.name, entry.data]));
+  const graph = parse(Buffer.from(entries.get("script/nodes.lua")).toString("utf8"));
+  assert.deepEqual(
+    ["s0", "s1", "s2"].map((name) => graph.stages[name].text),
+    ["1", "2", "Partie 2"],
+    "two parts labelled with the ? a foreign title leaves behind would form one chapter book entry",
+  );
+  assert.equal(graph.totalChapters, 3);
 });
 
 test("md5 as every implementation writes it", () => {

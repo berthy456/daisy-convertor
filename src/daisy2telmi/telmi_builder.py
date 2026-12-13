@@ -1064,11 +1064,14 @@ def build_story(
     metadata = build_metadata(book)
     # The picture a part plays over: its own words when they are drawn on screen, its
     # own picture when it brought one, and its own card for the parts that brought
-    # none — the one picture that always says which part this is.
+    # none — the one picture that always says which part this is. A story read as its
+    # parts alone has no card to borrow, so such a part is left with no picture at all,
+    # as the published branching packs leave theirs: the player keeps showing the
+    # picture of the part before it.
     chapter_images = [
         f"s{k}.png"
         if shown or (drew_cover and k < len(grounds) and grounds[k] is not None)
-        else f"m{k}.png"
+        else (f"m{k}.png" if menu else None)
         for k, shown in enumerate(captioned)
     ]
     (out_dir / "metadata.json").write_text(

@@ -292,6 +292,34 @@ def test_a_branching_story_is_written_as_its_scenes(tmp_path, monkeypatch) -> No
     assert validate_nodes(nodes) == []
 
 
+def test_a_branching_part_that_brought_no_picture_is_left_without_one(tmp_path, monkeypatch) -> None:
+    """The published branching packs leave such a stage with `image: null`, and their
+    player keeps showing the picture of the part before it."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: True)
+
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), next=(1, 2)),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), next=()),
+                Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), next=()),
+            )
+        ),
+        out,
+        Announce(mode="chapter"),
+        pictures=(tmp_path / "own.png", None, None),
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert nodes["stages"]["s0"]["image"] == "s0.png"
+    assert [nodes["stages"][f"s{k}"]["image"] for k in (1, 2)] == [None, None]
+    assert validate_nodes(nodes) == []
+
+
 def test_a_story_that_runs_in_order_keeps_its_chapter_menu(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio, images
 

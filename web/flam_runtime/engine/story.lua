@@ -371,6 +371,7 @@ function endStory(reason)
     state.visited_funs = {}
     state.inv = nil
     state.chapter_left = nil
+    state.last_picture = nil
     setKind(nil, nil)
     progress = 0
     -- back_callback = requestAudioStop + cleanCurrentModule + Start
@@ -407,6 +408,14 @@ function enterStage(id, isResume)
     -- Noeud de passage (isPassage) : enchaine sans lecteur audio (plus bas).
     local passage = isPassage(st)
     local role = roleOf(st)
+    -- Scene sans image a elle : l'ecran garde la derniere image montree, comme
+    -- l'officiel (un ecran "suite" est un audio-player create() SANS champ image).
+    -- Persistee dans `state` : une reprise sur une telle scene la retrouve aussi.
+    -- Exception : role "chapter" + audio, ecran noir voulu (l'image a accompagne
+    -- son titre lu).
+    if st.image then state.last_picture = st.image end
+    local picture = st.image
+    if picture == nil and not (role == "chapter" and st.audio) then picture = state.last_picture end
     if st.audio then
         if role == "title" then
             -- titre lu (role "title") : position seule, pas un chapitre (jauge)
@@ -414,7 +423,7 @@ function enterStage(id, isResume)
             setKind("s", nil)
         else
             -- scene avec audio = un VRAI chapitre (contenu ecoute) => alimente .prog
-            saveProgress(id, st.image, st.audio)
+            saveProgress(id, picture, st.audio)
         end
         -- Entree par le graphe (pas une reprise) : l'audio repart du debut. La
         -- position sauvee (seekposition, lue par audio-player au 1er 'play') ne
@@ -483,7 +492,8 @@ function enterStage(id, isResume)
         audio_path = st.audio,   -- nil : scene image seule (attend OK)
         -- role "chapter" : ecran noir pendant le chapitre (l'image a accompagne
         -- son titre lu) ; elle reste celle de la progression (Reprendre).
-        image_background_path = (role == "chapter" and st.audio) and "empty.lif" or (st.image or "empty.lif"),
+        -- Sans image a elle : la derniere montree (voir `picture` plus haut).
+        image_background_path = picture or "empty.lif",
         image_path = "empty.lif",
         image_foreground_path = "empty.lif",
         song_name = "",

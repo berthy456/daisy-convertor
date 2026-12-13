@@ -308,7 +308,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
       });
       scenes[k] = `s${k}.png`;
     } else {
-      scenes[k] = `m${k}.png`;
+      // A story read as its parts alone has no card to borrow a picture from: such a
+      // part is left with none, as the published branching packs leave theirs, and the
+      // player keeps showing the picture of the part before it.
+      scenes[k] = menu ? `m${k}.png` : null;
     }
 
     let card = null;

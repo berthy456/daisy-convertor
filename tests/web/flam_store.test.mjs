@@ -504,7 +504,12 @@ test("a story the store sold is written out as a standard pack, and reads back a
     [true, false, true, true, true],
     "each part carries its own picture, except the one that brought none",
   );
-  assert.ok(holds("img/m1.lif"), "the part that brought no picture of its own keeps a card picture");
+  assert.equal(holds("img/m1.lif"), false, "the part that brought no picture of its own is left without one");
+  assert.equal(
+    names.some((name) => name.startsWith("img/m")),
+    false,
+    "a branching story ships no card picture",
+  );
   assert.equal(names.some((name) => name.startsWith("sounds/c")), false, "no card speaks a chapter title");
   assert.ok(holds("sounds/title.mp3") && holds("img/title.lif"), "the title card the store drew travels with it");
 

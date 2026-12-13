@@ -606,27 +606,6 @@ def test_a_pack_naming_a_part_after_a_node_numbers_it_instead(tmp_path, story) -
     assert [chapter.title for chapter in book.chapters] == [f"Part {k + 1}" for k in range(CHAPTERS)]
 
 
-def test_a_node_id_is_never_written_on_a_card(tmp_path, story) -> None:
-    """The reader renumbers a part named after a node, and the card says nothing either.
-
-    The launcher prints the words the pack put on the stage, so a pack carrying `s1`
-    there showed its chapter menu as `s1`, `s420`, `s176`. The title is dropped where
-    the label is chosen, so no screen of the story has to learn what a node id looks
-    like. A title an author wrote is kept.
-    """
-
-    def written(notes: dict) -> list:
-        _rewrite(story, "notes.json", notes)
-        graph = lua_table.parse(_graph(flam_pk.write_pack(story)))
-        return [graph["stages"][f"s{k}"].get("text") for k in range(CHAPTERS)]
-
-    assert written({f"s{k}": {"title": f"s{k + 1}", "notes": ""} for k in range(CHAPTERS)}) == [None] * CHAPTERS
-    assert written({f"s{k}": {"title": "a170", "notes": ""} for k in range(CHAPTERS)}) == [None] * CHAPTERS
-    assert written({f"s{k}": {"title": f"Le capuchon {k}", "notes": ""} for k in range(CHAPTERS)}) == [
-        f"Le capuchon {k}" for k in range(CHAPTERS)
-    ]
-
-
 def test_the_pack_gives_back_the_id_its_launcher_lists_it_under(tmp_path, story) -> None:
     pack = flam_pk.write_pack(story)
     with detector.open_pack(pack) as read:

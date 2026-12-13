@@ -30,7 +30,6 @@ from PIL import Image, ImageFilter
 
 from . import lif, mp3map
 from .images import COVER_IMAGE, TITLE_IMAGE
-from .story_reader import NODE_ID
 
 log = logging.getLogger(__name__)
 
@@ -230,13 +229,7 @@ def _text(value: str, replaced: dict[str, str]) -> str:
 
 
 def _choice_label(note: object, name: str, replaced: dict[str, str]) -> str:
-    """The words the launcher shows for this stage: its title, its text, its notes.
-
-    A name the graph gives one of its own nodes is no title. A story drawn in the Telmi
-    studio leaves every stage titled with the id it was drawn with, and a card reading
-    `s420` is a chapter menu nobody can read; the launcher's own fallback names the part
-    instead.
-    """
+    """The words the launcher shows for this stage: its title, its text, its notes."""
     if not isinstance(note, dict):
         return ""
     for key in ("title", "text", "notes"):
@@ -244,7 +237,7 @@ def _choice_label(note: object, name: str, replaced: dict[str, str]) -> str:
         if not isinstance(value, str) or not value.strip():
             continue
         label = _flat(value)
-        if label == _flat(name) or NODE_ID.match(label):
+        if label == _flat(name):
             continue
         label = _text(label, replaced)
         if not label:

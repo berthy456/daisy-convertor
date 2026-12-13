@@ -412,7 +412,8 @@ test("the story zip carries every entry Telmi-Sync requires", async () => {
     assert.ok([...names].some((name) => name.startsWith(`${required}/`) || name === required), `missing ${required}`);
   }
   assert.equal([...names].filter((name) => name.startsWith("audios/")).length, 6);
-  assert.equal([...names].filter((name) => name.startsWith("images/")).length, 6);
+  assert.equal([...names].filter((name) => name.startsWith("images/")).length, 7);
+  assert.ok(names.has("images/play.png"), "the unlettered cover beside the cards");
 });
 
 test("the story keeps the book's own words in text/", async () => {

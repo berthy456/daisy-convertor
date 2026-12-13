@@ -382,12 +382,13 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   });
   step(say("prog_title_audio"));
 
-  files.push({
-    name: `${dirName}/title.png`,
-    data: cover
-      ? await coverPng(cover, ...scene, framed(cover, scene, coverOwn), style, negative, contrast, luminosity)
-      : await placeholderPng(...scene, style, negative),
-  });
+  const titlePng = cover
+    ? await coverPng(cover, ...scene, framed(cover, scene, coverOwn), style, negative, contrast, luminosity)
+    : await placeholderPng(...scene, style, negative);
+  files.push({ name: `${dirName}/title.png`, data: titlePng });
+  // The same cover, unlettered, where a chapter stage can reach it: while a chapter
+  // plays, the player shows this rather than the card it was read from.
+  files.push({ name: `${dirName}/images/play.png`, data: titlePng });
   files.push({
     name: `${dirName}/cover.png`,
     data: cover

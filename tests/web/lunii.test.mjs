@@ -68,10 +68,17 @@ test("the archive unfolds the Telmi story into stages and actions", async () => 
   // each chapter's card except the first, which the story is taken to directly.
   assert.equal(storyJson.actionNodes.length, 2 * book.book.chapters.length);
 
+  // `images/play.png` is a Telmi-layout companion no stage points to, so the Lunii pack
+  // carries no asset for it, the way the desktop Lunii pack carries none either.
   const media = new Set(
     book.files
       .map((file) => file.name.replace(`${book.dirName}/`, ""))
-      .filter((name) => name.startsWith("audios/") || name.startsWith("images/") || name === "title.mp3" || name === "title.png"),
+      .filter(
+        (name) =>
+          name === "title.mp3" ||
+          name === "title.png" ||
+          (name !== "images/play.png" && (name.startsWith("audios/") || name.startsWith("images/"))),
+      ),
   );
   assert.equal(assets.length, media.size);
   assert.ok(assets.every((asset) => ASSET_NAME.test(asset.name)), "every asset is named with eight hex characters");

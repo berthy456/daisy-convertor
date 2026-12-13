@@ -263,29 +263,32 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     // or, smaller than it and of no screen at all, keeps its own size on black. A part
     // that fell back to the cover is filled the way the cover was chosen.
     const framedGround = ownGround ? groundView(ownGround) : framed(cover, scene, coverOwn);
-    files.push({
-      name: `${dirName}/images/m${k}.png`,
-      data: await cardPng(
-        // A grey card is the Lunii's, and carries its number alone.
-        cardAt.has(k)
-          ? style === "bw"
-            ? String(cardAt.get(k) + 1)
-            : cardLabel(cardAt.get(k) + 1, shown.length, cut === "chapter")
-          : "",
-        chapter.text,
-        groundPicture,
-        framedGround,
-        ...scene,
-        style,
-        negative,
-        titled ? titles[k] : "",
-        contrast,
-        numberAt,
-        titleAt,
-        luminosity,
-        titleBig,
-      ),
-    });
+    // A story whose parts lead onto each other has no card stage at all, so it gets
+    // no card picture: only the parts that brought a picture of their own are drawn.
+    if (menu)
+      files.push({
+        name: `${dirName}/images/m${k}.png`,
+        data: await cardPng(
+          // A grey card is the Lunii's, and carries its number alone.
+          cardAt.has(k)
+            ? style === "bw"
+              ? String(cardAt.get(k) + 1)
+              : cardLabel(cardAt.get(k) + 1, shown.length, cut === "chapter")
+            : "",
+          chapter.text,
+          groundPicture,
+          framedGround,
+          ...scene,
+          style,
+          negative,
+          titled ? titles[k] : "",
+          contrast,
+          numberAt,
+          titleAt,
+          luminosity,
+          titleBig,
+        ),
+      });
 
     // A part whose words cannot be drawn at all keeps the card it was read from.
     const caption = captioned ? await captionPng(chapter.text, ...scene, style, negative, capitals) : null;

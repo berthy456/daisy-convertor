@@ -522,7 +522,10 @@ test("a story the store sold is written out as a standard pack, and reads back a
   assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
 });
 
-test("the rewrite letters each rebuilt card with the words the caller gives it", async () => {
+// The store story branches, so its rewrite shows no card and asks the caller for no
+// wording. The cards themselves, and the words drawn on them, are covered in
+// converter.test.mjs on a story that runs in order.
+test("the rewrite of a branching store story asks for no card wording", async () => {
   const said = [];
   await rewriteFlamStory(
     { folder: "Mini-Story", title: TITLE, entries: PACK },
@@ -535,8 +538,5 @@ test("the rewrite letters each rebuilt card with the words the caller gives it",
       },
     },
   );
-  assert.deepEqual(
-    said,
-    CHAPTERS.map((_, n) => [n + 1, CHAPTERS.length]),
-  );
+  assert.deepEqual(said, [], "a story that shows no card was asked to word one");
 });

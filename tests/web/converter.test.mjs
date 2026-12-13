@@ -819,6 +819,32 @@ test("a Lunii archive with a choice says which parts it offers", () => {
   assert.deepEqual(book.chapters.map((part) => part.next), [[2, 3], [], [], []]);
 });
 
+test("a branching story ships no card picture", async () => {
+  const silent = await silence();
+  const said = [];
+  const letter = (number, total) => {
+    said.push([number, total]);
+    return `Partie ${number}/${total}`;
+  };
+
+  const branching = await buildStoryFiles(branchingStudio(), silent, () => {}, { cardLabel: letter });
+  assert.equal(branching.nodes.stages.m0, undefined);
+  assert.ok(
+    !branching.files.some((file) => /\/m\d+\.png$/.test(file.name)),
+    "a card picture was written for a story that shows none",
+  );
+  assert.deepEqual(said, [], "a story that shows no card asked the caller to word one");
+
+  const ordered = await buildStoryFiles(await pack("gon-ruby-mp3.zip"), silent, () => {}, { cardLabel: letter });
+  const cards = ordered.files.filter((file) => /\/m\d+\.png$/.test(file.name));
+  assert.ok(cards.length, "a story with a chapter menu lost its cards");
+  assert.deepEqual(
+    said,
+    cards.map((_, n) => [n + 1, cards.length]),
+    "each card drawn was lettered once with the words the caller gives",
+  );
+});
+
 test("a Lunii archive with no text gives the same parts at every level", () => {
   const entries = studioEntries();
   for (const level of ["chapter", "paragraph", "sentence"]) {

@@ -420,6 +420,38 @@ def test_write_cover_crops_the_picture_and_numbers_every_card(tmp_path: Path) ->
 
 
 @NO_FFMPEG
+def test_write_cover_draws_no_card_when_the_story_has_none(tmp_path: Path) -> None:
+    """A branching story names no card picture in its graph; drawing one per part ships
+    hundreds of pictures no stage ever shows."""
+    source = tmp_path / "source.png"
+    ground = tmp_path / "own.png"
+    for picture in (source, ground):
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=800x600,format=rgb24", "-frames:v", "1", str(picture),
+            ],
+            check=True,
+        )
+    out = tmp_path / "story"
+
+    images.write_cover(
+        source,
+        out,
+        [images.card_label("en", k + 1, 3) for k in range(3)],
+        ["", "", ""],
+        grounds=[ground, None, None],
+        cards=False,
+    )
+
+    drawn = sorted(p.name for p in (out / "images").glob("*.png"))
+    assert drawn == sorted(["s0.png", images.PLAY_IMAGE]), "the cover and the part's own picture, and no card"
+    assert png_header((out / images.TITLE_IMAGE).read_bytes())[:2] == (640, 480)
+    assert png_header((out / images.COVER_IMAGE).read_bytes())[:2] == (512, 512)
+    assert png_header((out / "images/s0.png").read_bytes())[:2] == (640, 480)
+
+
+@NO_FFMPEG
 def test_write_cover_reports_an_image_ffmpeg_cannot_read(tmp_path: Path) -> None:
     broken = tmp_path / "broken.png"
     broken.write_bytes(b"not a png")

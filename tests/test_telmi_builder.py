@@ -341,6 +341,36 @@ def test_a_branching_part_that_brought_no_picture_is_left_without_one(tmp_path, 
     assert validate_nodes(nodes) == []
 
 
+def test_a_branching_story_asks_for_no_card_picture(tmp_path, monkeypatch) -> None:
+    """The card pictures are drawn by `write_cover`. A branching story names none of them
+    in its graph, so it asks for none."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    asked: list[bool] = []
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: asked.append(named["cards"]) or True)
+
+    branch = (
+        Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), next=(1, 2)),
+        Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), next=()),
+        Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), next=()),
+    )
+    book = (
+        Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),)),
+        Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),)),
+    )
+    for out, chapters in ((tmp_path / "branch", branch), (tmp_path / "ordered", book)):
+        build_story(
+            make_book(chapters=chapters),
+            out,
+            Announce(mode="chapter"),
+            pictures=(tmp_path / "own.png",) + (None,) * (len(chapters) - 1),
+        )
+
+    assert asked == [False, True]
+
+
 def test_a_story_that_runs_in_order_keeps_its_chapter_menu(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio, images
 
@@ -1116,7 +1146,7 @@ def test_keeping_the_cover_leaves_the_framing_to_the_user(tmp_path, monkeypatch)
     seen: list = []
 
     def write_cover(
-        cover, target, cards, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest, **named
+        cover, target, labels, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest, **named
     ):
         seen.append((crop, view, contrast, luminosity))
 
@@ -1146,7 +1176,7 @@ def test_a_bigger_chapter_name_reaches_the_covers_that_letter_it(tmp_path, monke
     seen: list = []
 
     def write_cover(
-        cover, target, cards, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest, **named
+        cover, target, labels, words, crop, style, scene, cover_size, view, grey, contrast, luminosity, *rest, **named
     ):
         seen.append(named["title_big"])
 

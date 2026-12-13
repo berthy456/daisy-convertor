@@ -1097,6 +1097,7 @@ def write_cover(
     title_big: bool = False,
     grounds: Sequence[Path | None] = (),
     own_pictures: bool = False,
+    cards: bool = True,
 ) -> None:
     """`title.png`, `cover.png`, `images/play.png` and one card per part, all from `source`.
 
@@ -1120,6 +1121,11 @@ def write_cover(
 
     `own_pictures` says `source` is one of the pack's own, which fills the screen it is
     drawn onto as every picture the pack carries does.
+
+    `cards` is false for a story whose parts lead onto each other: no stage of it shows
+    a card, so none is drawn, and a part that brought no picture of its own is left with
+    none. The cover, the title image and the grounds the `s<k>.png` pictures are cut from
+    are drawn whatever the answer.
     """
     ffmpeg = require_ffmpeg()
     images = out_dir / "images"
@@ -1208,25 +1214,27 @@ def write_cover(
                     view, ink = ground_frame(picture)
                     _crop(ffmpeg, picture, scene, ground, crop, view, ink, contrast, luminosity)
                     cut[own[index]] = ground
-            Image.alpha_composite(
-                ground_of(ground),
-                card_layer(
-                    label,
-                    text,
-                    *scene,
-                    style=style,
-                    title=named[index],
-                    number_at=number_at,
-                    title_at=title_at,
-                    title_big=title_big,
-                ),
-            ).convert("RGB").save(images / f"m{index}.png", "PNG", optimize=True)
+            if cards:
+                Image.alpha_composite(
+                    ground_of(ground),
+                    card_layer(
+                        label,
+                        text,
+                        *scene,
+                        style=style,
+                        title=named[index],
+                        number_at=number_at,
+                        title_at=title_at,
+                        title_big=title_big,
+                    ),
+                ).convert("RGB").save(images / f"m{index}.png", "PNG", optimize=True)
             if own[index] is not None:
                 shutil.copyfile(ground, images / f"s{index}.png")
             if style == "bw":
                 # Flattened last, once the compositing is done, so a card cannot
                 # pick up a grey the screen lacks where two layers meet.
-                _flatten(ffmpeg, images / f"m{index}.png", negative)
+                if cards:
+                    _flatten(ffmpeg, images / f"m{index}.png", negative)
                 if own[index] is not None:
                     _flatten(ffmpeg, images / f"s{index}.png", negative)
         if style == "bw":

@@ -1014,6 +1014,7 @@ def build_story(
                     title_big=title_big,
                     grounds=grounds,
                     own_pictures=own_pictures,
+                    cards=menu,
                 )
                 return True
             except images.ImageError as exc:
@@ -1022,7 +1023,7 @@ def build_story(
                 # the placeholder and the pack still plays.
                 log.error("drawing without the cover: %s", exc)
         (target / "images").mkdir(parents=True, exist_ok=True)
-        for index, text in enumerate(words):
+        for index, text in enumerate(words if menu else []):
             (target / "images" / f"m{index}.png").write_bytes(
                 images.card_png(
                     cards[index],
@@ -1056,18 +1057,21 @@ def build_story(
                     images.caption_png(text, *scene_size, style=style, negative=grey, upper=captions_upper)
                 )
 
-    log.info(
-        "drawing %d card(s)%s%s",
-        count,
-        "" if cover is None else f" from the cover {cover.name}",
-        f", {own} of them over the story's own picture" if own else "",
-    )
+    from_cover = "" if cover is None else f" from the cover {cover.name}"
+    over_own = f", {own} of them over the story's own picture" if own else ""
+    if menu:
+        log.info("drawing %d card(s)%s%s", count, from_cover, over_own)
+    else:
+        log.info("no card to draw: the cover and %d part picture(s)%s", own, from_cover)
     drew_cover = draw(out_dir, "colour")
     if captions:
         log.info("drawing %d sentence picture(s) for the %s screen", sum(captioned), player)
         draw_captions(out_dir, "colour")
     if lunii_dir is not None:
-        log.info("drawing the same %d card(s) in greys for the Lunii", count)
+        log.info(
+            "drawing the same %s in greys for the Lunii",
+            f"{count} card(s)" if menu else "part pictures",
+        )
         draw(lunii_dir, "bw")
 
     metadata = build_metadata(book)

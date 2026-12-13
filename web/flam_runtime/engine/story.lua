@@ -231,22 +231,17 @@ local function setKind(kind, choiceIndex)
     state.choice_index = choiceIndex
 end
 
-local function saveProgress(fn, st)
-    -- `label` est celui que chapterView.lua ecrit sous le chapitre : les mots que
-    -- l'histoire a donnees a la scene (stages[fn].text), pas l'id qu'on l'atteint.
-    -- L'id reste dans `cb`, unique : c'est par lui que progressionManager remplace
-    -- l'entree d'un chapitre revu, deux chapitres du meme nom restant deux lignes.
-    local label = (type(st.text) == "string" and st.text ~= "") and st.text or fn
+local function saveProgress(fn, img, audio)
     Global.progression.setProgression({
         currentFunction = fn,
         branch = BRANCH,
         ischapter = true,
         chapterData = {
-            label = label,
+            label = fn,
             cb = fn,
             branch = BRANCH,
-            img = st.image or "empty.lif",
-            audio = st.audio or "silent.mp3",
+            img = img or "empty.lif",
+            audio = audio or "silent.mp3",
         },
     })
     setKind("s", nil)
@@ -419,7 +414,7 @@ function enterStage(id, isResume)
             setKind("s", nil)
         else
             -- scene avec audio = un VRAI chapitre (contenu ecoute) => alimente .prog
-            saveProgress(id, st)
+            saveProgress(id, st.image, st.audio)
         end
         -- Entree par le graphe (pas une reprise) : l'audio repart du debut. La
         -- position sauvee (seekposition, lue par audio-player au 1er 'play') ne

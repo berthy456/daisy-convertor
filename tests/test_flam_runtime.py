@@ -51,24 +51,6 @@ def test_the_bootstrap_defines_the_setup_the_firmware_calls() -> None:
     assert "function setup()" in bootstrap
 
 
-def test_the_chapter_book_names_a_chapter_by_its_own_words() -> None:
-    """The launcher writes the chapters under the label the engine hands it.
-
-    `chapterView.lua` prints `entry.label` under each visited chapter, so naming a
-    chapter by the id it is reached by made a story this tool wrote list `s0`, `s1`,
-    `s420`. The words the story gave the scene are in `stages[id].text`; the id stays
-    in `cb`, and `cb` is what `progressionManager.lua` replaces a revisited chapter by,
-    so two chapters sharing a name stay two lines and the gauge keeps counting both.
-    """
-    engine = (RUNTIME / "engine" / "story.lua").read_text(encoding="utf-8")
-    manager = (RUNTIME / "runtime" / "script" / "progressionManager.lua").read_text(encoding="utf-8")
-
-    assert 'local label = (type(st.text) == "string" and st.text ~= "") and st.text or fn' in engine
-    assert "label = fn," not in engine
-    assert "cb = fn," in engine
-    assert "if (v.cb == progressionData.chapterData.cb) then" in manager
-
-
 def test_every_picture_the_runtime_asks_for_is_shipped() -> None:
     asked = {
         name

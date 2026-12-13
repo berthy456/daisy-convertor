@@ -672,9 +672,11 @@ test("a story with a choice says which parts it offers", async () => {
 
 test("the choice a story carries is written back into it", async () => {
   const again = await gonStory(branchingStory(await gonStory()));
-  assert.deepEqual(again.nodes.actions.c0, [{ stage: "m1" }, { stage: "m2" }]);
+  assert.equal(again.nodes.actions.m, undefined, "a branching story is written as its scenes");
+  assert.deepEqual(again.nodes.startAction, { action: "s0", index: 0 });
+  assert.deepEqual(again.nodes.actions.c0, [{ stage: "s1" }, { stage: "s2" }]);
   assert.deepEqual(again.nodes.stages.s0.ok, { action: "c0", index: 0 });
-  assert.deepEqual(again.nodes.stages.s1.ok, { action: "m2", index: 0 });
+  assert.deepEqual(again.nodes.stages.s1.ok, { action: "s2", index: 0 });
   assert.equal(again.nodes.stages.s5.ok, null);
 });
 

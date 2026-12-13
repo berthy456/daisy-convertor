@@ -104,11 +104,11 @@ function direct(stage, actions) {
   return { action: stage, index: 0 };
 }
 
-function nextMove(k, targets, count, actions) {
-  if (targets === null || targets === undefined) return k + 1 < count ? direct(`m${k + 1}`, actions) : null;
+function nextMove(k, targets, count, actions, entry) {
+  if (targets === null || targets === undefined) return k + 1 < count ? direct(`${entry}${k + 1}`, actions) : null;
   if (!targets.length) return null;
-  if (targets.length === 1) return direct(`m${targets[0]}`, actions);
-  actions[`c${k}`] = targets.map((target) => ({ stage: `m${target}` }));
+  if (targets.length === 1) return direct(`${entry}${targets[0]}`, actions);
+  actions[`c${k}`] = targets.map((target) => ({ stage: `${entry}${target}` }));
   return { action: `c${k}`, index: 0 };
 }
 
@@ -137,6 +137,11 @@ function nextMove(k, targets, count, actions) {
  * "title": its launcher plays and shows such a stage as the announced title of the part
  * behind it, and leaves it out of its chapter book, so the gauge and the chapter menu
  * hold the story's parts rather than twice as many entries.
+ *
+ * `menu` is false for a story whose parts lead onto each other through choices. The packs
+ * published in that shape hold only their scenes: no `m` action, no `m<k>` card, `ok` naming
+ * `s<k>`. Telmi-Sync's own sample names every `home` after the stage it stands on, which
+ * this tool's launcher reads as no home at all: Back stays the player's own way out.
  */
 export function buildNodes(
   chapterNames,
@@ -150,6 +155,7 @@ export function buildNodes(
   chapterHidden = null,
   chapterBack = null,
   cardRole = null,
+  menu = true,
 ) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
@@ -161,8 +167,9 @@ export function buildNodes(
   const visible = chapterNames.map((_, k) => k).filter((k) => !hidden[k]);
   const menuAt = new Map(visible.map((k, at) => [k, at]));
   const following = new Map(visible.map((k, at) => [k, at + 1 < visible.length ? visible[at + 1] : null]));
+  const entry = menu ? "m" : "s";
   const stages = {};
-  const actions = { m: visible.map((k) => ({ stage: `m${k}` })) };
+  const actions = menu ? { m: visible.map((k) => ({ stage: `m${k}` })) } : {};
   const leads = (chapterNext ?? chapterNames.map(() => null)).map((targets, k) => {
     if (targets !== null && targets !== undefined) return targets;
     const next = following.get(k);
@@ -185,7 +192,12 @@ export function buildNodes(
         image: chapterImages[k] ?? null,
         audio: `${chapterNames[k]}.mp3`,
         ok: lead === undefined ? null : { action: `s${lead}`, index: 0 },
-        home: lead === undefined ? null : { action: "m", index: menuAt.get(lead) },
+        home:
+          lead === undefined
+            ? null
+            : menu
+              ? { action: "m", index: menuAt.get(lead) }
+              : { action: `s${lead}`, index: 0 },
         control: { ok: true, home: true, autoplay: false },
       };
       if (changes[k]?.length) stage.items = changes[k].map(operation);
@@ -194,24 +206,28 @@ export function buildNodes(
       actions[`s${k}`] = [{ stage: `s${k}` }];
       return;
     }
-    const card = {
-      image: `m${k}.png`,
-      audio: cardAudio[k] ?? null,
-      ok: { action: `s${k}`, index: 0 },
-      home: null,
-      control: { ok: true, home: true, autoplay: Boolean(runs[k]) && !branches.has(k) },
-    };
-    if (cardRole) card.role = cardRole;
-    stages[`m${k}`] = card;
+    if (menu) {
+      const card = {
+        image: `m${k}.png`,
+        audio: cardAudio[k] ?? null,
+        ok: { action: `s${k}`, index: 0 },
+        home: null,
+        control: { ok: true, home: true, autoplay: Boolean(runs[k]) && !branches.has(k) },
+      };
+      if (cardRole) card.role = cardRole;
+      stages[`m${k}`] = card;
+    }
     const target = back[k];
     const stage = {
       image: chapterImages[k] ?? null,
       audio: `s${k}.mp3`,
-      ok: nextMove(k, leads[k], chapterNames.length, actions),
+      ok: nextMove(k, leads[k], chapterNames.length, actions, entry),
       home:
-        target === null || target === undefined
-          ? { action: "m", index: menuAt.get(k) }
-          : { action: `s${target}`, index: 0 },
+        target !== null && target !== undefined
+          ? { action: `s${target}`, index: 0 }
+          : menu
+            ? { action: "m", index: menuAt.get(k) }
+            : { action: `s${k}`, index: 0 },
       control: { ok: false, home: true, autoplay: true },
     };
     if (changes[k]?.length) stage.items = changes[k].map(operation);
@@ -220,7 +236,7 @@ export function buildNodes(
     actions[`s${k}`] = [{ stage: `s${k}` }];
   });
 
-  const nodes = { startAction: { action: "m", index: 0 }, stages, actions };
+  const nodes = { startAction: menu ? { action: "m", index: 0 } : { action: `s${visible[0]}`, index: 0 }, stages, actions };
   if (inventory.length) nodes.inventory = inventory.map(inventoryEntry);
   return nodes;
 }
@@ -254,10 +270,10 @@ export function buildMetadata(book, uuid) {
   };
 }
 
-export function buildNotes(book) {
+export function buildNotes(book, menu = true) {
   const notes = {};
   book.chapters.forEach((chapter, k) => {
-    notes[`m${k}`] = { title: `m${k}`, notes: chapter.title };
+    if (menu) notes[`m${k}`] = { title: `m${k}`, notes: chapter.title };
     notes[`s${k}`] = { title: chapter.title, notes: "" };
   });
   return notes;

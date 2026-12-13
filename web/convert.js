@@ -235,6 +235,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const pauses = pausePoints(book.chapters, cut, autoplay ? options.pauseAfter ?? "chapter" : "chapter").map(
     (stop, k) => stop && cardAt.has(k),
   );
+  // A part several parts lead to is a choice, and a story of choices has no chapter order to
+  // announce: its published form is the scenes themselves, each leading onto the next.
+  const choices = book.chapters.filter((chapter) => chapter.next && chapter.next.length > 1).length;
+  const menu = choices === 0;
   const cards = [];
   const scenes = [];
   let done = 0;
@@ -308,14 +312,16 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     }
 
     let card = null;
+    // A branching story has no card to speak on: its parts lead straight onto each other.
+    const speaks = menu && pauses[k] && source !== "off";
     // A part cut below chapter level has no name of its own to speak, so its card
     // plays its opening whatever the card audio was set to. A card the story runs
     // straight through has nothing to say at all.
-    const plays = pauses[k] && source !== "off" && (source === "snippet" || cut !== "chapter");
+    const plays = speaks && (source === "snippet" || cut !== "chapter");
     // The card this pack was read from already speaks this part: that sound is the
     // pack's own, so it is copied as it stands, and only the cards it left silent
     // get one made here.
-    const carried = pauses[k] && source !== "off" ? (chapter.cardAudio ?? null) : null;
+    const carried = speaks ? (chapter.cardAudio ?? null) : null;
     if (carried) {
       files.push({ name: `${dirName}/audios/c${k}.mp3`, data: carried.data });
       card = `c${k}.mp3`;
@@ -324,7 +330,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
       // A part shorter than the snippet needs no second copy: its card plays the part.
       card = snippet.length === 0 ? null : snippet.length === audio.length ? `s${k}.mp3` : `c${k}.mp3`;
       if (card === `c${k}.mp3`) files.push({ name: `${dirName}/audios/c${k}.mp3`, data: snippet });
-    } else if (pauses[k] && source !== "off") {
+    } else if (speaks) {
       const voice = await spoken(cardAt.get(k) + 1, shown.length);
       if (voice !== null) {
         files.push({ name: `${dirName}/audios/c${k}.mp3`, data: voice });
@@ -388,8 +394,9 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     book.chapters.map((chapter) => Boolean(chapter.hidden)),
     book.chapters.map((chapter) => chapter.back ?? null),
     FLAM_FORMATS.includes(options.player ?? "telmi") ? "title" : null,
+    menu,
   );
-  const notes = buildNotes(book);
+  const notes = buildNotes(book, menu);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });
   files.push({ name: `${dirName}/nodes.json`, data: json(nodes) });
   files.push({ name: `${dirName}/notes.json`, data: json(notes) });

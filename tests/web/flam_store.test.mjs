@@ -499,8 +499,13 @@ test("a story the store sold is written out as a standard pack, and reads back a
   assert.ok(holds("script/nodes.lua") && holds("main.lua"), "the story is read through the graph this tool writes");
   assert.equal(names.some((name) => name.endsWith(".lsf")), false, "the store's own scripts do not travel");
   assert.deepEqual(CHAPTERS.map((_, n) => holds(`sounds/s${n}.mp3`)), CHAPTERS.map(() => true), "each chapter plays its own sound");
-  assert.deepEqual(CHAPTERS.map((_, n) => holds(`img/m${n}.lif`)), CHAPTERS.map(() => true), "each card carries a picture");
-  assert.ok(holds("sounds/c0.mp3"), "the chapter title the store spoke is kept as the card's own");
+  assert.deepEqual(
+    CHAPTERS.map((_, n) => holds(`img/s${n}.lif`)),
+    [true, false, true, true, true],
+    "each part carries its own picture, except the one that brought none",
+  );
+  assert.ok(holds("img/m1.lif"), "the part that brought no picture of its own keeps a card picture");
+  assert.equal(names.some((name) => name.startsWith("sounds/c")), false, "no card speaks a chapter title");
   assert.ok(holds("sounds/title.mp3") && holds("img/title.lif"), "the title card the store drew travels with it");
 
   const book = extractBook(entries, "chapter");

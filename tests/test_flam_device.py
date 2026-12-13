@@ -680,6 +680,35 @@ def test_a_story_the_tool_wrote_is_saved_as_the_card_holds_it(tmp_path: Path) ->
     assert not {"key", "bt"} & set(names), "neither key belongs in a pack going to another card"
 
 
+def test_a_dump_hands_back_the_scripts_the_store_wrote(tmp_path: Path) -> None:
+    """`backup` rewrites a store story into a pack of ours; `dump` is the one that keeps its own."""
+    card = _card(tmp_path)
+    _sold_folder(card)
+
+    out = flam_device.dump(card, UUID_TEXT, tmp_path / "dumps")
+    with zipfile.ZipFile(out) as archive:
+        names = archive.namelist()
+
+    assert out.name == "Le_loup_et_le_renard.flam.3F2A1B4C.store.zip"
+    assert "main.lua" in names and "info.plain" in names and "uuid.bin" in names
+    assert "script/nodes.lua" not in names, "the graph is what this tool writes, not what the store wrote"
+    assert not any(name.endswith(".lsf") for name in names), "the scripts travel plain"
+    assert not {"key", "bt"} & set(names), "neither key leaves the card"
+
+
+def test_a_dumped_store_story_reads_back_as_a_story(tmp_path: Path) -> None:
+    """The dump is a pack this tool can open again on a machine that never saw the card."""
+    card = _card(tmp_path)
+    _sold_folder(card)
+
+    with detector.open_pack(flam_device.dump(card, UUID_TEXT, tmp_path / "dumps")) as pack:
+        assert pack.layout == "flam-store"
+        book = story_reader.read_story(pack)
+
+    assert book.title == flam_store_story.TITLE
+    assert [chapter.title for chapter in book.chapters] == list(flam_store_story.CHAPTERS)
+
+
 def test_a_store_story_saved_off_one_card_goes_onto_another(tmp_path: Path) -> None:
     card = _card(tmp_path)
     _sold_folder(card)

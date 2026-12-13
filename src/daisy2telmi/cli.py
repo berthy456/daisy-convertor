@@ -520,6 +520,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         "any Flam can take the pack back",
     )
     parser.add_argument(
+        "--dump-flam",
+        metavar=("MOUNT", "DEST"),
+        nargs=2,
+        help="instead of a pack, copy every story on the Flam mounted at MOUNT (or found, "
+        "or mounted, on Linux, when MOUNT is `auto`) into DEST, one .store.zip each: the "
+        "story deciphered but left as the card holds it, so a story the store sold keeps "
+        "its own main.lua and its script/*.lua, which --backup-flam replaces with a pack "
+        "of ours. For looking at how a store story is built, not for putting it back",
+    )
+    parser.add_argument(
         "--install-lunii",
         metavar="MOUNT",
         help="with --format lunii-pk, write the story onto the Lunii mounted at MOUNT, or at "
@@ -585,11 +595,17 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             " and ".join(f"--backup-{name}" for name in backed) + " name different cards: pass one"
         )
     cards = args.flam_mounts or args.lunii_mounts or args.merlin_mounts
-    standalone = cards or args.install_cover or any(getattr(args, f"backup_{name}", None) for name in CARDS)
+    standalone = (
+        cards
+        or args.install_cover
+        or args.dump_flam is not None
+        or any(getattr(args, f"backup_{name}", None) for name in CARDS)
+    )
     if args.input is None and args.jobs is None and not standalone:
         parser.error(
             "name a pack to convert, a --jobs file to run, or ask for --flam-mounts, "
-            "--lunii-mounts, --merlin-mounts, --backup-flam, --backup-lunii or --install-cover"
+            "--lunii-mounts, --merlin-mounts, --backup-flam, --backup-lunii, --dump-flam "
+            "or --install-cover"
         )
     if args.jobs is None and args.output is None and not (args.list or args.preview or standalone):
         parser.error(
@@ -1381,6 +1397,34 @@ def backup_card(machine: str, mount: Path, dest: Path) -> int:
     return 0
 
 
+def dump_card(mount: Path, dest: Path) -> int:
+    """Every story on a Flam, copied into `dest` deciphered and left as the card holds it.
+
+    The point of this is a story the store sold: its own scripts survive here, where
+    `--backup-flam` would have rewritten them into a pack of ours.
+    """
+    try:
+        stories = flam_device.stories(mount)
+    except FlamDeviceError as exc:
+        log.error("%s", exc)
+        return 1
+    if not stories:
+        log.error("%s holds no story to dump", mount)
+        return 1
+    log.info("Flam at %s: %d story(ies)", mount, len(stories))
+    written = 0
+    for story in stories:
+        try:
+            flam_device.dump(mount, story.uuid, dest, story.title)
+            written += 1
+        except (FlamDeviceError, OSError) as exc:
+            log.error("%s: %s", story.uuid, exc)
+    if not written:
+        return 1
+    log.info("%d of %d story dump(s) written to %s", written, len(stories), dest)
+    return 0
+
+
 def run_jobs(path: Path) -> int:
     """Run the jobs a file holds, in the order they stand, each with the settings it was kept with.
 
@@ -1460,6 +1504,9 @@ def main(argv: list[str] | None = None) -> int:
             return report_mounts(machine)
     if args.install_cover:
         return install_cover(args.tts_python)
+    if args.dump_flam is not None:
+        mount, dest = args.dump_flam
+        return dump_card(card_mount(mount, "flam"), Path(dest))
     for machine in CARDS:
         asked = getattr(args, f"backup_{machine}", None)
         if asked is not None:

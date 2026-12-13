@@ -668,6 +668,30 @@ def backup(card: Path, uuid: str, dest: Path, name: str = "") -> Path:
     return out
 
 
+def dump(card: Path, uuid: str, dest: Path, name: str = "") -> Path:
+    """The story installed under `str/<uuid>`, deciphered into one zip, nothing rewritten.
+
+    `backup` answers "a pack another Flam can take", which for a story the store sold means
+    rebuilding its screens into this tool's graph — and the store's own scripts, the only
+    record of how that story is really built, are gone by then. This answers "the story as
+    the card holds it": the store's `main.lua` and its `script/*.lua`, its `info.plain`, its
+    pictures and its sounds, each one as `unpack` read it. `key` and `bt` are the card's own
+    and `unpack` never writes them, so the zip ties nothing to the machine it came from.
+    """
+    from .flam_pk import PACK_SUFFIX, pack_name
+
+    card = Path(card)
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="flam-dump-") as tmp:
+        story = unpack(card, uuid, Path(tmp) / "story")
+        title = name.strip() or _title((story / f"{INFO_FILE}.plain").read_bytes())
+        out = dest / f"{pack_name(title, _digest(uuid))[: -len(PACK_SUFFIX)]}.store.zip"
+        _copy_pack(story, out)
+    log.info("dumped the story %s off %s to %s", uuid, card, out)
+    return out
+
+
 def stories(card: Path, language: str | None = None) -> list[Story]:
     """Every story under `str`, each with the title its ciphered `info` carries.
 

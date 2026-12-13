@@ -251,7 +251,7 @@ test("a chapter can carry its own picture", () => {
 });
 
 test("a Flam export marks its cards the titles they announce", () => {
-  const nodes = buildNodes(["s0", "s1"], ["c0.mp3", "c1.mp3"], [], false, [], null, null, null, null, null, "title");
+  const nodes = buildNodes(["s0", "s1"], ["c0.mp3", "c1.mp3"], [], false, [], null, null, null, true, null, null, "title");
   assert.deepEqual(
     ["m0", "m1"].map((name) => nodes.stages[name].role),
     ["title", "title"],
@@ -277,21 +277,21 @@ const HIDDEN = [false, false, true];
 const BEHIND = [null, 2, null];
 
 test("a part only the back button reaches gets no card", () => {
-  const nodes = buildNodes(["s0", "s1", "h0"], [], [], false, [], null, null, null, HIDDEN, BEHIND);
+  const nodes = buildNodes(["s0", "s1", "h0"], [], [], false, [], null, null, null, true, HIDDEN, BEHIND);
   assert.deepEqual(nodes.actions.m, [{ stage: "m0" }, { stage: "m1" }]);
   assert.equal(nodes.stages.m2, undefined);
   assert.deepEqual(nodes.stages.s1.home, { action: "s2", index: 0 });
 });
 
 test("the hidden part leads back to the chapter that kept it", () => {
-  const hint = buildNodes(["s0", "s1", "h0"], [], [], false, [], null, null, null, HIDDEN, BEHIND).stages.s2;
+  const hint = buildNodes(["s0", "s1", "h0"], [], [], false, [], null, null, null, true, HIDDEN, BEHIND).stages.s2;
   assert.deepEqual(hint.ok, { action: "s1", index: 0 });
   assert.deepEqual(hint.home, { action: "m", index: 1 });
   assert.deepEqual(hint.control, { ok: true, home: true, autoplay: false });
 });
 
 test("a chapter running on leads to the next card, not the part after it", () => {
-  const nodes = buildNodes(["s0", "h0", "s2"], [], [], false, [], null, null, null, [false, true, false], [1, null, null]);
+  const nodes = buildNodes(["s0", "h0", "s2"], [], [], false, [], null, null, null, true, [false, true, false], [1, null, null]);
   assert.deepEqual(nodes.stages.s0.ok, { action: "m2", index: 0 });
   assert.equal(nodes.stages.s2.ok, null);
 });
@@ -305,6 +305,12 @@ test("a card that runs on does not wait for ok", () => {
     ["m0", "m1"].map((name) => all.stages[name].control.autoplay),
     [true, true],
   );
+});
+
+test("a part that waits for an answer waits for ok", () => {
+  const nodes = buildNodes(["s0", "s1", "s2"], [], [], false, [], null, null, null, [true, false, true]);
+  assert.deepEqual(nodes.stages.s1.control, { ok: true, home: true, autoplay: false });
+  assert.deepEqual(nodes.stages.s0.control, { ok: false, home: true, autoplay: true });
 });
 
 test("a choice becomes an action of its own", () => {
@@ -747,6 +753,29 @@ test("a back menu made of the story's own parts adds no part", () => {
   assert.deepEqual(book.chapters.map((part) => part.title), ["Un", "Deux"]);
   assert.deepEqual(book.chapters.map((part) => part.hidden), [false, false]);
   assert.deepEqual(book.chapters.map((part) => part.back), [null, null]);
+});
+
+test("a part that waits for an answer keeps that through the web export", async () => {
+  const pack = hintPack(false);
+  const at = pack.findIndex((entry) => entry.name.endsWith("nodes.json"));
+  const graph = JSON.parse(new TextDecoder().decode(pack[at].data));
+  graph.stages.s1.control.autoplay = false;
+  pack[at] = { ...pack[at], data: utf8(JSON.stringify(graph)) };
+
+  const book = extractBook(pack, "chapter");
+  assert.deepEqual(
+    book.chapters.map((part) => part.autoplay),
+    [true, false],
+    "the pack said this part waits, and the read book lost it",
+  );
+
+  const story = await buildStoryFiles(pack, await silence(), () => {}, {});
+  assert.deepEqual(
+    story.nodes.stages.s1.control,
+    { ok: true, home: true, autoplay: false },
+    "the story written back out runs on past a part that waits for its answer",
+  );
+  assert.deepEqual(story.nodes.stages.s0.control, { ok: false, home: true, autoplay: true });
 });
 
 /** The Lunii archive above, with a choice hanging off its first part and a part on each branch. */

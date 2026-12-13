@@ -392,6 +392,7 @@ function backParts(reader, parts, stages, backs, notes, audioFolder, imageFolder
         next: [],
         image: stagePicture(reader, imageFolder, name, stage, drawn),
         cardAudio: null,
+        autoplay: false,
         hidden: true,
       });
       parts[number] = { ...parts[number], back: parts.length - 1 };
@@ -448,6 +449,21 @@ function drawnCards(nodes) {
 }
 
 const stemOf = (path) => path.split("/").pop().replace(/\.[^.]*$/u, "");
+
+/**
+ * Whether the story runs on when this stage's audio ends.
+ *
+ * A stage that says nothing about its own controls runs on: that is what every
+ * published player does when the graph leaves the choice to it. Telmi's graph names
+ * its controls `control`, the Flam launcher's names them `ctrl`.
+ */
+function stageAutoplay(stage) {
+  for (const name of ["control", "ctrl"]) {
+    const control = stage[name];
+    if (control && typeof control === "object" && !Array.isArray(control)) return Boolean(control.autoplay ?? true);
+  }
+  return true;
+}
 
 /**
  * The picture a stage carries of its own, or null when it shows a card instead.
@@ -625,6 +641,7 @@ function telmiStory(reader) {
       next: targets.get(key) ?? null,
       image: stagePicture(reader, "images", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
+      autoplay: stageAutoplay(stage),
     };
   });
   backParts(reader, parts, stages, backStages(order, land), notes, "audios", "images", drawn);
@@ -665,6 +682,7 @@ function studioStory(reader) {
       next: targets.get(key) ?? null,
       image: stagePicture(reader, "assets", key, stage, true) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
+      autoplay: stageAutoplay(stage),
     };
   });
   return {
@@ -699,6 +717,7 @@ function graphStory(reader, graph) {
       next: targets.get(key) ?? null,
       image: stagePicture(reader, "img", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
+      autoplay: stageAutoplay(stage),
     };
   });
   backParts(reader, parts, stages, backStages(order, land), null, "sounds", "img", drawn);
@@ -767,6 +786,7 @@ export function readStory(entries, level = "chapter") {
       next: part.next ?? null,
       image: part.image ?? null,
       cardAudio: part.cardAudio ?? null,
+      autoplay: part.autoplay !== false,
       hidden: Boolean(part.hidden),
       back: part.back ?? null,
     });

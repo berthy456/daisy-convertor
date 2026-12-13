@@ -127,6 +127,11 @@ function nextMove(k, targets, count, actions, entry) {
  * that follows it, an empty list for the end of the story, one chapter number to
  * jump to, or several, which becomes a choice the player scrolls through.
  *
+ * `chapterAutoplay` is one answer for every chapter, or one per chapter, for a story
+ * whose parts differ: a chapter that runs on by itself is reached from the one before
+ * it, and a chapter that waits stays on its own picture until the player presses OK.
+ * A waiting chapter has to take OK, or nothing carries on.
+ *
  * `chapterHidden` marks the parts no card announces and no chapter menu lists — the
  * hint or the info screen a chapter keeps behind its Back button. `chapterBack` is,
  * for the chapter that keeps one, the number of that hidden part: HOME leads to it
@@ -152,6 +157,7 @@ export function buildNodes(
   chapterItems = null,
   chapterResets = null,
   chapterNext = null,
+  chapterAutoplay = true,
   chapterHidden = null,
   chapterBack = null,
   cardRole = null,
@@ -160,6 +166,7 @@ export function buildNodes(
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
   const runs = Array.isArray(cardAutoplay) ? cardAutoplay : chapterNames.map(() => cardAutoplay);
+  const plays = Array.isArray(chapterAutoplay) ? chapterAutoplay : chapterNames.map(() => chapterAutoplay);
   const changes = chapterItems ?? chapterNames.map(() => []);
   const resets = chapterResets ?? chapterNames.map(() => false);
   const hidden = chapterHidden ?? chapterNames.map(() => false);
@@ -232,7 +239,7 @@ export function buildNodes(
           : menu
             ? { action: "m", index: menuAt.get(k) }
             : { action: `s${k}`, index: 0 },
-      control: { ok: wheel, home: true, autoplay: !wheel },
+      control: { ok: !plays[k] || wheel, home: true, autoplay: plays[k] && !wheel },
     };
     if (changes[k]?.length) stage.items = changes[k].map(operation);
     if (resets[k]) stage.inventoryReset = true;

@@ -555,12 +555,17 @@ def test_keeping_the_cover_sound_copies_the_file_the_story_carries(story: Path, 
 
 
 @requires_pack
-def test_keeping_a_cover_the_pack_does_not_carry_is_refused(tmp_path: Path, caplog) -> None:
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_keeping_a_cover_the_pack_does_not_carry_says_so_and_goes_on(tmp_path: Path, caplog) -> None:
+    """A pack written before this tool drew covers has nothing to keep, which is not a reason to write nothing."""
     out = tmp_path / "out"
-    with caplog.at_level(logging.ERROR):
-        assert main([str(PACK), str(out), "--cover-original"]) == 2
+    with caplog.at_level(logging.WARNING):
+        assert main([str(PACK), str(out), "--cover-original"]) == 0
+
+    pack = next(entry for entry in out.iterdir() if entry.is_dir())
+    assert validate_story_dir(pack) == []
+    assert (pack / images.TITLE_IMAGE).read_bytes() == images.placeholder_png(*images.screen("telmi")[0])
     assert "carries none of its own" in caplog.text
-    assert not out.exists()
 
 
 @requires_pack

@@ -1070,13 +1070,14 @@ def convert(
                 if cover is not None:
                     log.info("cover: the story's own %s", cover.name)
             if cover_original and cover is None:
-                log.error(
+                # A pack written before this tool drew covers, or one whose cover was never
+                # drawn, has nothing to keep: the conversion goes on with a plain card.
+                log.warning(
                     "--cover-original keeps the cover the pack carries: %s carries none of its "
-                    "own",
+                    "own, so the cover is drawn on a plain background",
                     input_path.name,
                 )
-                return 2
-            if cover_original:
+            elif cover_original:
                 log.info("cover: the picture the pack carries, filled onto this player's screen")
             if drop:
                 book = chapters.drop_chapters(book, chapters.parse_selection(drop))

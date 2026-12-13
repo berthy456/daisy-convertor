@@ -516,16 +516,25 @@ class Graph {
     return this.screens.has(name) ? name : null;
   }
 
-  move(name) {
-    const landed = this.ensure(name);
+  move(name, branch = false) {
+    const landed = this.ensure(name, branch);
     return landed ? { action: landed, index: 0 } : null;
   }
 
-  /** The key a move lands on to show this function, writing the screens it needs first. */
-  ensure(name) {
+  /**
+   * The key a move lands on to show this function, writing the screens it needs first.
+   *
+   * `branch` marks a move the player picks: one entry of a choice list, or one arm of a
+   * `Condition_*` fork. The part a picked move runs on to waits for OK, the way a Telmi story
+   * stops on the scene its own choice leads to; a move the story walks on its own runs on.
+   */
+  ensure(name, branch = false) {
     const resolved = this.resolve(name);
     if (resolved === null) return null;
-    if (this.landed.has(resolved)) return this.landed.get(resolved);
+    if (this.landed.has(resolved)) {
+      if (branch) this.wait(resolved);
+      return this.landed.get(resolved);
+    }
     const screen = this.screens.get(resolved);
     const what = kind(screen);
     if (what === OWN) {
@@ -539,7 +548,7 @@ class Graph {
       this.actions[key] = this.targets(screen).map((target) => ({ stage: target }));
       return this.landed.get(resolved);
     }
-    const stage = { ctrl: { ok: true, home: true, autoplay: what !== CARD } };
+    const stage = { ctrl: { ok: true, home: true, autoplay: what !== CARD && !branch } };
     let title = text(screen.args.song_name) ?? text(screen.args.title);
     if (what === CARD) title = text(screen.args.upText) ?? title;
     if (title) stage.text = title;
@@ -578,6 +587,12 @@ class Graph {
     return this.landed.get(resolved);
   }
 
+  /** Stop the part a picked move runs on to, whichever move wrote it first. */
+  wait(name) {
+    const stage = this.stages[this.key(name)];
+    if (stage) stage.ctrl.autoplay = false;
+  }
+
   /** The function the screen's own button calls, under whichever name that module uses. */
   callback(screen) {
     for (const field of ["callback", "cb", "primary_button_cb"]) {
@@ -605,7 +620,7 @@ class Graph {
         if (landed && !found.includes(landed)) found.push(landed);
       }
     }
-    const jumped = this.ensure(this.jumps.get(screen.name));
+    const jumped = this.ensure(this.jumps.get(screen.name), true);
     if (jumped && !found.includes(jumped)) found.push(jumped);
     return found;
   }
@@ -616,7 +631,7 @@ class Graph {
     if (!seen.has(resolved) && kind(this.screens.get(resolved)) === FORK) {
       return this.lands(this.screens.get(resolved), new Set([...seen, resolved]));
     }
-    const landed = this.ensure(resolved);
+    const landed = this.ensure(resolved, true);
     return landed ? [landed] : [];
   }
 
@@ -635,7 +650,7 @@ class Graph {
       if (sound) stage.audio = sound;
       const picture = text(item.img);
       if (picture) stage.image = picture;
-      stage.ok = this.move(named(item.cb));
+      stage.ok = this.move(named(item.cb), true);
       this.stages[option] = stage;
       this.actions[option] = [{ stage: option }];
       found.push(option);

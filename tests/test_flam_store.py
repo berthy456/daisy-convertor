@@ -76,6 +76,16 @@ def test_a_test_calling_a_test_is_written_as_one_action(story: Path) -> None:
     assert graph["stages"]["A03"]["ok"] == {"action": "Condition_A03", "index": 0}
 
 
+def test_the_part_a_choice_leads_to_waits_for_ok(story: Path) -> None:
+    graph = _graph(story)
+
+    assert graph["stages"]["A01"]["ctrl"]["autoplay"], "the story walks its own opening on"
+    assert graph["stages"]["A01_list"]["ctrl"]["autoplay"], "the question runs on to the wheel it shows"
+    assert not graph["stages"]["A02"]["ctrl"]["autoplay"], "the chapter the first option leads to stops on its first part"
+    assert not graph["stages"]["A03"]["ctrl"]["autoplay"], "and so does the chapter the second option leads to"
+    assert not graph["stages"]["Fin"]["ctrl"]["autoplay"], "a part one arm of a test leads to waits too"
+
+
 def test_the_closing_modal_sends_the_player_back_to_the_first_chapter(story: Path) -> None:
     graph = _graph(story)
 
@@ -139,6 +149,7 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
         "ajout_meule.mp3",
     ]
     assert book.chapters[1].next == (2, 3)
+    assert [chapter.autoplay for chapter in book.chapters] == [True, True, False, False, False]
     assert [chapter.items[0].item for chapter in book.chapters[3:]] == [0, 1]
     assert [item.name for item in book.inventory] == [mini.ITEM_TITLE, mini.SOUVENIR_TITLE]
     assert book.front_matter[0].src.name == "title_card.mp3", "the store's own spoken title"

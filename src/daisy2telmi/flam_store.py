@@ -547,16 +547,23 @@ class _Graph:
             return self._resolve(jumped, seen | {name})
         return name if name in self.screens else None
 
-    def _move(self, name: str | None) -> dict | None:
-        landed = self._ensure(name) if name else None
+    def _move(self, name: str | None, branch: bool = False) -> dict | None:
+        landed = self._ensure(name, branch) if name else None
         return {"action": landed, "index": 0} if landed else None
 
-    def _ensure(self, name: str | None) -> str | None:
-        """The key a move lands on to show this function, writing the screens it needs first."""
+    def _ensure(self, name: str | None, branch: bool = False) -> str | None:
+        """The key a move lands on to show this function, writing the screens it needs first.
+
+        `branch` marks a move the player picks: one entry of a choice list, or one arm of a
+        `Condition_*` fork. The part a picked move runs on to waits for OK, the way a Telmi story
+        stops on the scene its own choice leads to; a move the story walks on its own runs on.
+        """
         name = self._resolve(name)
         if name is None:
             return None
         if name in self.landed:
+            if branch:
+                self._wait(name)
             return self.landed[name]
         screen = self.screens[name]
         kind = _kind(screen)
@@ -569,7 +576,7 @@ class _Graph:
         if kind == _FORK:
             self.actions[key] = [{"stage": target} for target in self._targets(screen)]
             return self.landed[name]
-        stage: dict = {"ctrl": {"ok": True, "home": True, "autoplay": kind != _CARD}}
+        stage: dict = {"ctrl": {"ok": True, "home": True, "autoplay": kind != _CARD and not branch}}
         title = _text(screen.args.get("song_name")) or _text(screen.args.get("title"))
         if kind == _CARD:
             title = _text(screen.args.get("upText")) or title
@@ -613,6 +620,12 @@ class _Graph:
         self._grant(name, key, kind)
         return self.landed[name]
 
+    def _wait(self, name: str) -> None:
+        """Stop the part a picked move runs on to, whichever move wrote it first."""
+        stage = self.stages.get(self._key(name))
+        if stage is not None:
+            stage["ctrl"]["autoplay"] = False
+
     def _callback(self, screen: Screen) -> str | None:
         """The function the screen's own button calls, under whichever name that module uses."""
         for field in ("callback", "cb", "primary_button_cb"):
@@ -636,7 +649,7 @@ class _Graph:
             for landed in self._call_lands(call, seen | {screen.name}):
                 if landed and landed not in found:
                     found.append(landed)
-        jumped = self._ensure(self.jumps.get(screen.name))
+        jumped = self._ensure(self.jumps.get(screen.name), True)
         if jumped and jumped not in found:
             found.append(jumped)
         return found
@@ -647,7 +660,7 @@ class _Graph:
             return []
         if resolved not in seen and _kind(self.screens[resolved]) == _FORK:
             return self._lands(self.screens[resolved], seen | {resolved})
-        landed = self._ensure(resolved)
+        landed = self._ensure(resolved, True)
         return [landed] if landed else []
 
     def _options(self, key: str, screen: Screen) -> list[str]:
@@ -670,7 +683,7 @@ class _Graph:
             picture = _text(entry.get("img"))
             if picture:
                 stage["image"] = picture
-            stage["ok"] = self._move(_name(entry.get("cb")))
+            stage["ok"] = self._move(_name(entry.get("cb")), True)
             self.stages[option] = stage
             self.actions[option] = [{"stage": option}]
             options.append(option)

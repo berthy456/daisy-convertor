@@ -374,6 +374,16 @@ test("a test calling a test is written as one action", () => {
   assert.deepEqual(story.stages.A03.ok, { action: "Condition_A03", index: 0 });
 });
 
+test("the part a choice leads to waits for OK", () => {
+  const story = graph();
+
+  assert.ok(story.stages.A01.ctrl.autoplay, "the story walks its own opening on");
+  assert.ok(story.stages.A01_list.ctrl.autoplay, "the question runs on to the wheel it shows");
+  assert.equal(story.stages.A02.ctrl.autoplay, false, "the chapter the first option leads to stops on its first part");
+  assert.equal(story.stages.A03.ctrl.autoplay, false, "and so does the chapter the second option leads to");
+  assert.equal(story.stages.Fin.ctrl.autoplay, false, "a part one arm of a test leads to waits too");
+});
+
 test("the closing modal sends the player back to the first chapter", () => {
   const story = graph();
 
@@ -430,6 +440,7 @@ test("the store's own folder is read as a story", () => {
     ["sounds/titre_A01.mp3", null, "sounds/titre_A02.mp3", "sounds/titre_A03.mp3", "sounds/ajout_meule.mp3"],
   );
   assert.deepEqual(book.chapters[1].next, [2, 3]);
+  assert.deepEqual(book.chapters.map((chapter) => chapter.autoplay), [true, true, false, false, false]);
   assert.deepEqual(book.chapters.slice(3).map((chapter) => chapter.items[0].item), [0, 1]);
   assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE, SOUVENIR_TITLE]);
   assert.deepEqual(

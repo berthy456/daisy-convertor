@@ -54,6 +54,8 @@ const SCREENS = {
 };
 // The main.lua functions that are the player's own menu, not a screen of the story.
 const MENU = new Set(["Start", "EndStory", "LateralBackStory", "DisplayInventory", "DisplayCompendium"]);
+// The story's own cover, kept beside its pictures.
+const THUMBNAIL = "thumbnail.lif";
 
 export class FlamStoreError extends Error {}
 
@@ -690,6 +692,19 @@ function infoTitle(entries, root) {
 }
 
 /**
+ * The picture the card's own list shows this story under.
+ *
+ * The store keeps two opening pictures: the one its title screen shows, and the one its story
+ * list draws for the story, under `img/`. The list picture is the one a rebuilt pack is
+ * recognised by, so it outranks the title screen's.
+ */
+function cover(entries, root, title) {
+  const wanted = root ? `${root}/img/${THUMBNAIL}` : `img/${THUMBNAIL}`;
+  if (entries.some((item) => normalizePath(item.name) === wanted)) return THUMBNAIL;
+  return text(title.img);
+}
+
+/**
  * The story graph the store's own scripts describe, in the shape our launcher reads.
  *
  * `entries` and `root` are the story as it sits on the card or in a backup of it: `main.lua`,
@@ -707,7 +722,7 @@ export function readGraph(entries, root = "") {
   const title = scripts.title;
   return {
     meta: { title: text(title.title) ?? infoTitle(entries, root), subtitle: text(title.subtitle) ?? "" },
-    title: { audio: text(title.audio), image: text(title.img) },
+    title: { audio: text(title.audio), image: cover(entries, root, title) },
     start: { action: start, index: 0 },
     stages: graph.stages,
     actions: graph.actions,

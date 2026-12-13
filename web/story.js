@@ -76,10 +76,11 @@ export function findStoryCover(entries) {
     return null;
   }
   if (story.layout === "flam-store") {
-    // A story the store sold names its title picture in its own scripts, and that picture
-    // is the cover whatever it is called. The player's own card names only answer after it.
+    // The store keeps the picture its own story list draws for the story beside the one its
+    // title screen shows, and the list picture is the cover. The title screen's is next, under
+    // whatever name the story's scripts give it.
     const own = ownTitle(entries, story.root);
-    for (const name of [own, "title_card.lif", "thumbnail.lif", "title.lif"]) {
+    for (const name of ["thumbnail.lif", own, "title_card.lif", "title.lif"]) {
       if (!name) continue;
       const found = child(join(story.root, "img"), name) ?? child(story.root, name);
       if (found) return found;

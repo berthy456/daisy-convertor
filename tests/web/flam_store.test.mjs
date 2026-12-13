@@ -382,7 +382,7 @@ test("the player's own menu is not part of the story", () => {
   for (const name of ["Start", "DisplayInventory", "EndStory", "IntroCard", "setup"]) {
     assert.equal(story.stages[name], undefined);
   }
-  assert.deepEqual(story.title, { audio: "title_card.mp3", image: "title_card.lif" });
+  assert.deepEqual(story.title, { audio: "title_card.mp3", image: "thumbnail.lif" });
   assert.deepEqual(story.meta, { title: TITLE, subtitle: SUBTITLE });
 });
 
@@ -431,7 +431,7 @@ test("the store's own folder is read as a story", () => {
     ["sounds/title_card.mp3"],
     "the store's own spoken title",
   );
-  assert.equal(findStoryCover(PACK).name, "img/title_card.lif", "the picture its title screen shows");
+  assert.equal(findStoryCover(PACK).name, "img/thumbnail.lif", "the picture its own story list shows");
 });
 
 test("the picture a choice option carries becomes the chapter it offers", () => {
@@ -450,11 +450,18 @@ test("the picture a choice option carries becomes the chapter it offers", () => 
 });
 
 test("the cover a story names in its own scripts is read whatever it is called", () => {
-  const renamed = withScript("main.lua", (lua) => lua.replace('img = "title_card.lif"', 'img = "le-loup.lif"')).map(
-    (entry) => (entry.name === "img/title_card.lif" ? { ...entry, name: "img/le-loup.lif" } : entry),
-  );
+  const renamed = withScript("main.lua", (lua) => lua.replace('img = "title_card.lif"', 'img = "le-loup.lif"'))
+    .filter((entry) => entry.name !== "img/thumbnail.lif")
+    .map((entry) => (entry.name === "img/title_card.lif" ? { ...entry, name: "img/le-loup.lif" } : entry));
 
   assert.equal(findStoryCover(renamed).name, "img/le-loup.lif");
+});
+
+test("the story list's own picture outranks the title screen's", () => {
+  const story = graph();
+
+  assert.equal(story.title.image, "thumbnail.lif");
+  assert.ok(PACK.some((entry) => entry.name === "img/title_card.lif"), "the title screen's picture stays in the pack");
 });
 
 // The player modules the card ships beside the story.

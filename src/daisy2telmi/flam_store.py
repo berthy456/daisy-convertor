@@ -83,6 +83,8 @@ OPTION_FIELDS = ("label", "audio", "img", "cb")
 CHAPTER_FIELDS = ("label", "audio", "img")
 # The main.lua functions that are the player's own menu, not a screen of the story.
 MENU = ("Start", "EndStory", "LateralBackStory", "DisplayInventory", "DisplayCompendium")
+# The story's own cover, kept beside its pictures.
+THUMBNAIL = "thumbnail.lif"
 
 
 class FlamStoreError(ValueError):
@@ -745,7 +747,7 @@ def read_graph(root: Path) -> dict:
         },
         "title": {
             "audio": _text(title.get("audio")),
-            "image": _text(title.get("img")),
+            "image": _cover(root, title),
         },
         "start": {"action": start, "index": 0},
         "stages": graph.stages,
@@ -760,6 +762,18 @@ def read_graph(root: Path) -> dict:
             for key in graph.items
         ],
     }
+
+
+def _cover(root: Path, title: dict) -> str | None:
+    """The picture the card's own list shows this story under.
+
+    The store keeps two opening pictures: the one its title screen shows, and the one its
+    story list draws for the story, under `img/`. The list picture is the one a rebuilt pack
+    is recognised by, so it outranks the title screen's.
+    """
+    if (root / "img" / THUMBNAIL).is_file():
+        return THUMBNAIL
+    return _text(title.get("img"))
 
 
 def _info_title(root: Path) -> str:

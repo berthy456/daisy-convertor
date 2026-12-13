@@ -144,10 +144,10 @@ def _story_cover(root: Path, layout: str) -> Path | None:
     this tool writes are tried after it.
     """
     if layout in ("plain", "flam", "flam-store"):
-        # The pack holds the cover only as the two cards it was drawn into; the story's
-        # own card is the bigger of them. A story the store sold names its own title card.
-        names = ("img/title_card.lif",) if layout == "flam-store" else ()
-        for name in names + ("img/thumbnail.lif", "img/title.lif"):
+        # The pack holds the cover only as the two cards it was drawn into; the story's own
+        # card is the bigger of them, and a story the store sold keeps the picture its own
+        # story list draws for it under the same name.
+        for name in ("img/thumbnail.lif", "img/title_card.lif", "img/title.lif"):
             found = root / name
             if found.is_file():
                 return found

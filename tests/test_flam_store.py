@@ -85,8 +85,16 @@ def test_the_player_s_own_menu_is_not_part_of_the_story(story: Path) -> None:
 
     for name in ("Start", "DisplayInventory", "EndStory", "IntroCard", "setup"):
         assert name not in graph["stages"]
-    assert graph["title"] == {"audio": "title_card.mp3", "image": "title_card.lif"}
+    assert graph["title"] == {"audio": "title_card.mp3", "image": "thumbnail.lif"}
     assert graph["meta"] == {"title": mini.TITLE, "subtitle": mini.SUBTITLE}
+
+
+def test_the_story_list_s_own_picture_outranks_the_title_screen_s(story: Path) -> None:
+    """The store kept both opening pictures; the one its own list draws is the cover."""
+    graph = _graph(story)
+
+    assert graph["title"]["image"] == "thumbnail.lif"
+    assert (story / "img" / "title_card.lif").is_file(), "the title screen's picture stays in the pack"
 
 
 def test_scripts_that_open_on_no_chapter_are_refused(tmp_path: Path) -> None:
@@ -130,7 +138,7 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
     assert book.chapters[3].items[0].type == 2
     assert [item.name for item in book.inventory] == [mini.ITEM_TITLE]
     assert book.front_matter[0].src.name == "title_card.mp3", "the store's own spoken title"
-    assert book.cover is not None and book.cover.name == "title_card.lif", "the picture its title screen shows"
+    assert book.cover is not None and book.cover.name == "thumbnail.lif", "the picture its own story list shows"
 
 
 def test_the_picture_a_choice_option_carries_becomes_the_chapter_it_offers(story: Path) -> None:
@@ -147,8 +155,9 @@ def test_the_picture_a_choice_option_carries_becomes_the_chapter_it_offers(story
 
 
 def test_the_cover_a_story_names_in_its_own_scripts_is_read_whatever_it_is_called(tmp_path: Path) -> None:
-    """The store wrote its title picture under a name of the story's own choosing."""
+    """A story that carries no picture of its own for its list keeps the one its scripts name."""
     root = mini.folder(tmp_path / "Mini-Story")
+    (root / "img" / "thumbnail.lif").unlink()
     (root / "img" / "title_card.lif").rename(root / "img" / "le-loup.lif")
     (root / "main.lua").write_text(
         (root / "main.lua").read_text(encoding="utf-8").replace('img = "title_card.lif"', 'img = "le-loup.lif"'),
@@ -159,4 +168,4 @@ def test_the_cover_a_story_names_in_its_own_scripts_is_read_whatever_it_is_calle
         book = story_reader.read_story(pack)
 
     assert book.cover is not None and book.cover.name == "le-loup.lif"
-    assert pack.cover is not None and pack.cover.name == "cover.png", "the only picture a name-guess could reach"
+    assert pack.cover is None, "the preview has no known name to reach a private one by"

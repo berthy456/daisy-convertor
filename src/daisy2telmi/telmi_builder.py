@@ -526,8 +526,8 @@ def build_nodes(
         if back is not None:
             owner.setdefault(back, k)
 
-    # A card one of several branches begins on is reached by scrolling the wheel onto
-    # it, which only works while that card is waiting for OK.
+    # A card or a part one of several branches begins on is reached by scrolling the
+    # wheel onto it, which only works while it is waiting for OK.
     chosen = {target for targets in chapter_next if targets and len(targets) > 1 for target in targets}
 
     stages: dict[str, dict] = {}
@@ -569,6 +569,11 @@ def build_nodes(
                 card["role"] = card_role
             stages[f"m{k}"] = card
         back = chapter_back[k]
+        # A part the wheel is scrolled onto waits for OK: an option of a choice runs on
+        # by itself only after the player has stopped on it, and a player that reaches an
+        # autoplaying option takes it without ever showing the wheel. In a story read as
+        # a book the wheel holds the cards instead, and those already wait (above).
+        wheel = (not menu) and k in chosen
         stage = {
             "image": chapter_images[k],
             "audio": chapter_audio[k],
@@ -578,7 +583,11 @@ def build_nodes(
                 if back is not None
                 else ({"action": "m", "index": menu_at[k]} if menu else {"action": f"s{k}", "index": 0})
             ),
-            "control": {"ok": not chapter_autoplay[k], "home": True, "autoplay": chapter_autoplay[k]},
+            "control": {
+                "ok": not chapter_autoplay[k] or wheel,
+                "home": True,
+                "autoplay": chapter_autoplay[k] and not wheel,
+            },
         }
         if chapter_items[k]:
             stage["items"] = [_operation(op) for op in chapter_items[k]]

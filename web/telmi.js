@@ -218,6 +218,10 @@ export function buildNodes(
       stages[`m${k}`] = card;
     }
     const target = back[k];
+    // A part the wheel is scrolled onto waits for OK: a player that reaches an
+    // autoplaying option takes it without ever showing the wheel. In a story read as a
+    // book the wheel holds the cards instead, and those already wait above.
+    const wheel = !menu && branches.has(k);
     const stage = {
       image: chapterImages[k] ?? null,
       audio: `s${k}.mp3`,
@@ -228,7 +232,7 @@ export function buildNodes(
           : menu
             ? { action: "m", index: menuAt.get(k) }
             : { action: `s${k}`, index: 0 },
-      control: { ok: false, home: true, autoplay: true },
+      control: { ok: wheel, home: true, autoplay: !wheel },
     };
     if (changes[k]?.length) stage.items = changes[k].map(operation);
     if (resets[k]) stage.inventoryReset = true;

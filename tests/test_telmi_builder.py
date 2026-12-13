@@ -230,6 +230,27 @@ def test_a_branching_story_leads_onto_the_scene_a_choice_reaches() -> None:
     assert validate_nodes(nodes) == []
 
 
+def test_a_choice_is_asked_because_its_options_wait() -> None:
+    """A player that reaches an autoplaying option takes it without ever showing the
+    wheel, so every option of a choice waits for OK and the part asking it runs on."""
+    nodes = build_nodes(SAMPLE, **BRANCH, menu=False)
+
+    assert [nodes["stages"][f"s{k}"]["control"] for k in range(3)] == [
+        {"ok": True, "home": True, "autoplay": False},
+        {"ok": False, "home": True, "autoplay": True},
+        {"ok": True, "home": True, "autoplay": False},
+    ]
+
+
+def test_a_book_read_with_a_menu_keeps_its_parts_running_on() -> None:
+    """There the wheel holds the cards, and a card scrolled onto already waits for OK;
+    the part behind it runs on as the book was cut."""
+    nodes = build_nodes(SAMPLE, card_autoplay=True, **BRANCH)
+
+    assert [nodes["stages"][f"m{k}"]["control"]["autoplay"] for k in range(3)] == [False, True, False]
+    assert [nodes["stages"][f"s{k}"]["control"]["autoplay"] for k in range(3)] == [True, True, True]
+
+
 def test_a_branching_story_hands_the_back_button_to_the_player() -> None:
     """A published stage names its Back button after itself, which is how it leaves the
     Back button to the player's own way out of the story rather than onto a menu."""

@@ -678,6 +678,16 @@ test("the choice a story carries is written back into it", async () => {
   assert.deepEqual(again.nodes.stages.s0.ok, { action: "c0", index: 0 });
   assert.deepEqual(again.nodes.stages.s1.ok, { action: "s2", index: 0 });
   assert.equal(again.nodes.stages.s5.ok, null);
+  assert.deepEqual(
+    again.nodes.stages.s1.control,
+    { ok: true, home: true, autoplay: false },
+    "the parts a choice offers wait to be scrolled onto",
+  );
+  assert.deepEqual(
+    again.nodes.stages.s0.control,
+    { ok: false, home: true, autoplay: true },
+    "the part asking the choice runs on to it",
+  );
 });
 
 test("dropping a part a choice offers leaves the choice a plain way on", async () => {

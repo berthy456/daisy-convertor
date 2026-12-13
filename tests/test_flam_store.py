@@ -58,9 +58,13 @@ def test_an_item_the_story_handed_over_is_granted_on_the_part_it_ran_on_to(story
 
     assert not graph["stages"]["A02_hnotif"].get("home"), "the notification is a card, not a part"
     assert graph["stages"]["A03"]["items"] == [{"type": 2, "item": 0, "number": 1}]
+    assert graph["stages"]["Fin"]["items"] == [{"type": 2, "item": 1, "number": 1}], (
+        "the souvenir the story unlocks is granted the same way as the item"
+    )
     assert graph["inventory"] == [
-        {"name": mini.ITEM_TITLE, "init": 0, "max": 1, "image": "titre_inv_clef.lif"}
-    ]
+        {"name": mini.ITEM_TITLE, "init": 0, "max": 1, "image": "titre_inv_clef.lif"},
+        {"name": mini.SOUVENIR_TITLE, "init": 0, "max": 1, "image": "titre_inv_meule.lif"},
+    ], "the malle leads the one collection our player has, whatever number each list gave its own entry"
 
 
 def test_a_test_calling_a_test_is_written_as_one_action(story: Path) -> None:
@@ -135,8 +139,8 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
         "ajout_meule.mp3",
     ]
     assert book.chapters[1].next == (2, 3)
-    assert book.chapters[3].items[0].type == 2
-    assert [item.name for item in book.inventory] == [mini.ITEM_TITLE]
+    assert [chapter.items[0].item for chapter in book.chapters[3:]] == [0, 1]
+    assert [item.name for item in book.inventory] == [mini.ITEM_TITLE, mini.SOUVENIR_TITLE]
     assert book.front_matter[0].src.name == "title_card.mp3", "the store's own spoken title"
     assert book.cover is not None and book.cover.name == "thumbnail.lif", "the picture its own story list shows"
 

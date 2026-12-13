@@ -4,8 +4,8 @@ The stories the store sells are somebody else's work and never live in this repo
 `flam_store` is read against this one instead: the same entry points `main.lua` writes, the
 same player modules with the same field names, and pictures and sounds drawn here.
 
-Three chapters, a wheel of two options, an item the story hands the player, a test the story
-walks through on its own, and a closing modal.
+Three chapters, a wheel of two options, an item and a souvenir the story hands the player, a test
+the story walks through on its own, and a closing modal.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ TITLE = "Le loup et le renard"
 SUBTITLE = "Un conte de la foret"
 ITEM = "clef"
 ITEM_TITLE = "La clef du moulin"
+SOUVENIR = "meule"
+SOUVENIR_TITLE = "La meule"
 # The parts the story walks through, in the order its own scripts walk them.
 CHAPTERS = ("Autour de la maison", "Ou vont le loup et le renard ?", "Le pont", "Le moulin", "Fin")
 
@@ -220,7 +222,7 @@ function Mini_Inventory.InitVariables()
         state.inventory.clef = {
             title = "La clef du moulin",
             description = "Une clef trouvee sous le pont.",
-            order = 1,
+            order = 2,
             audio = "titre_inv_clef.mp3",
             img = "titre_inv_clef.lif",
             saved = {

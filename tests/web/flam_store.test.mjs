@@ -38,6 +38,7 @@ const withScript = (name, change) =>
 const TITLE = "Le loup et le renard";
 const SUBTITLE = "Un conte de la foret";
 const ITEM_TITLE = "La clef du moulin";
+const SOUVENIR_TITLE = "La meule";
 const CHAPTERS = ["Autour de la maison", "Ou vont le loup et le renard ?", "Le pont", "Le moulin", "Fin"];
 
 const MAIN_LUA = `
@@ -234,7 +235,7 @@ function Mini_Inventory.InitVariables()
         state.inventory.clef = {
             title = "La clef du moulin",
             description = "Une clef trouvee sous le pont.",
-            order = 1,
+            order = 2,
             audio = "titre_inv_clef.mp3",
             img = "titre_inv_clef.lif",
             saved = {
@@ -357,7 +358,12 @@ test("an item the story handed over is granted on the part it ran on to", () => 
 
   assert.ok(!story.stages.A02_hnotif.home, "the notification is a card, not a part");
   assert.deepEqual(story.stages.A03.items, [{ type: 2, item: 0, number: 1 }]);
-  assert.deepEqual(story.inventory, [{ name: ITEM_TITLE, init: 0, max: 1, image: "titre_inv_clef.lif" }]);
+  assert.deepEqual(story.stages.Fin.items, [{ type: 2, item: 1, number: 1 }],
+    "the souvenir the story unlocks is granted the same way as the item");
+  assert.deepEqual(story.inventory, [
+    { name: ITEM_TITLE, init: 0, max: 1, image: "titre_inv_clef.lif" },
+    { name: SOUVENIR_TITLE, init: 0, max: 1, image: "titre_inv_meule.lif" },
+  ], "the malle leads the one collection our player has, whatever number each list gave its own entry");
 });
 
 test("a test calling a test is written as one action", () => {
@@ -424,8 +430,8 @@ test("the store's own folder is read as a story", () => {
     ["sounds/titre_A01.mp3", null, "sounds/titre_A02.mp3", "sounds/titre_A03.mp3", "sounds/ajout_meule.mp3"],
   );
   assert.deepEqual(book.chapters[1].next, [2, 3]);
-  assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
-  assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE]);
+  assert.deepEqual(book.chapters.slice(3).map((chapter) => chapter.items[0].item), [0, 1]);
+  assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE, SOUVENIR_TITLE]);
   assert.deepEqual(
     book.frontMatter.map((segment) => segment.src),
     ["sounds/title_card.mp3"],
@@ -539,7 +545,7 @@ test("a story the store sold is written out as a standard pack, and reads back a
     ["sounds/c0.mp3", null, "sounds/c2.mp3", "sounds/c3.mp3", null],
     "the chapters the store announced keep their card, the screens it ran through inside them do not",
   );
-  assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE]);
+  assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE, SOUVENIR_TITLE]);
   assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
 });
 

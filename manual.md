@@ -261,7 +261,7 @@ A folder holding `script/nodes.lua` was written by this tool, and a backup hands
 | a `Condition_*` calling another `Condition_*` | one action holding both branches it can reach; the inner test is written into it |
 | `Start`, `EndStory`, `LateralBackStory`, `DisplayInventory`, `DisplayCompendium` | nothing: the launcher has those screens itself |
 
-Three things the store's scripts say have no equivalent in this graph, so a rewritten story loses them: the per-chapter `notification.<function>_played` flags a test reads, which means a branch gated on them is taken every time the story walks it; `state.registeredChoices[...].chN = false`, which makes an option show once; and the `compendium` list the store calls *Mes souvenirs*, which this launcher cannot hold beside its one collection. A part the store drew no picture of its own — a `list-choice` question — shows its card.
+Two things the store's scripts say have no equivalent in this graph, so a rewritten story loses them: the per-chapter `notification.<function>_played` flags a test reads, which means a branch gated on them is taken every time the story walks it; and `state.registeredChoices[...].chN = false`, which makes an option show once. The store's two lists — the `inventory` it calls *Malle fantastique* and the `compendium` it calls *Mes souvenirs* — come across as the one collection this launcher has, the malle first and the souvenirs after it, each unlocked by the part that hands it over; a souvenir keeps the picture of its own entry, and not the padlock the store draws over an unwon one. A part the store drew no picture of its own — a `list-choice` question — shows its card.
 
 ### Merlin (beta)
 

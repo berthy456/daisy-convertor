@@ -9,7 +9,7 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 const OPEN = new Set(["if", "do", "function", "repeat"]);
 const CLOSE = new Set(["end", "until"]);
 const ESCAPES = { a: "\x07", b: "\x08", f: "\x0C", n: "\n", r: "\r", t: "\t", v: "\x0B" };
-const GRANT = /^state\.inventory\.([A-Za-z0-9_]+)\.saved\.hidden$/;
+const GRANT = /^state\.(inventory|compendium)\.([A-Za-z0-9_]+)\.saved\.(hidden|locked)$/;
 const HOLDING = /^state\.(inventory|compendium)\.([A-Za-z0-9_]+)$/;
 const BUILTINS = ["Global.", "table.", "string.", "math.", "state.", "context_menu."];
 const BARE_BUILTINS = new Set([
@@ -365,7 +365,7 @@ function screen(name, script, body, scripts) {
         continue;
       }
       const grant = GRANT.exec(piece);
-      if (grant && following === "=" && body[at + 2] === "false") found.grants.push(grant[1]);
+      if (grant && following === "=" && body[at + 2] === "false") found.grants.push(grant[2]);
     } else if (
       NAME.test(piece) &&
       body[at + 1] === "(" &&
@@ -466,9 +466,16 @@ class Graph {
     for (const screen of scripts.screens.values()) {
       if (screen.jump) this.jumps.set(screen.name, this.branchTarget(screen));
     }
-    this.items = [...scripts.inventory.keys()].sort(
-      (a, b) => order(scripts.inventory.get(a)) - order(scripts.inventory.get(b)) || (a < b ? -1 : a > b ? 1 : 0),
-    );
+    // The store keeps its malle and its souvenirs in two lists; our player has one collection.
+    this.rows = new Map();
+    for (const table of [scripts.inventory, scripts.compendium]) {
+      for (const [key, row] of [...table].sort(
+        (a, b) => order(a[1]) - order(b[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
+      )) {
+        if (!this.rows.has(key)) this.rows.set(key, row);
+      }
+    }
+    this.items = [...this.rows.keys()];
     this.stages = {};
     this.actions = {};
     this.landed = new Map();
@@ -726,11 +733,11 @@ export function readGraph(entries, root = "") {
     start: { action: start, index: 0 },
     stages: graph.stages,
     actions: graph.actions,
-    inventory: graph.items.map((key) => ({
-      name: text(scripts.inventory.get(key).title) ?? key,
+    inventory: [...graph.rows].map(([key, row]) => ({
+      name: text(row.title) ?? key,
       init: 0,
       max: 1,
-      image: text(scripts.inventory.get(key).img),
+      image: text(row.img),
     })),
   };
 }

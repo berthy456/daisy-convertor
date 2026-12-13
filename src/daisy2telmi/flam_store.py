@@ -17,10 +17,11 @@ fork the story walks through on its own, so it becomes an action whose entries a
 it can call.
 
 What the store's player keeps to itself does not come across. Its `collection` screens are the
-story's inventory and its souvenirs, and our launcher has screens of its own for both; the
-souvenir list itself is not carried, because our player has one collection, not two; and a
-`Condition_*` fork is taken both ways instead of by the flags it tests, since those flags are
-per-chapter marks the store's own player keeps and our graph has no room for.
+story's inventory and its souvenirs, and our launcher has screens of its own for both; the two
+lists come across as the one collection our player has, the malle first and the souvenirs after
+them, each unlocked by the screen that hands it over. A `Condition_*` fork is taken both ways
+instead of by the flags it tests, since those flags are per-chapter marks the store's own player
+keeps and our graph has no room for.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*\Z")
 _OPEN = {"if", "do", "function", "repeat"}
 _CLOSE = {"end", "until"}
 _ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
-_GRANT = re.compile(r"state\.inventory\.([A-Za-z0-9_]+)\.saved\.hidden\Z")
+_GRANT = re.compile(r"state\.(inventory|compendium)\.([A-Za-z0-9_]+)\.saved\.(hidden|locked)\Z")
 _HOLDING = re.compile(r"state\.(inventory|compendium)\.([A-Za-z0-9_]+)\Z")
 _BUILTINS = ("Global.", "table.", "string.", "math.", "state.", "context_menu.")
 _BARE_BUILTINS = {"require", "print", "ipairs", "pairs", "error", "assert", "tostring", "tonumber", "select"}
@@ -386,7 +387,7 @@ def _screen(name: str, script: str, body: list[str], scripts: Scripts) -> Screen
                 continue
             grant = _GRANT.fullmatch(piece)
             if grant and following == "=" and body[at + 2 : at + 3] == ["false"]:
-                screen.grants += (grant[1],)
+                screen.grants += (grant[2],)
         elif (
             _NAME.fullmatch(piece)
             and body[at + 1 : at + 2] == ["("]
@@ -501,7 +502,12 @@ class _Graph:
             for screen in scripts.screens.values()
             if screen.jump
         }
-        self.items = sorted(scripts.inventory, key=lambda key: (_order(scripts.inventory[key]), key))
+        # The store keeps its malle and its souvenirs in two lists; our player has one collection.
+        self.rows: dict[str, dict] = {}
+        for table in (scripts.inventory, scripts.compendium):
+            for key, row in sorted(table.items(), key=lambda item: (_order(item[1]), item[0])):
+                self.rows.setdefault(key, row)
+        self.items = list(self.rows)
         self.stages: dict[str, dict] = {}
         self.actions: dict[str, list[dict]] = {}
         self.landed: dict[str, str | None] = {}
@@ -754,12 +760,12 @@ def read_graph(root: Path) -> dict:
         "actions": graph.actions,
         "inventory": [
             {
-                "name": _text(scripts.inventory[key].get("title")) or key,
+                "name": _text(row.get("title")) or key,
                 "init": 0,
                 "max": 1,
-                "image": _text(scripts.inventory[key].get("img")),
+                "image": _text(row.get("img")),
             }
-            for key in graph.items
+            for key, row in graph.rows.items()
         ],
     }
 

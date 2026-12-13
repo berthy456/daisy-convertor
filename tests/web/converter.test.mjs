@@ -251,7 +251,7 @@ test("a chapter can carry its own picture", () => {
 });
 
 test("a Flam export marks its cards the titles they announce", () => {
-  const nodes = buildNodes(["s0", "s1"], ["c0.mp3", "c1.mp3"], [], false, [], null, null, null, true, null, null, "title");
+  const nodes = buildNodes(["s0", "s1"], ["c0.mp3", "c1.mp3"], [], false, [], null, null, null, true, null, null, null, "title");
   assert.deepEqual(
     ["m0", "m1"].map((name) => nodes.stages[name].role),
     ["title", "title"],
@@ -776,6 +776,23 @@ test("a part that waits for an answer keeps that through the web export", async 
     "the story written back out runs on past a part that waits for its answer",
   );
   assert.deepEqual(story.nodes.stages.s0.control, { ok: false, home: true, autoplay: true });
+});
+
+test("a part that carries only its picture stays in the story", async () => {
+  const pack = hintPack(false);
+  const at = pack.findIndex((entry) => entry.name.endsWith("nodes.json"));
+  const graph = JSON.parse(new TextDecoder().decode(pack[at].data));
+  graph.stages.s1.audio = null;
+  pack[at] = { ...pack[at], data: utf8(JSON.stringify(graph)) };
+  pack.splice(pack.findIndex((entry) => entry.name.endsWith("audios/s1.mp3")), 1);
+
+  const book = extractBook(pack, "chapter");
+  assert.equal(book.chapters.length, 2, "the part that plays nothing was dropped from the story");
+
+  const story = await buildStoryFiles(pack, await silence(), () => {}, {});
+  assert.equal(story.nodes.stages.s1.audio, null, "a stage was pointed at a sound that was never written");
+  assert.ok(!story.files.some((file) => file.name.endsWith("audios/s1.mp3")), "an empty MP3 was written for a part with no sound");
+  assert.ok(story.files.some((file) => file.name.endsWith("audios/s0.mp3")));
 });
 
 /** The Lunii archive above, with a choice hanging off its first part and a part on each branch. */

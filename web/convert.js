@@ -143,7 +143,9 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   if (!book.chapters.length) throw new Error("no chapter with audio or text found in this pack");
   // A text-only DAISY pack or an EPUB has words and no sound. This page cuts audio
   // out of a pack; it cannot make any, so it says so rather than build a silent story.
-  const silent = book.chapters.filter((chapter) => !chapter.segments.length);
+  // A part with neither words nor sound is not one of those: it is a stage of a story
+  // that carries a picture or a choice, and it is kept with no audio of its own.
+  const silent = book.chapters.filter((chapter) => !chapter.segments.length && chapter.body);
   if (silent.length) {
     throw new Error(
       `${silent.length} part(s) of this pack have no audio, starting with "${silent[0].title}". ` +
@@ -241,6 +243,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const menu = choices === 0;
   const cards = [];
   const scenes = [];
+  const sceneAudio = [];
   let done = 0;
 
   const step = (label) => {
@@ -249,8 +252,11 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   };
 
   for (const [k, chapter] of book.chapters.entries()) {
-    const audio = concatSegments(chapter.segments.map(bytesOf));
-    files.push({ name: `${dirName}/audios/s${k}.mp3`, data: audio });
+    // A part that brought neither sound nor words gets no MP3: its stage plays nothing
+    // and shows its own picture, which is what the story it came out of does with it.
+    const audio = chapter.segments.length ? concatSegments(chapter.segments.map(bytesOf)) : null;
+    sceneAudio[k] = audio === null ? null : `s${k}.mp3`;
+    if (audio) files.push({ name: `${dirName}/audios/s${k}.mp3`, data: audio });
     const ownGround = await ground(k);
     const groundPicture = ownGround ?? cover;
     // A part's own picture is one the pack carries, so it fills this machine's screen -
@@ -344,7 +350,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
 
     // No story teller reads these. They are the pack's own words, kept beside the
     // audio they were read over, so the conversion does not throw the text away.
-    const lines = timings(chapter, mp3Duration(audio), bytesOfSrc);
+    const lines = audio === null ? [] : timings(chapter, mp3Duration(audio), bytesOfSrc);
     if (lines.length) {
       files.push({ name: `${dirName}/text/s${k}.lrc`, data: utf8(lrc(lines, book.title, byline)) });
       files.push({ name: `${dirName}/text/s${k}.srt`, data: utf8(srt(lines)) });
@@ -397,6 +403,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     book.chapters.map((chapter) => chapter.autoplay !== false),
     book.chapters.map((chapter) => Boolean(chapter.hidden)),
     book.chapters.map((chapter) => chapter.back ?? null),
+    sceneAudio,
     FLAM_FORMATS.includes(options.player ?? "telmi") ? "title" : null,
     menu,
   );

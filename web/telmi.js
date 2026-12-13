@@ -138,6 +138,10 @@ function nextMove(k, targets, count, actions, entry) {
  * directly, its OK press leads back to the chapter, and its own HOME leads to the
  * chapter menu.
  *
+ * `chapterAudio` is the sound each chapter stage plays, or nothing for the stage no
+ * audio was written for: a part that carries only its picture, an inventory change or
+ * a choice to scroll through is a stage of the story too, and plays its card alone.
+ *
  * `cardRole` marks every card with a role the player reads. The Flam export marks them
  * "title": its launcher plays and shows such a stage as the announced title of the part
  * behind it, and leaves it out of its chapter book, so the gauge and the chapter menu
@@ -160,6 +164,7 @@ export function buildNodes(
   chapterAutoplay = true,
   chapterHidden = null,
   chapterBack = null,
+  chapterAudio = null,
   cardRole = null,
   menu = true,
 ) {
@@ -171,6 +176,7 @@ export function buildNodes(
   const resets = chapterResets ?? chapterNames.map(() => false);
   const hidden = chapterHidden ?? chapterNames.map(() => false);
   const back = chapterBack ?? chapterNames.map(() => null);
+  const sounds = chapterAudio ?? chapterNames.map((name) => `${name}.mp3`);
   const visible = chapterNames.map((_, k) => k).filter((k) => !hidden[k]);
   const menuAt = new Map(visible.map((k, at) => [k, at]));
   const following = new Map(visible.map((k, at) => [k, at + 1 < visible.length ? visible[at + 1] : null]));
@@ -197,7 +203,7 @@ export function buildNodes(
       const lead = owner.get(k);
       const stage = {
         image: chapterImages[k] ?? null,
-        audio: `${chapterNames[k]}.mp3`,
+        audio: sounds[k],
         ok: lead === undefined ? null : { action: `s${lead}`, index: 0 },
         home:
           lead === undefined
@@ -231,7 +237,7 @@ export function buildNodes(
     const wheel = !menu && branches.has(k);
     const stage = {
       image: chapterImages[k] ?? null,
-      audio: `s${k}.mp3`,
+      audio: sounds[k],
       ok: nextMove(k, leads[k], chapterNames.length, actions, entry),
       home:
         target !== null && target !== undefined

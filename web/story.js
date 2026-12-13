@@ -745,9 +745,12 @@ function flamStoreStory(reader) {
 /**
  * The story's parts, as the part list a DAISY pack would give.
  *
- * A story is already cut: its parts are its stages. `sentence` cuts each one again,
- * at the timings of the text the story carries beside its audio; `paragraph` finds
- * nothing finer than the parts themselves.
+ * A story is already cut: its parts are its stages, every one of them, including the
+ * stages that carry no audio and no words — a picture, an inventory change or a wheel
+ * to scroll through is a part of the story too. Dropping one would drop the choices
+ * that lead to it, and the picture it shows. `sentence` cuts each one again, at the
+ * timings of the text the story carries beside its audio; `paragraph` finds nothing
+ * finer than the parts themselves.
  */
 export function readStory(entries, level = "chapter") {
   const story = findStoryDir(entries);
@@ -766,7 +769,6 @@ export function readStory(entries, level = "chapter") {
           ? flamStoreStory(reader)
           : plainStory(reader);
   const chapters = [];
-  const keptAt = [];
   read.parts.forEach((part, index) => {
     const spans = part.audio ? part.lines.map((line) => ({ text: line.text, src: part.audio.name, begin: line.start, end: line.end })) : [];
     const segments = !part.audio
@@ -774,7 +776,6 @@ export function readStory(entries, level = "chapter") {
       : level === "sentence" && part.lines.length > 1
         ? part.lines.map((line) => ({ src: part.audio.name, begin: line.start, end: line.end }))
         : [{ src: part.audio.name }];
-    if (segments.length || part.lines.length) keptAt.push(chapters.length);
     chapters.push({
       title: part.title || `Part ${index + 1}`,
       text: part.lines[0]?.text ?? "",
@@ -803,7 +804,7 @@ export function readStory(entries, level = "chapter") {
     totalTime: null,
     // The folder the story lives in: the name its player already shows.
     storyDir: story.root.split("/").pop() || null,
-    chapters: renumberTargets(chapters, keptAt),
+    chapters: renumberTargets(chapters, chapters.map((_, k) => k)),
     inventory: read.inventory,
     frontMatter: read.coverAudio ? [{ src: read.coverAudio.name }] : [],
   };

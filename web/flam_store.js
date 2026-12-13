@@ -394,7 +394,9 @@ export function storyScripts(entries, root = "") {
     const base = name.split("/").pop();
     if (!base.toLowerCase().endsWith(".lua")) continue;
     if (dirName(name) !== folder) continue;
-    if (RUNTIME_SCRIPTS.has(base.toLowerCase())) continue;
+    // Spelled as the store spells them: `chapterView.lua`, `image-Button.lua` and
+    // `progressionManager.lua` carry capitals, so comparing one side lowercased let them into the story.
+    if (RUNTIME_SCRIPTS.has(base)) continue;
     branch.push({ name, base, entry });
   }
   branch.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

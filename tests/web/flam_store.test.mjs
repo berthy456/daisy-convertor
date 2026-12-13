@@ -499,10 +499,19 @@ test("the modules left out of the story's own scripts are the ones the card ship
 });
 
 test("a player module sitting in the story's own folder is not read as the story", () => {
-  const withModule = [...PACK, { name: "script/audio-player_1_0_0.lua", data: bytes('function play() Global.beep() end\n') }];
+  const withModule = [
+    ...PACK,
+    { name: "script/audio-player_1_0_0.lua", data: bytes('function play() Global.beep() end\n') },
+    // The store spells three of its modules with capitals, and its chapter list and its
+    // chapter menu are functions of those modules.
+    { name: "script/chapterView.lua", data: bytes("function chapterView.addEntry(entry) Global.beep() end\n") },
+    { name: "script/progressionManager.lua", data: bytes("function progressionManager.displayChapters() Global.beep() end\n") },
+  ];
 
   assert.equal(readGraph(withModule, "").start.action, "A01_c");
   assert.equal(stagesOf(withModule).play, undefined);
+  assert.equal(stagesOf(withModule).addEntry, undefined);
+  assert.equal(stagesOf(withModule).displayChapters, undefined);
 });
 
 const stagesOf = (entries) => readGraph(entries, "").stages;

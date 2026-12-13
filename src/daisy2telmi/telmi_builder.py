@@ -388,20 +388,25 @@ def _direct(stage: str, actions: dict[str, list[dict]]) -> dict:
     return {"action": stage, "index": 0}
 
 
-def _next_move(k: int, targets: Sequence[int] | None, count: int, actions: dict[str, list[dict]]) -> dict | None:
+def _next_move(
+    k: int, targets: Sequence[int] | None, count: int, actions: dict[str, list[dict]], entry: str = "m"
+) -> dict | None:
     """Where chapter k's OK press leads, as the move the player takes.
 
     A move to one chapter names that chapter alone, so the player is carried to it.
     Only a move with several targets becomes an action of its own: the player lands
     on the first and scrolls the wheel to reach the others.
+
+    `entry` is what a move names: the card of a chapter in a story read as a book, the
+    chapter's own stage in a story that branches.
     """
     if targets is None:
-        return _direct(f"m{k + 1}", actions) if k + 1 < count else None
+        return _direct(f"{entry}{k + 1}", actions) if k + 1 < count else None
     if not targets:
         return None
     if len(targets) == 1:
-        return _direct(f"m{targets[0]}", actions)
-    actions[f"c{k}"] = [{"stage": f"m{target}"} for target in targets]
+        return _direct(f"{entry}{targets[0]}", actions)
+    actions[f"c{k}"] = [{"stage": f"{entry}{target}"} for target in targets]
     return {"action": f"c{k}", "index": 0}
 
 
@@ -419,8 +424,9 @@ def build_nodes(
     chapter_back: Sequence[int | None] | None = None,
     chapter_audio: Sequence[str | None] | None = None,
     card_role: str | None = None,
+    menu: bool = True,
 ) -> dict:
-    """Chapter-menu `nodes.json`, mirroring Telmi-Sync's own audio-list generator.
+    """`nodes.json`: a chapter menu for a story read as a book, its scenes alone for one that branches.
 
     `m<k>` is a menu card naming chapter k, `s<k>` the chapter audio.
     `ok` on the last chapter is null: the published packs use null, not a
@@ -466,6 +472,18 @@ def build_nodes(
     behind it, and leaves it out of its chapter book, so the gauge and the chapter menu
     hold the story's parts rather than twice as many entries. A Telmi pack has no use for
     a role and gets none.
+
+    `menu` is False for a story whose parts lead into each other by choice rather than in
+    order. Neither reference for that shape carries a chapter menu: Telmi's own interactive
+    story holds 416 scenes with no `m` action, its `startAction` naming an action that opens
+    the first of them, and its Back button walking a chain of `backStage` screens; the
+    `melange` sample in Telmi-Sync's source holds six scenes whose every `home` names the
+    stage it stands on. A branching story written as a book gets the other shape: a menu of
+    one entry per part, mixing the questions a choice asks with the chapters it announces,
+    pressing its player through a card before each part. `menu=False` writes the shape those
+    packs use — no `m` action, no `m<k>` card, `ok` naming `s<k>` — and names `home` after the
+    stage it stands on, which this tool's launcher reads as no home at all: Back stays the
+    player's own way out, as the store stories leave it.
     """
     if not chapter_names:
         raise StoryError("no chapters to build a story from")
@@ -513,7 +531,10 @@ def build_nodes(
     chosen = {target for targets in chapter_next if targets and len(targets) > 1 for target in targets}
 
     stages: dict[str, dict] = {}
-    actions: dict[str, list[dict]] = {"m": [{"stage": f"m{k}"} for k in visible]}
+    # A branching story names the scene a move reaches; a story read as a book names the card
+    # its chapter is announced on.
+    entry = "m" if menu else "s"
+    actions: dict[str, list[dict]] = {"m": [{"stage": f"m{k}"} for k in visible]} if menu else {}
 
     for k in range(len(chapter_names)):
         if chapter_hidden[k]:
@@ -522,7 +543,11 @@ def build_nodes(
                 "image": chapter_images[k],
                 "audio": chapter_audio[k],
                 "ok": {"action": f"s{lead}", "index": 0} if lead is not None else None,
-                "home": {"action": "m", "index": menu_at[lead]} if lead is not None else None,
+                "home": (
+                    {"action": "m", "index": menu_at[lead]} if menu else {"action": f"s{lead}", "index": 0}
+                )
+                if lead is not None
+                else None,
                 "control": {"ok": True, "home": True, "autoplay": False},
             }
             if chapter_items[k]:
@@ -532,22 +557,27 @@ def build_nodes(
             stages[f"s{k}"] = stage
             actions[f"s{k}"] = [{"stage": f"s{k}"}]
             continue
-        card: dict = {
-            "image": f"m{k}.png",
-            "audio": card_audio[k],
-            "ok": {"action": f"s{k}", "index": 0},
-            "home": None,
-            "control": {"ok": True, "home": True, "autoplay": card_autoplay[k] and k not in chosen},
-        }
-        if card_role is not None:
-            card["role"] = card_role
-        stages[f"m{k}"] = card
+        if menu:
+            card: dict = {
+                "image": f"m{k}.png",
+                "audio": card_audio[k],
+                "ok": {"action": f"s{k}", "index": 0},
+                "home": None,
+                "control": {"ok": True, "home": True, "autoplay": card_autoplay[k] and k not in chosen},
+            }
+            if card_role is not None:
+                card["role"] = card_role
+            stages[f"m{k}"] = card
         back = chapter_back[k]
         stage = {
             "image": chapter_images[k],
             "audio": chapter_audio[k],
-            "ok": _next_move(k, chapter_next[k], len(chapter_names), actions),
-            "home": {"action": f"s{back}", "index": 0} if back is not None else {"action": "m", "index": menu_at[k]},
+            "ok": _next_move(k, chapter_next[k], len(chapter_names), actions, entry),
+            "home": (
+                {"action": f"s{back}", "index": 0}
+                if back is not None
+                else ({"action": "m", "index": menu_at[k]} if menu else {"action": f"s{k}", "index": 0})
+            ),
             "control": {"ok": not chapter_autoplay[k], "home": True, "autoplay": chapter_autoplay[k]},
         }
         if chapter_items[k]:
@@ -558,7 +588,7 @@ def build_nodes(
         actions[f"s{k}"] = [{"stage": f"s{k}"}]
 
     nodes: dict = {
-        "startAction": {"action": "m", "index": 0},
+        "startAction": {"action": "m" if menu else f"s{visible[0]}", "index": 0},
         "stages": stages,
         "actions": actions,
     }
@@ -567,11 +597,12 @@ def build_nodes(
     return nodes
 
 
-def build_notes(book: Book) -> dict:
+def build_notes(book: Book, menu: bool = True) -> dict:
     """`notes.json`: the chapter titles, in the slots Telmi-Sync's Studio reads."""
     notes: dict[str, dict] = {}
     for k, chapter in enumerate(book.chapters):
-        notes[f"m{k}"] = {"title": f"m{k}", "notes": chapter.title}
+        if menu:
+            notes[f"m{k}"] = {"title": f"m{k}", "notes": chapter.title}
         notes[f"s{k}"] = {"title": chapter.title, "notes": ""}
     return notes
 
@@ -803,10 +834,20 @@ def build_story(
     pauses = pause_points(book.chapters, cut, announce.pause_after if autoplay and announce else "chapter")
     pauses = [stop and k in card_at for stop, k in zip(pauses, range(count))]
 
+    # A part several parts lead to is a choice, and a story of choices has no chapter order to
+    # announce: its published form is the scenes themselves, each leading onto the next.
+    choices = sum(1 for chapter in book.chapters if chapter.next and len(chapter.next) > 1)
+    menu = choices == 0
+    if not menu:
+        log.info(
+            "the story branches at %d part(s): its parts lead straight onto each other, with no chapter menu",
+            choices,
+        )
+
     chapter_card_audio = [chapter.card_audio for chapter in book.chapters]
     cards = [None] * count
     spoken = 0
-    if announce is not None and announce.mode != "off":
+    if announce is not None and announce.mode != "off" and menu:
         # A story pack that speaks on its own cards brought that sound in with it. The
         # card keeps it, and only the cards it left silent get one made here.
         for k, sound in enumerate(chapter_card_audio):
@@ -1047,13 +1088,19 @@ def build_story(
         [chapter.back for chapter in book.chapters],
         scene_audio,
         card_role="title" if player in FLAM_PLAYERS else None,
+        menu=menu,
     )
     # Counted from the graph rather than from `pauses`: a card several branches begin on
     # waits for OK whatever it carries, so that the wheel can be scrolled onto it.
+    entry = "m" if menu else "s"
     waiting = sum(
-        1 for name, stage in nodes["stages"].items() if name.startswith("m") and not stage["control"]["autoplay"]
+        1 for name, stage in nodes["stages"].items() if name.startswith(entry) and not stage["control"]["autoplay"]
     )
-    log.info("the story stops after %s of the %d part(s)", f"{waiting} card(s)" if waiting else "nothing", count)
+    log.info(
+        "the story stops after %s of the %d part(s)",
+        f"{waiting} {'card(s)' if menu else 'part(s)'}" if waiting else "nothing",
+        count,
+    )
     (out_dir / "nodes.json").write_text(
         json.dumps(nodes, ensure_ascii=False, indent=2) + "\n", encoding="utf-8",
     )
@@ -1065,7 +1112,7 @@ def build_story(
         )
         _write_inventory_images(book.inventory, out_dir)
     (out_dir / "notes.json").write_text(
-        json.dumps(build_notes(book), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        json.dumps(build_notes(book, menu), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
     # No story teller reads these. They are the pack's own words, kept beside the

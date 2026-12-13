@@ -140,9 +140,24 @@ def _drawn_cards(nodes: dict) -> bool:
     `m0`. A story drawn in Telmi Sync Studio's editor has actions of its own instead,
     and its stages carry the illustrations they play with, named after the stage:
     `s3.png` for the stage `s3`.
+
+    A branching story this tool wrote has no menu to name, so it is told apart the same
+    way: its stage `s0` shows the card picture `m0.png`, which only a converter names
+    after a card that is not there.
     """
     actions = nodes.get("actions")
-    return isinstance(actions, dict) and _MENU_ACTION in actions
+    if isinstance(actions, dict) and _MENU_ACTION in actions:
+        return True
+    stages = nodes.get("stages")
+    if not isinstance(stages, dict):
+        return False
+    return any(
+        _STAGE_NAME.match(key)
+        and isinstance(stage, dict)
+        and isinstance(stage.get("image"), str)
+        and Path(stage["image"]).stem == f"m{key[1:]}"
+        for key, stage in stages.items()
+    )
 
 
 def _stage_autoplay(stage: dict) -> bool:

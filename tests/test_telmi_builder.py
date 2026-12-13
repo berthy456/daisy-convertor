@@ -204,6 +204,118 @@ def test_a_chapter_running_on_leads_to_the_next_card_not_the_part_after_it() -> 
     assert validate_nodes(nodes) == []
 
 
+BRANCH = dict(chapter_next=[(1,), (0, 2), ()])
+
+
+def test_a_story_that_branches_writes_no_chapter_menu() -> None:
+    """Neither published interactive pack holds a chapter menu: their stages are the
+    scenes, and `startAction` is named after the first of them."""
+    nodes = build_nodes(SAMPLE, menu=False)
+
+    assert "m" not in nodes["actions"]
+    assert not any(name.startswith("m") for name in nodes["stages"])
+    assert nodes["startAction"] == {"action": "s0", "index": 0}
+    assert validate_nodes(nodes) == []
+
+
+def test_a_branching_story_leads_onto_the_scene_a_choice_reaches() -> None:
+    """A choice names the parts themselves, not a card the player presses through to
+    reach the part it was scrolled onto."""
+    nodes = build_nodes(SAMPLE, **BRANCH, menu=False)
+
+    assert nodes["stages"]["s1"]["ok"] == {"action": "c1", "index": 0}
+    assert nodes["actions"]["c1"] == [{"stage": "s0"}, {"stage": "s2"}]
+    assert nodes["stages"]["s0"]["ok"] == {"action": "s1", "index": 0}
+    assert nodes["stages"]["s2"]["ok"] is None
+    assert validate_nodes(nodes) == []
+
+
+def test_a_branching_story_hands_the_back_button_to_the_player() -> None:
+    """A published stage names its Back button after itself, which is how it leaves the
+    Back button to the player's own way out of the story rather than onto a menu."""
+    nodes = build_nodes(SAMPLE, menu=False)
+
+    assert [nodes["stages"][f"s{k}"]["home"] for k in range(3)] == [
+        {"action": f"s{k}", "index": 0} for k in range(3)
+    ]
+
+
+def test_a_branching_story_carries_no_announcement_stage() -> None:
+    """With no card there is nothing to announce a part with: the card audio it was
+    given has no stage to play on."""
+    nodes = build_nodes(SAMPLE, [f"c{k}.mp3" for k in range(3)], card_role="title", menu=False)
+
+    assert all("role" not in stage for stage in nodes["stages"].values())
+    assert all(stage["audio"] is None or stage["audio"].startswith("s") for stage in nodes["stages"].values())
+
+
+def test_a_branching_story_names_no_card_in_its_notes() -> None:
+    book = make_book(
+        chapters=(
+            Chapter("Un", (AudioSegment(Path("a.mp3")),), next=(1,)),
+            Chapter("Deux", (AudioSegment(Path("b.mp3")),), next=(0,)),
+        )
+    )
+    notes = build_notes(book, menu=False)
+
+    assert sorted(notes) == ["s0", "s1"]
+    assert notes["s0"]["title"] == "Un"
+
+
+def test_a_branching_story_is_written_as_its_scenes(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, images
+
+    rendered: list[str] = []
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: rendered.append(dest.name) or "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: rendered.append(dest.name) or "silence")
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: True)
+
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), next=(1,)),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), next=(0, 2)),
+                Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), next=()),
+            )
+        ),
+        out,
+        Announce(mode="chapter"),
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert "m" not in nodes["actions"]
+    assert nodes["startAction"] == {"action": "s0", "index": 0}
+    assert nodes["stages"]["s1"]["ok"] == {"action": "c1", "index": 0}
+    # No card to speak a chapter over: the announcement audio is never made.
+    assert "c0.mp3" not in rendered
+    assert validate_nodes(nodes) == []
+
+
+def test_a_story_that_runs_in_order_keeps_its_chapter_menu(tmp_path, monkeypatch) -> None:
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: True)
+
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),)),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),)),
+            )
+        ),
+        out,
+        Announce(mode="chapter"),
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert nodes["actions"]["m"] == [{"stage": "m0"}, {"stage": "m1"}]
+    assert nodes["startAction"] == {"action": "m", "index": 0}
+
+
 def test_a_hidden_part_is_spoken_but_never_lettered_on_a_card(tmp_path, monkeypatch) -> None:
     from daisy2telmi import audio, images
     from daisy2telmi.extractor import AudioSegment

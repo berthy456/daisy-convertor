@@ -743,8 +743,9 @@ def test_a_story_the_store_sold_is_rewritten_as_a_pack_of_our_own(tmp_path: Path
     assert not any(name.endswith(".lsf") for name in names), "the store's own scripts do not travel"
     chapters = range(len(flam_store_story.CHAPTERS))
     assert all(f"sounds/s{n}.mp3" in names for n in chapters), "each chapter plays its own sound"
-    assert all(f"img/m{n}.lif" in names for n in chapters), "each card carries a picture"
-    assert "sounds/c0.mp3" in names, "the chapter title the store spoke is kept as the card's own"
+    assert all(f"img/s{n}.lif" in names for n in chapters if n != 1), "each part carries its own picture"
+    assert "img/m1.lif" in names, "the part that brought no picture of its own keeps a card picture"
+    assert not any(name.startswith("sounds/c") for name in names), "no card speaks a chapter title"
     assert "sounds/title.mp3" in names and "img/title.lif" in names
 
 
@@ -757,13 +758,13 @@ def test_the_rewritten_story_reads_back_as_a_story_of_its_own(tmp_path: Path) ->
 
     assert book.title == flam_store_story.TITLE
     assert [chapter.title for chapter in book.chapters] == list(flam_store_story.CHAPTERS)
-    assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
-        "c0.mp3",
-        None,
-        "c2.mp3",
-        "c3.mp3",
-        "c4.mp3",
-    ], "each chapter card keeps the title the store spoke for it"
+    parts = range(len(book.chapters))
+    assert [chapter.segments[0].src.name for chapter in book.chapters] == [f"s{n}.mp3" for n in parts], (
+        "each part still plays its own sound"
+    )
+    assert [chapter.card_audio for chapter in book.chapters] == [None] * len(book.chapters), (
+        "the story branches, so it is read as its parts with no chapter card in front of them"
+    )
     assert book.chapters[1].next == (2, 3), "the wheel the store drew is still a choice"
     assert book.chapters[3].items[0].type == 2, "the item the store handed over is still granted"
     assert book.inventory[0].name == flam_store_story.ITEM_TITLE

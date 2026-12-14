@@ -443,6 +443,7 @@ def build_nodes(
     menu_parts: Sequence[bool] | None = None,
     chapter_gates: Sequence[Sequence[dict]] | None = None,
     menu_back: bool = False,
+    chapter_order: Sequence[int | None] | None = None,
 ) -> dict:
     """`nodes.json`: a chapter menu for a story read as a book, its scenes alone for one that branches.
 
@@ -521,6 +522,11 @@ def build_nodes(
     in the list, so the wheel holds the chapters the player has already come to and none of the
     ones after them. HOME lands on the chapter the counter names, and the wheel is scrolled from
     there. A book cut off a DAISY or a text keeps its chapter card under HOME.
+
+    `chapter_order` is the number the story's own book gives each chapter, where it numbers
+    them. The Flam's chapter view walks those numbers 1..n and takes the chapter carrying each,
+    so a numbered story gets its menu in that order and not in the order its graph happens to be
+    walked in.
     """
     if not chapter_names:
         raise StoryError("no chapters to build a story from")
@@ -551,6 +557,12 @@ def build_nodes(
     play = [k for k, hidden in enumerate(chapter_hidden) if not hidden]
     listed = [True] * len(chapter_names) if menu_parts is None else list(menu_parts)
     cards = [k for k in play if menu and listed[k]]
+    if chapter_order is not None and all(
+        isinstance(chapter_order[k], int) for k in cards
+    ):
+        # The story's own book lists its chapters by the number each one carries, which is
+        # not the order its story reaches them in.
+        cards = sorted(cards, key=lambda k: (chapter_order[k], k))
     menu_at = {k: at for at, k in enumerate(cards)}
     menu = bool(cards)
     # The counter the chapter list under HOME reads: a hidden amount each chapter sets to its own
@@ -671,7 +683,11 @@ def build_nodes(
     # left with nothing leading to them.
     opening = menu and play[0] in menu_at
     nodes: dict = {
-        "startAction": {"action": "m", "index": 0} if opening else {"action": f"s{play[0]}", "index": 0},
+        "startAction": (
+            {"action": "m", "index": menu_at[play[0]]}
+            if opening
+            else {"action": f"s{play[0]}", "index": 0}
+        ),
         "stages": stages,
         "actions": actions,
     }
@@ -895,6 +911,8 @@ def build_story(
     named = any(chapter.listed for chapter in book.chapters)
     listed = [chapter.listed for chapter in book.chapters] if named else [True] * count
     shown = [k for k, chapter in enumerate(book.chapters) if not chapter.hidden and listed[k]]
+    if all(book.chapters[k].listed_at is not None for k in shown):
+        shown = sorted(shown, key=lambda k: (book.chapters[k].listed_at, k))
     card_at = {k: at for at, k in enumerate(shown)}
     numbers = [(card_at[k] + 1, len(shown)) if k in card_at else (k + 1, count) for k in range(count)]
     modes = set()
@@ -1202,6 +1220,7 @@ def build_story(
         # own chapter book, and the Lunii's archive has no way to say "open this list at the entry
         # the story has reached".
         menu_back=named and player == "telmi",
+        chapter_order=[chapter.listed_at for chapter in book.chapters],
     )
     # Counted from the graph rather than from `pauses`: a card several branches begin on
     # waits for OK whatever it carries, so that the wheel can be scrolled onto it.

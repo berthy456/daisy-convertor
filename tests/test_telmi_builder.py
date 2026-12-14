@@ -442,6 +442,64 @@ def test_each_chapter_marks_its_own_place_in_the_list() -> None:
     assert validate_nodes(nodes) == []
 
 
+def test_the_chapter_list_follows_the_numbers_the_story_gives_its_chapters() -> None:
+    """The Flam's chapter view walks the numbers 1..n and takes the chapter carrying each,
+    so a story whose own path reaches its chapters in another order is still listed the way
+    its book lists them. The story still runs in its own order; only the list moves."""
+    nodes = build_nodes(SAMPLE, menu_back=True, chapter_order=[3, 1, 2])
+
+    assert [entry["stage"] for entry in nodes["actions"]["m"]] == ["m1", "m2", "m0"]
+    assert nodes["startAction"] == {"action": "m", "index": 2}
+    assert nodes["stages"]["s0"]["ok"] == {"action": "m1", "index": 0}, "the story still runs in its own order"
+    assert nodes["stages"]["s1"]["items"] == [{"type": 2, "item": 0, "number": 0}]
+    assert nodes["stages"]["s2"]["items"] == [{"type": 2, "item": 0, "number": 1}]
+    assert nodes["stages"]["s0"]["items"] == [{"type": 2, "item": 0, "number": 2}]
+    assert nodes["actions"]["backChildAction"] == [
+        {"stage": "m1"},
+        {"stage": "m2", "conditions": [{"comparator": 4, "item": 0, "number": 1}]},
+        {"stage": "m0", "conditions": [{"comparator": 4, "item": 0, "number": 2}]},
+    ]
+    assert validate_nodes(nodes) == []
+
+
+def test_a_story_the_player_numbers_is_written_in_the_order_it_numbers_them(tmp_path, monkeypatch) -> None:
+    """Read through `build_story`, where the card pictures and the card sounds are named by
+    the same slots the chapter menu counts them in."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: True)
+
+    out = tmp_path / "story"
+    build_story(
+        make_book(
+            chapters=(
+                Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), listed=True, listed_at=3),
+                Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), listed=True, listed_at=1),
+                Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), listed=True, listed_at=2),
+            )
+        ),
+        out,
+        Announce(mode="chapter"),
+    )
+
+    nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
+    assert [entry["stage"] for entry in nodes["actions"]["m"]] == ["m1", "m2", "m0"]
+    assert nodes["startAction"] == {"action": "m", "index": 2}
+    assert [nodes["stages"][f"s{k}"]["items"][0]["number"] for k in (0, 1, 2)] == [2, 0, 1]
+    assert validate_nodes(nodes) == []
+
+
+def test_a_story_that_numbers_only_some_of_its_chapters_keeps_its_own_order() -> None:
+    """A story that numbers some of its parts says nothing about the rest, so nothing here
+    can say where its book would have put them."""
+    nodes = build_nodes(SAMPLE, chapter_order=[3, None, 1])
+
+    assert [entry["stage"] for entry in nodes["actions"]["m"]] == ["m0", "m1", "m2"]
+    assert validate_nodes(nodes) == []
+
+
 def test_a_story_with_one_chapter_needs_no_way_back_to_it() -> None:
     nodes = build_nodes(SAMPLE, menu_parts=[True, False, False], menu_back=True)
 

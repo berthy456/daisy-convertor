@@ -191,6 +191,11 @@ function nextMove(k, targets, gates, count, actions, entries) {
  * in the list, so the wheel holds the chapters the player has already come to and none of the
  * ones after them. HOME lands on the chapter the counter names, and the wheel is scrolled from
  * there. A book cut off a DAISY or a text keeps its chapter card under HOME.
+ *
+ * `chapterOrder` is the number the story's own book gives each chapter, where it numbers them.
+ * The Flam's chapter view walks those numbers 1..n and takes the chapter carrying each, so a
+ * numbered story gets its menu in that order and not in the order its graph happens to be
+ * walked in.
  */
 export function buildNodes(
   chapterNames,
@@ -210,6 +215,7 @@ export function buildNodes(
   menuParts = null,
   chapterGates = null,
   menuBack = false,
+  chapterOrder = null,
 ) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
@@ -224,6 +230,11 @@ export function buildNodes(
   const visible = chapterNames.map((_, k) => k).filter((k) => !hidden[k]);
   const listed = menuParts ?? chapterNames.map(() => true);
   const held = visible.filter((k) => menu && listed[k]);
+  if (chapterOrder && held.every((k) => Number.isInteger(chapterOrder[k]))) {
+    // The story's own book lists its chapters by the number each one carries, which is not the
+    // order its story reaches them in.
+    held.sort((a, b) => chapterOrder[a] - chapterOrder[b] || a - b);
+  }
   menu = held.length > 0;
   const menuAt = new Map(held.map((k, at) => [k, at]));
   // The counter the chapter list under HOME reads: a hidden amount each chapter sets to its own
@@ -329,7 +340,9 @@ export function buildNodes(
   // nothing leading to them.
   const opening = menu && menuAt.has(visible[0]);
   const nodes = {
-    startAction: opening ? { action: "m", index: 0 } : { action: `s${visible[0]}`, index: 0 },
+    startAction: opening
+      ? { action: "m", index: menuAt.get(visible[0]) }
+      : { action: `s${visible[0]}`, index: 0 },
     stages,
     actions,
   };

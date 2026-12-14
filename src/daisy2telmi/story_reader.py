@@ -61,6 +61,8 @@ class _Part:
     hidden: bool = False
     back: int | None = None
     listed: bool = False
+    # The number the story's own chapter book gives this part, where it numbers them.
+    listed_at: int | None = None
 
 
 @dataclass(frozen=True)
@@ -844,6 +846,7 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
                 card_audio=sounds.get(key),
                 autoplay=_stage_autoplay(stage),
                 listed=key in named,
+                listed_at=stage.get("order") if isinstance(stage.get("order"), int) else None,
             )
         )
     _back_parts(root, parts, stages, _back_stages(order, lands), None, "sounds", "img", drawn)
@@ -915,6 +918,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 hidden=part.hidden,
                 back=part.back,
                 listed=part.listed,
+                listed_at=part.listed_at,
             )
         )
     return Book(

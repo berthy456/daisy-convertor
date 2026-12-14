@@ -782,6 +782,19 @@ def test_the_rewritten_story_reads_back_as_a_story_of_its_own(tmp_path: Path) ->
     assert book.inventory[0].name == flam_store_story.ITEM_TITLE
 
 
+def test_a_store_story_carries_the_numbers_its_own_book_gives_its_chapters(tmp_path: Path) -> None:
+    """The store's chapter view walks the numbers 1..n and takes the chapter carrying each,
+    so a rebuilt pack has to list its chapters by those numbers and not by the order its own
+    walk reaches them in. The screens a chapter runs through carry none."""
+    card = _card(tmp_path)
+    _sold_folder(card)
+
+    with detector.open_pack(flam_device.dump(card, UUID_TEXT, tmp_path / "dumps")) as pack:
+        book = story_reader.read_story(pack)
+
+    assert [chapter.listed_at for chapter in book.chapters] == [1, None, 2, 3, None]
+
+
 def test_a_uuid_that_is_not_a_folder_name_is_refused(tmp_path: Path) -> None:
     card = _card(tmp_path)
     with pytest.raises(flam_device.FlamDeviceError):

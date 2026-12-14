@@ -126,6 +126,10 @@ class Chapter:
     # lists those and none of the screens inside them; a story that says nothing leaves
     # every part unset, and the conversion counts its parts as chapters.
     listed: bool = False
+    # The number the story's own chapter book gives this part, where it numbers them. The
+    # Flam's book walks those numbers in order, so it is not the order its story reaches
+    # its chapters in.
+    listed_at: int | None = None
 
 
 @dataclass(frozen=True)

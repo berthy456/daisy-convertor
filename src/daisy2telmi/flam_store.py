@@ -695,6 +695,11 @@ class _Graph:
             stage["ok"] = self._move(self._callback(screen))
         if kind != _CARD:
             stage["home"] = self.start
+        number = (screen.chapter or {}).get("order")
+        if isinstance(number, int):
+            # The place the store's own chapter book holds this chapter: its view walks the
+            # numbers 1..n and takes the chapter carrying each, not the order its story reaches them.
+            stage["order"] = number
         self.stages[key] = stage
         self.actions[key] = [{"stage": key}]
         if card:

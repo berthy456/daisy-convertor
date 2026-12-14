@@ -237,6 +237,9 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const named = book.chapters.some((chapter) => chapter.listed);
   const listed = named ? book.chapters.map((chapter) => Boolean(chapter.listed)) : book.chapters.map(() => true);
   const shown = book.chapters.map((_, k) => k).filter((k) => !book.chapters[k].hidden && listed[k]);
+  if (shown.every((k) => Number.isInteger(book.chapters[k].listedAt))) {
+    shown.sort((a, b) => book.chapters[a].listedAt - book.chapters[b].listedAt || a - b);
+  }
   const cardAt = new Map(shown.map((k, at) => [k, at]));
   const pauses = pausePoints(book.chapters, cut, autoplay ? options.pauseAfter ?? "chapter" : "chapter").map(
     (stop, k) => stop && cardAt.has(k),
@@ -420,6 +423,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     // own chapter book, and the Lunii's archive has no way to say "open this list at the entry
     // the story has reached".
     named && (options.player ?? "telmi") === "telmi",
+    book.chapters.map((chapter) => chapter.listedAt ?? null),
   );
   const notes = buildNotes(book, menu, listed);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });

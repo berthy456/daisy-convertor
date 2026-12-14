@@ -670,6 +670,9 @@ class Graph {
       stage.ok = this.move(this.callback(screen));
     }
     if (what !== CARD) stage.home = this.start;
+    // The place the store's own chapter book holds this chapter: its view walks the numbers
+    // 1..n and takes the chapter carrying each, not the order its story reaches them in.
+    if (Number.isInteger(screen.chapter?.order)) stage.order = screen.chapter.order;
     this.stages[key] = stage;
     this.actions[key] = [{ stage: key }];
     if (card) {

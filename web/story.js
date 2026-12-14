@@ -816,6 +816,7 @@ function graphStory(reader, graph) {
       cardAudio: sounds.get(key) ?? null,
       autoplay: stageAutoplay(stage),
       listed: named.has(key),
+      listedAt: Number.isInteger(stage.order) ? stage.order : null,
     };
   });
   backParts(reader, parts, stages, backStages(order, land), null, "sounds", "img", drawn);
@@ -890,6 +891,7 @@ export function readStory(entries, level = "chapter") {
       hidden: Boolean(part.hidden),
       back: part.back ?? null,
       listed: Boolean(part.listed),
+      listedAt: Number.isInteger(part.listedAt) ? part.listedAt : null,
     });
   });
   return {

@@ -539,6 +539,16 @@ test("the picture a choice option carries becomes the chapter it offers", () => 
   );
 });
 
+test("the story carries the numbers its own book gives its chapters", () => {
+  const book = extractBook(PACK);
+
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.listedAt ?? null),
+    [1, null, 2, 3, null],
+    "its chapter book walks these numbers, so they are the order its chapters are listed in",
+  );
+});
+
 test("the cover a story names in its own scripts is read whatever it is called", () => {
   const renamed = withScript("main.lua", (lua) => lua.replace('img = "title_card.lif"', 'img = "le-loup.lif"'))
     .filter((entry) => entry.name !== "img/thumbnail.lif")

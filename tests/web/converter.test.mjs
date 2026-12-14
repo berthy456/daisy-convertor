@@ -769,6 +769,64 @@ test("the chapter list under home holds the chapters the story reached", () => {
   ]);
 });
 
+test("the chapter list follows the numbers the story gives its chapters", () => {
+  const nodes = buildNodes(
+    PARTS,
+    [],
+    [],
+    false,
+    [],
+    null,
+    null,
+    null,
+    true,
+    null,
+    null,
+    null,
+    null,
+    true,
+    null,
+    null,
+    true,
+    [3, 1, 2],
+  );
+  assert.deepEqual(nodes.actions.m, [{ stage: "m1" }, { stage: "m2" }, { stage: "m0" }]);
+  assert.deepEqual(nodes.startAction, { action: "m", index: 2 });
+  assert.deepEqual(nodes.stages.s0.ok, { action: "m1", index: 0 }, "the story still runs in its own order");
+  assert.deepEqual(nodes.stages.s0.items, [{ type: 2, item: 0, number: 2 }]);
+  assert.deepEqual(nodes.stages.s1.items, [{ type: 2, item: 0, number: 0 }]);
+  assert.deepEqual(nodes.stages.s2.items, [{ type: 2, item: 0, number: 1 }]);
+  assert.deepEqual(nodes.actions.backChildAction, [
+    { stage: "m1" },
+    { stage: "m2", conditions: [{ comparator: 4, item: 0, number: 1 }] },
+    { stage: "m0", conditions: [{ comparator: 4, item: 0, number: 2 }] },
+  ]);
+});
+
+test("a story that numbers only some of its chapters keeps its own order", () => {
+  const nodes = buildNodes(
+    PARTS,
+    [],
+    [],
+    false,
+    [],
+    null,
+    null,
+    null,
+    true,
+    null,
+    null,
+    null,
+    null,
+    true,
+    null,
+    null,
+    false,
+    [3, null, 1],
+  );
+  assert.deepEqual(nodes.actions.m, [{ stage: "m0" }, { stage: "m1" }, { stage: "m2" }]);
+});
+
 test("each chapter marks its own place in the list", () => {
   const nodes = held([true, false, true], null, true);
   assert.deepEqual(nodes.inventory.at(-1), { name: "progression", initialNumber: 0, maxNumber: 9999, display: 2 });

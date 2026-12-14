@@ -373,12 +373,13 @@ def test_a_branching_story_asks_for_no_card_picture(tmp_path, monkeypatch) -> No
 
 def test_the_menu_holds_only_the_parts_the_story_lists() -> None:
     """A story the store sold numbers its chapters on the card it announces each one on,
-    and its own list holds those and none of the screens a chapter runs through."""
+    and its own list holds those and none of the screens a chapter runs through. HOME from
+    such a screen lands on the card of the chapter it runs through."""
     nodes = build_nodes(SAMPLE, menu_parts=[True, False, True])
 
     assert nodes["actions"]["m"] == [{"stage": "m0"}, {"stage": "m2"}]
     assert sorted(name for name in nodes["stages"] if name.startswith("m")) == ["m0", "m2"]
-    assert nodes["stages"]["s1"]["home"] == {"action": "s1", "index": 0}
+    assert nodes["stages"]["s1"]["home"] == {"action": "m", "index": 0}
     assert validate_nodes(nodes) == []
 
 
@@ -392,54 +393,51 @@ def test_a_listed_chapter_holds_the_slot_the_menu_counts() -> None:
     assert validate_nodes(nodes) == []
 
 
-def test_home_walks_the_story_to_its_own_chapter_list() -> None:
-    """The interactive packs the store sold leave HOME to the player's own way out: every
-    scene names one silent scene, whose OK press opens the chapter list. A story rebuilt
-    off a store card follows the same chain, so HOME no longer replays the part it was
-    pressed on."""
+def test_home_lands_on_the_chapter_card_and_leaves_from_it() -> None:
+    """HOME from a part lands on the card of its chapter, as the published packs write it, and
+    HOME from that card names the silent scene that ends the story. A card whose HOME led back
+    onto itself is what the player felt as a frozen Back button: every press replayed the same
+    screen."""
     nodes = build_nodes(SAMPLE, menu_parts=[True, False, True], menu_back=True)
 
-    assert nodes["stages"]["s0"]["home"] == {"action": "backAction", "index": 0}
-    assert nodes["stages"]["s1"]["home"] == {"action": "backAction", "index": 0}
+    assert nodes["stages"]["s0"]["home"] == {"action": "m", "index": 0}
+    assert nodes["stages"]["s1"]["home"] == {"action": "m", "index": 0}
+    assert nodes["stages"]["s2"]["home"] == {"action": "m", "index": 1}
     assert nodes["stages"]["m0"]["home"] == {"action": "backAction", "index": 0}
     assert nodes["actions"]["backAction"] == [{"stage": "backStage"}]
     assert nodes["stages"]["backStage"] == {
         "image": None,
         "audio": None,
-        "ok": {"action": "backChildAction", "indexItem": 0},
+        "ok": {"action": "backChildAction", "index": 0},
         "home": {"action": "backAction", "index": 0},
         "control": {"ok": True, "home": False, "autoplay": True},
     }
     assert validate_nodes(nodes) == []
 
 
-def test_the_chapter_list_under_home_holds_the_chapters_the_story_reached() -> None:
-    """A chapter's entry passes once the story has come to it, and the first entry stays
-    open: a list whose every entry fails restarts the story from the beginning."""
+def test_a_second_home_leaves_the_story() -> None:
+    """An action with no entry is the published packs' own way out, and `backChildAction` is
+    left empty for exactly that: the player is back at the story list, not on a chapter."""
     nodes = build_nodes(SAMPLE, menu_parts=[True, False, True], menu_back=True)
 
-    assert nodes["actions"]["backChildAction"] == [
-        {"stage": "m0"},
-        {"stage": "m2", "conditions": [{"comparator": 4, "item": 0, "number": 1}]},
-    ]
+    assert nodes["actions"]["backChildAction"] == []
     assert validate_nodes(nodes) == []
 
 
-def test_each_chapter_marks_its_own_place_in_the_list() -> None:
-    """The counter the list reads is set to the chapter's slot in it, the same hidden
-    counter the published interactive packs keep under the same name."""
-    nodes = build_nodes(SAMPLE, menu_parts=[True, False, True], menu_back=True)
-
-    assert nodes["inventory"][-1] == {
-        "name": "progression",
-        "initialNumber": 0,
-        "maxNumber": 9999,
-        "display": 2,
-    }
-    assert nodes["stages"]["s0"]["items"] == [{"type": 2, "item": 0, "number": 0}]
-    assert nodes["stages"]["s2"]["items"] == [{"type": 2, "item": 0, "number": 1}]
-    assert "items" not in nodes["stages"]["s1"]
-    assert validate_nodes(nodes) == []
+def test_no_home_lands_on_the_part_it_was_pressed_on() -> None:
+    """A part whose HOME names the part itself answers every press by replaying that part, and
+    the player has no way out of the story. HOME leads to a card instead, in either menu."""
+    for nodes in (
+        build_nodes(SAMPLE, menu_parts=[True, False, True], menu_back=True),
+        build_nodes(SAMPLE, menu_parts=[True, False, True]),
+    ):
+        for name, stage in nodes["stages"].items():
+            home = stage["home"]
+            # `backStage` names itself in the published packs too, and its control closes HOME.
+            if home is None or name == "backStage":
+                continue
+            landed = nodes["actions"][home["action"]][home["index"]]["stage"]
+            assert landed != name, f"{name}'s HOME lands on {landed}"
 
 
 def test_the_chapter_list_follows_the_numbers_the_story_gives_its_chapters() -> None:
@@ -451,14 +449,7 @@ def test_the_chapter_list_follows_the_numbers_the_story_gives_its_chapters() -> 
     assert [entry["stage"] for entry in nodes["actions"]["m"]] == ["m1", "m2", "m0"]
     assert nodes["startAction"] == {"action": "m", "index": 2}
     assert nodes["stages"]["s0"]["ok"] == {"action": "m1", "index": 0}, "the story still runs in its own order"
-    assert nodes["stages"]["s1"]["items"] == [{"type": 2, "item": 0, "number": 0}]
-    assert nodes["stages"]["s2"]["items"] == [{"type": 2, "item": 0, "number": 1}]
-    assert nodes["stages"]["s0"]["items"] == [{"type": 2, "item": 0, "number": 2}]
-    assert nodes["actions"]["backChildAction"] == [
-        {"stage": "m1"},
-        {"stage": "m2", "conditions": [{"comparator": 4, "item": 0, "number": 1}]},
-        {"stage": "m0", "conditions": [{"comparator": 4, "item": 0, "number": 2}]},
-    ]
+    assert nodes["stages"]["s0"]["home"] == {"action": "m", "index": 2}, "and HOME lands on its own slot"
     assert validate_nodes(nodes) == []
 
 
@@ -487,7 +478,7 @@ def test_a_story_the_player_numbers_is_written_in_the_order_it_numbers_them(tmp_
     nodes = json.loads((out / "nodes.json").read_text(encoding="utf-8"))
     assert [entry["stage"] for entry in nodes["actions"]["m"]] == ["m1", "m2", "m0"]
     assert nodes["startAction"] == {"action": "m", "index": 2}
-    assert [nodes["stages"][f"s{k}"]["items"][0]["number"] for k in (0, 1, 2)] == [2, 0, 1]
+    assert [nodes["stages"][f"s{k}"]["home"]["index"] for k in (0, 1, 2)] == [2, 0, 1]
     assert validate_nodes(nodes) == []
 
 
@@ -504,8 +495,8 @@ def test_a_story_with_one_chapter_needs_no_way_back_to_it() -> None:
     nodes = build_nodes(SAMPLE, menu_parts=[True, False, False], menu_back=True)
 
     assert "backAction" not in nodes["actions"]
-    assert "progression" not in [item["name"] for item in nodes.get("inventory", [])]
     assert nodes["stages"]["s0"]["home"] == {"action": "m", "index": 0}
+    assert nodes["stages"]["m0"]["home"] is None
     assert validate_nodes(nodes) == []
 
 
@@ -513,7 +504,7 @@ def test_a_story_the_player_never_lists_keeps_its_own_back() -> None:
     nodes = build_nodes(SAMPLE, menu_parts=[True, False, True])
 
     assert "backAction" not in nodes["actions"]
-    assert "progression" not in [item["name"] for item in nodes.get("inventory", [])]
+    assert nodes["stages"]["m0"]["home"] is None
     assert validate_nodes(nodes) == []
 
 

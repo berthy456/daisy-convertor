@@ -651,12 +651,9 @@ test("the inventory and its icons are written back into the story", async () => 
   const again = await buildStoryZip(inventoryStory(story), silent);
   const nodes = nodesOf(again);
 
-  assert.deepEqual(nodes.inventory, [
-    ...INVENTORY,
-    { name: "progression", initialNumber: 0, maxNumber: 9999, display: 2 },
-  ]);
-  assert.deepEqual(nodes.stages.s0.items, [{ type: 1, item: 0, number: 2 }, { type: 2, item: 2, number: 0 }]);
-  assert.deepEqual(nodes.stages.s1.items, [{ type: 3, item: 1, assignItem: 0 }, { type: 2, item: 2, number: 1 }]);
+  assert.deepEqual(nodes.inventory, INVENTORY);
+  assert.deepEqual(nodes.stages.s0.items, [{ type: 1, item: 0, number: 2 }]);
+  assert.deepEqual(nodes.stages.s1.items, [{ type: 3, item: 1, assignItem: 0 }]);
   assert.equal(nodes.stages.s1.inventoryReset, true);
   assert.equal(nodes.stages.s0.inventoryReset, undefined);
 
@@ -740,33 +737,42 @@ test("the menu holds only the parts the story lists", () => {
       .sort(),
     ["m0", "m2"],
   );
-  assert.deepEqual(nodes.stages.s1.home, { action: "s1", index: 0 }, "a part the story's list does not hold leaves Back to the player");
+  assert.deepEqual(nodes.stages.s1.home, { action: "m", index: 0 }, "a screen a chapter runs through goes back to that chapter's card");
 });
 
 test("a listed chapter holds the slot the menu counts", () => {
   assert.deepEqual(held([true, false, true]).stages.s2.home, { action: "m", index: 1 }, "the slots are counted over the cards the menu holds");
 });
 
-test("home walks the story to its own chapter list", () => {
+test("home lands on the chapter card and leaves from it", () => {
   const nodes = held([true, false, true], null, true);
-  assert.deepEqual(nodes.stages.s0.home, { action: "backAction", index: 0 });
-  assert.deepEqual(nodes.stages.s1.home, { action: "backAction", index: 0 });
+  assert.deepEqual(nodes.stages.s0.home, { action: "m", index: 0 });
+  assert.deepEqual(nodes.stages.s1.home, { action: "m", index: 0 });
+  assert.deepEqual(nodes.stages.s2.home, { action: "m", index: 1 });
   assert.deepEqual(nodes.stages.m0.home, { action: "backAction", index: 0 });
   assert.deepEqual(nodes.actions.backAction, [{ stage: "backStage" }]);
   assert.deepEqual(nodes.stages.backStage, {
     image: null,
     audio: null,
-    ok: { action: "backChildAction", indexItem: 0 },
+    ok: { action: "backChildAction", index: 0 },
     home: { action: "backAction", index: 0 },
     control: { ok: true, home: false, autoplay: true },
   });
 });
 
-test("the chapter list under home holds the chapters the story reached", () => {
-  assert.deepEqual(held([true, false, true], null, true).actions.backChildAction, [
-    { stage: "m0" },
-    { stage: "m2", conditions: [{ comparator: 4, item: 0, number: 1 }] },
-  ]);
+test("a second home leaves the story", () => {
+  assert.deepEqual(held([true, false, true], null, true).actions.backChildAction, []);
+});
+
+test("no home lands on the part it was pressed on", () => {
+  for (const nodes of [held([true, false, true], null, true), held([true, false, true], null, false)]) {
+    for (const [name, stage] of Object.entries(nodes.stages)) {
+      // backStage names itself in the published packs too, and its control closes home.
+      if (!stage.home || name === "backStage") continue;
+      const landed = nodes.actions[stage.home.action][stage.home.index].stage;
+      assert.notEqual(landed, name, `${name}'s home lands on ${landed}`);
+    }
+  }
 });
 
 test("the chapter list follows the numbers the story gives its chapters", () => {
@@ -793,14 +799,7 @@ test("the chapter list follows the numbers the story gives its chapters", () => 
   assert.deepEqual(nodes.actions.m, [{ stage: "m1" }, { stage: "m2" }, { stage: "m0" }]);
   assert.deepEqual(nodes.startAction, { action: "m", index: 2 });
   assert.deepEqual(nodes.stages.s0.ok, { action: "m1", index: 0 }, "the story still runs in its own order");
-  assert.deepEqual(nodes.stages.s0.items, [{ type: 2, item: 0, number: 2 }]);
-  assert.deepEqual(nodes.stages.s1.items, [{ type: 2, item: 0, number: 0 }]);
-  assert.deepEqual(nodes.stages.s2.items, [{ type: 2, item: 0, number: 1 }]);
-  assert.deepEqual(nodes.actions.backChildAction, [
-    { stage: "m1" },
-    { stage: "m2", conditions: [{ comparator: 4, item: 0, number: 1 }] },
-    { stage: "m0", conditions: [{ comparator: 4, item: 0, number: 2 }] },
-  ]);
+  assert.deepEqual(nodes.stages.s0.home, { action: "m", index: 2 }, "and home lands on its own slot");
 });
 
 test("a story that numbers only some of its chapters keeps its own order", () => {
@@ -827,25 +826,17 @@ test("a story that numbers only some of its chapters keeps its own order", () =>
   assert.deepEqual(nodes.actions.m, [{ stage: "m0" }, { stage: "m1" }, { stage: "m2" }]);
 });
 
-test("each chapter marks its own place in the list", () => {
-  const nodes = held([true, false, true], null, true);
-  assert.deepEqual(nodes.inventory.at(-1), { name: "progression", initialNumber: 0, maxNumber: 9999, display: 2 });
-  assert.deepEqual(nodes.stages.s0.items, [{ type: 2, item: 0, number: 0 }]);
-  assert.deepEqual(nodes.stages.s2.items, [{ type: 2, item: 0, number: 1 }]);
-  assert.equal(nodes.stages.s1.items, undefined, "a part the list does not hold marks nothing");
-});
-
 test("a story with one chapter needs no way back to it", () => {
   const nodes = held([true, false, false], null, true);
   assert.equal(nodes.actions.backAction, undefined);
-  assert.equal((nodes.inventory ?? []).some((item) => item.name === "progression"), false);
   assert.deepEqual(nodes.stages.s0.home, { action: "m", index: 0 });
+  assert.equal(nodes.stages.m0.home, null);
 });
 
 test("a story the player never lists keeps its own back", () => {
   const nodes = held([true, false, true], null, false);
   assert.equal(nodes.actions.backAction, undefined);
-  assert.equal((nodes.inventory ?? []).some((item) => item.name === "progression"), false);
+  assert.equal(nodes.stages.m0.home, null);
 });
 
 test("a story whose list starts later opens on its first part", () => {

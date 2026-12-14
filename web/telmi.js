@@ -184,13 +184,14 @@ function nextMove(k, targets, gates, count, actions, entries) {
  * the list holds names that part directly, so the player is not pressed through a card the
  * story never showed.
  *
- * `menuBack` puts that list under HOME instead of the part HOME was pressed on. The
- * interactive packs the store sells leave HOME to the player's own way out: every scene names
- * one `backAction`, which leads to a silent scene whose OK press opens `backChildAction` — a
- * wheel of the chapters, each waiting for a hidden counter every chapter sets to its own place
- * in the list, so the wheel holds the chapters the player has already come to and none of the
- * ones after them. HOME lands on the chapter the counter names, and the wheel is scrolled from
- * there. A book cut off a DAISY or a text keeps its chapter card under HOME.
+ * `menuBack` puts the published packs' own way out under HOME from a chapter's card: the card
+ * names one `backAction`, which leads to a silent scene whose OK press opens `backChildAction`.
+ * That action is left empty, as the reference pack leaves it — Telmi reads an action with no
+ * entry as "leave the story" — so a second HOME closes the story instead of landing back on the
+ * card the player is standing on. HOME from a part lands on the card of the chapter it belongs
+ * to whatever `menuBack` says: the reference's `s<n>.home` names `m` at that chapter's slot. A
+ * part is never left naming the stage it stands on, which the card answers by replaying the
+ * same part under every press.
  *
  * `chapterOrder` is the number the story's own book gives each chapter, where it numbers them.
  * The Flam's chapter view walks those numbers 1..n and takes the chapter carrying each, so a
@@ -237,22 +238,19 @@ export function buildNodes(
   }
   menu = held.length > 0;
   const menuAt = new Map(held.map((k, at) => [k, at]));
-  // The counter the chapter list under HOME reads: a hidden amount each chapter sets to its own
-  // place in that list, so a chapter's entry passes once the story has come to it. The published
-  // interactive packs keep the same counter, hidden the same way, under the same name.
-  const progress = menuBack && held.length > 1 ? inventory.length : -1;
   const following = new Map(visible.map((k, at) => [k, at + 1 < visible.length ? visible[at + 1] : null]));
   const entries = chapterNames.map((_, k) => (menuAt.has(k) ? "m" : "s"));
   const stages = {};
   const actions = menu ? { m: held.map((k) => ({ stage: `m${k}` })) } : {};
-  const rewind = progress >= 0 ? { action: "backAction", index: 0 } : null;
-  // Back to chapter k: onto its card where the menu holds one, onto its stage where it does not.
-  const backTo = (k) =>
-    k === null || k === undefined
-      ? null
-      : menuAt.has(k)
-        ? { action: "m", index: menuAt.get(k) }
-        : { action: `s${k}`, index: 0 };
+  const rewind = menuBack && held.length > 1 ? { action: "backAction", index: 0 } : null;
+  // HOME from part k: onto the card of the chapter it belongs to. A part the menu does not hold
+  // belongs to the chapter whose card comes before it, so HOME from a screen inside a chapter
+  // lands on that chapter's entry and not on the screen itself.
+  const homeOf = (k) => {
+    if (!menu) return { action: `s${k}`, index: 0 };
+    const owned = held.filter((c) => c <= k);
+    return { action: "m", index: menuAt.get(owned.length ? owned.at(-1) : held[0]) };
+  };
   const leads = (chapterNext ?? chapterNames.map(() => null)).map((targets, k) => {
     if (targets !== null && targets !== undefined) return targets;
     const next = following.get(k);
@@ -275,7 +273,7 @@ export function buildNodes(
         image: chapterImages[k] ?? null,
         audio: sounds[k],
         ok: lead === undefined ? null : { action: `s${lead}`, index: 0 },
-        home: backTo(lead),
+        home: lead === undefined ? null : homeOf(lead),
         control: { ok: true, home: true, autoplay: false },
       };
       if (changes[k]?.length) stage.items = changes[k].map(operation);
@@ -304,35 +302,31 @@ export function buildNodes(
       image: chapterImages[k] ?? null,
       audio: sounds[k],
       ok: nextMove(k, leads[k], gates[k], chapterNames.length, actions, entries),
-      home: target !== null && target !== undefined ? { action: `s${target}`, index: 0 } : rewind ?? backTo(k),
+      home: target !== null && target !== undefined ? { action: `s${target}`, index: 0 } : homeOf(k),
       control: { ok: !plays[k] || wheel, home: true, autoplay: plays[k] && !wheel },
     };
     const ops = (changes[k] ?? []).map(operation);
-    if (progress >= 0 && menuAt.has(k)) ops.push({ type: 2, item: progress, number: menuAt.get(k) });
     if (ops.length) stage.items = ops;
     if (resets[k]) stage.inventoryReset = true;
     stages[`s${k}`] = stage;
     actions[`s${k}`] = [{ stage: `s${k}` }];
   });
 
-  // HOME's way back, as the interactive packs write it: the one action every scene names, a
-  // silent scene that runs on to the chapter list, and that list gated by the counter each
-  // chapter set to its own place in it. The first chapter is left ungated: an action whose every
-  // entry fails restarts the story, so the list has to hold something whatever the counter says.
-  if (progress >= 0) {
+  // HOME's way out, as the published packs write it: the card names one silent scene, whose OK
+  // press opens `backChildAction`. That action is left with no entry, which is how the reference
+  // pack ends a story and how the player reads it — an action with nothing to take is a return to
+  // the story list. HOME from a card therefore leaves the story instead of landing back on the
+  // card the player is standing on.
+  if (rewind) {
     stages.backStage = {
       image: null,
       audio: null,
-      ok: { action: "backChildAction", indexItem: progress },
+      ok: { action: "backChildAction", index: 0 },
       home: rewind,
       control: { ok: true, home: false, autoplay: true },
     };
     actions.backAction = [{ stage: "backStage" }];
-    actions.backChildAction = held.map((k, at) =>
-      at === 0
-        ? { stage: `m${k}` }
-        : { stage: `m${k}`, conditions: [{ comparator: 4, item: progress, number: at }] },
-    );
+    actions.backChildAction = [];
   }
 
   // The story opens on its first part: on its card where the menu holds one, and on the part
@@ -346,12 +340,7 @@ export function buildNodes(
     stages,
     actions,
   };
-  if (inventory.length || progress >= 0) {
-    nodes.inventory = inventory.map(inventoryEntry);
-    if (progress >= 0) {
-      nodes.inventory.push({ name: "progression", initialNumber: 0, maxNumber: 9999, display: 2 });
-    }
-  }
+  if (inventory.length) nodes.inventory = inventory.map(inventoryEntry);
   return nodes;
 }
 

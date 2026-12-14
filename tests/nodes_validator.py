@@ -49,8 +49,12 @@ def validate_nodes(nodes: dict[str, Any]) -> list[str]:
             problems.append(f"{where} references unknown action {action!r}")
             return
         targets = actions[action]
-        if not isinstance(targets, list) or not targets:
-            problems.append(f"action {action!r} is not a non-empty list")
+        if not isinstance(targets, list):
+            problems.append(f"action {action!r} is not a list")
+        elif not targets:
+            # An action with no entry is the published packs' own way out: the player leaves the
+            # story. `backChildAction` is left empty for exactly that.
+            pass
         elif "indexItem" in transition:
             # `indexItem` names an inventory amount the player lands on this entry's index in.
             item = transition["indexItem"]
@@ -77,8 +81,8 @@ def validate_nodes(nodes: dict[str, Any]) -> list[str]:
             if not isinstance(control.get(key), bool):
                 problems.append(f"{name}.control.{key} is missing or not a boolean")
     for action, targets in actions.items():
-        if not isinstance(targets, list) or not targets:
-            problems.append(f"action {action!r} must be a non-empty list")
+        if not isinstance(targets, list):
+            problems.append(f"action {action!r} is not a list")
             continue
         for target in targets:
             if target.get("stage") not in stages:

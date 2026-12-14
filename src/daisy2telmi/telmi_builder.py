@@ -515,13 +515,14 @@ def build_nodes(
     part the list holds names that part directly, so the player is not pressed through a card
     the story never showed.
 
-    `menu_back` puts that list under HOME instead of the part HOME was pressed on. The
-    interactive packs the store sells leave HOME to the player's own way out: every scene names
-    one `backAction`, which leads to a silent scene whose OK press opens `backChildAction` — a
-    wheel of the chapters, each waiting for a hidden counter every chapter sets to its own place
-    in the list, so the wheel holds the chapters the player has already come to and none of the
-    ones after them. HOME lands on the chapter the counter names, and the wheel is scrolled from
-    there. A book cut off a DAISY or a text keeps its chapter card under HOME.
+    `menu_back` puts the published packs' own way out under HOME from a chapter's card: the card
+    names one `backAction`, which leads to a silent scene whose OK press opens `backChildAction`.
+    That action is left empty, as the reference pack leaves it — Telmi reads an action with no
+    entry as "leave the story" — so a second HOME closes the story instead of landing back on the
+    card the player is standing on. HOME from a part lands on the card of the chapter it belongs
+    to whatever `menu_back` says: the reference's `s<n>.home` names `m` at that chapter's slot. A
+    part is never left naming the stage it stands on, which the card answers by replaying the
+    same part under every press.
 
     `chapter_order` is the number the story's own book gives each chapter, where it numbers
     them. The Flam's chapter view walks those numbers 1..n and takes the chapter carrying each,
@@ -565,12 +566,6 @@ def build_nodes(
         cards = sorted(cards, key=lambda k: (chapter_order[k], k))
     menu_at = {k: at for at, k in enumerate(cards)}
     menu = bool(cards)
-    # The counter the chapter list under HOME reads: a hidden amount each chapter sets to its own
-    # place in that list, so a chapter's entry passes once the story has come to it. The published
-    # interactive packs keep the same counter, hidden the same way, under the same name.
-    progress = len(inventory) if menu_back and len(cards) > 1 else -1
-    if progress >= 0:
-        inventory = tuple(inventory) + (Item(name="progression", max_number=9999, display=2),)
     # A chapter the menu holds is reached through its card; one it does not is reached by
     # the OK press that runs on to it.
     entries = ["m" if k in menu_at else "s" for k in range(len(chapter_names))]
@@ -595,13 +590,17 @@ def build_nodes(
 
     stages: dict[str, dict] = {}
     actions: dict[str, list[dict]] = {"m": [{"stage": f"m{k}"} for k in cards]} if menu else {}
-    rewind = {"action": "backAction", "index": 0} if progress >= 0 else None
+    rewind = {"action": "backAction", "index": 0} if menu_back and len(cards) > 1 else None
 
-    def back_to(k: int | None) -> dict | None:
-        """Back to chapter k: onto its card where the menu holds one, onto its stage where it does not."""
-        if k is None:
-            return None
-        return {"action": "m", "index": menu_at[k]} if menu and k in menu_at else {"action": f"s{k}", "index": 0}
+    def home_of(k: int) -> dict:
+        """HOME from part k: onto the card of the chapter it belongs to.
+
+        A part the menu does not hold belongs to the chapter whose card comes before it, so HOME
+        from a screen inside a chapter lands on that chapter's entry and not on the screen itself.
+        """
+        if not menu:
+            return {"action": f"s{k}", "index": 0}
+        return {"action": "m", "index": menu_at[max((c for c in menu_at if c <= k), default=cards[0])]}
 
     for k in range(len(chapter_names)):
         if chapter_hidden[k]:
@@ -610,7 +609,7 @@ def build_nodes(
                 "image": chapter_images[k],
                 "audio": chapter_audio[k],
                 "ok": {"action": f"s{lead}", "index": 0} if lead is not None else None,
-                "home": back_to(lead),
+                "home": home_of(lead) if lead is not None else None,
                 "control": {"ok": True, "home": True, "autoplay": False},
             }
             if chapter_items[k]:
@@ -641,7 +640,7 @@ def build_nodes(
             "image": chapter_images[k],
             "audio": chapter_audio[k],
             "ok": _next_move(k, chapter_next[k], chapter_gates[k], len(chapter_names), actions, entries),
-            "home": {"action": f"s{back}", "index": 0} if back is not None else rewind or back_to(k),
+            "home": {"action": f"s{back}", "index": 0} if back is not None else home_of(k),
             "control": {
                 "ok": not chapter_autoplay[k] or wheel,
                 "home": True,
@@ -649,8 +648,6 @@ def build_nodes(
             },
         }
         ops = [_operation(op) for op in chapter_items[k]]
-        if progress >= 0 and k in menu_at:
-            ops.append({"type": 2, "item": progress, "number": menu_at[k]})
         if ops:
             stage["items"] = ops
         if chapter_resets[k]:
@@ -658,25 +655,21 @@ def build_nodes(
         stages[f"s{k}"] = stage
         actions[f"s{k}"] = [{"stage": f"s{k}"}]
 
-    # HOME's way back, as the interactive packs write it: the one action every scene names, a
-    # silent scene that runs on to the chapter list, and that list gated by the counter each
-    # chapter set to its own place in it. The first chapter is left ungated: an action whose every
-    # entry fails restarts the story, so the list has to hold something whatever the counter says.
-    if progress >= 0:
+    # HOME's way out, as the published packs write it: the card names one silent scene, whose OK
+    # press opens `backChildAction`. That action is left with no entry, which is how the reference
+    # pack ends a story and how the player reads it — an action with nothing to take is a return to
+    # the story list. HOME from a card therefore leaves the story instead of landing back on the
+    # card the player is standing on.
+    if rewind is not None:
         stages["backStage"] = {
             "image": None,
             "audio": None,
-            "ok": {"action": "backChildAction", "indexItem": progress},
+            "ok": {"action": "backChildAction", "index": 0},
             "home": rewind,
             "control": {"ok": True, "home": False, "autoplay": True},
         }
         actions["backAction"] = [{"stage": "backStage"}]
-        actions["backChildAction"] = [
-            {"stage": f"m{k}"}
-            if at == 0
-            else {"stage": f"m{k}", "conditions": [{"comparator": 4, "item": progress, "number": at}]}
-            for at, k in enumerate(cards)
-        ]
+        actions["backChildAction"] = []
 
     # The story opens on its first part: on its card where the menu holds one, and on the
     # part itself where the story's own list starts later, so the parts before it are not

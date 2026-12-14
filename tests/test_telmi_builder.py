@@ -398,6 +398,27 @@ def test_a_listed_chapter_card_is_asked_for_over_the_picture_its_own_story_gave_
     )
 
 
+def test_the_screen_a_story_drew_its_pictures_for_reaches_the_cards_they_are_drawn_on(tmp_path, monkeypatch) -> None:
+    """A story drawn for a small screen gets its pictures grown by the ratio to ours, and that
+    needs the screen it was drawn for to reach the drawing at all."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    asked: list = []
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: asked.append(named["own_screen"]) or True)
+
+    build_story(
+        make_book(chapters=(Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),)),)),
+        tmp_path / "story",
+        Announce(mode="off"),
+        pictures=[tmp_path / "scene.png"],
+        own_screen=(320, 212),
+    )
+
+    assert asked == [(320, 212)]
+
+
 def test_the_menu_holds_only_the_parts_the_story_lists() -> None:
     """A story the store sold numbers its chapters on the card it announces each one on,
     and its own list holds those and none of the screens a chapter runs through. HOME from

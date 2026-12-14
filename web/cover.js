@@ -119,6 +119,30 @@ export function groundFit(picture, scene) {
   return size[0] < scene[0] && size[1] < scene[1] ? "keep" : "stretch";
 }
 
+// Each layout's own pictures were drawn for one player's screen.
+const STORY_SCREENS = { studio: "lunii", plain: "flam", "flam-store": "flam", telmi: "telmi" };
+
+/** The screen a story's own pictures were drawn for, or null when the pack is no story. */
+export function storyScreen(layout) {
+  const player = STORY_SCREENS[layout];
+  return player ? SCREENS[player][0] : null;
+}
+
+/**
+ * How much a story's own small picture is grown on `target`.
+ *
+ * The story drew the picture at `size` on a screen of `own`. The ratio between that
+ * screen and this one is how big the same picture is here, so it takes the same share
+ * of the screen the story gave it. It is never shrunk below the size it was made at,
+ * nor grown past the screen it is drawn onto; a picture whose story's screen is
+ * unknown stays the size it was made at.
+ */
+export function storyGrowth(size, own, target) {
+  if (!own) return 1;
+  const growth = Math.min(target[0] / own[0], target[1] / own[1]);
+  return Math.max(1, Math.min(growth, target[0] / size[0], target[1] / size[1]));
+}
+
 /** The margin and the height the cover keeps to itself: a smaller screen shrinks both. */
 function layout(width) {
   const step = width / IMAGE_SIZE[0];
@@ -415,8 +439,8 @@ export const clampAspect = (value) => Math.min(Math.max(MIN_ASPECT, value), MAX_
  * larger of the two the frame needs, and the frame cuts back what hangs over.
  * `stretch` reaches it with the scale each axis needs, so the picture lands exactly on
  * the frame and nothing is cut. `keep` reaches neither: the picture is drawn at the
- * size it was made at, the frame stays in the middle of the room around it, and zoom
- * asks for nothing.
+ * size it was made at grown by `scale`, the frame stays in the middle of the room
+ * around it, and zoom asks for nothing.
  *
  * `aspect` multiplies the horizontal scale only: above 1 the cover is wider than the
  * frame and the frame cuts its sides away, below 1 it is narrower and the frame's
@@ -435,8 +459,9 @@ export function cropRect(cover, width, height, view = {}) {
   const grow = Math.max(1, zoom);
   // Past zoom 1 the geometric step is already taken, so the frame's own scale is used
   // outright: going there by `whole * (each / whole)` leaves a 320 px frame 3e-14 short.
+  const kept = view.scale ?? 1;
   const scales = keeping
-    ? [1, 1]
+    ? [kept, kept]
     : fills.map((each) => (zoom >= 1 ? each : whole * (each / whole) ** step) * grow);
   const drawnWidth = cover.width * scales[0] * clampAspect(view.aspect ?? 1);
   const drawnHeight = cover.height * scales[1];

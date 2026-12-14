@@ -11,12 +11,14 @@ import {
   groundFit,
   pictureFit,
   screen,
+  storyGrowth,
+  storyScreen,
 } from "./cover.js";
 import { extractBook, normalizePath } from "./daisy.js";
 import { concatSegments, mp3Duration } from "./mp3.js";
 import { placeholderPng } from "./png.js";
 import { bookText, lrc, srt, timings } from "./playlist.js";
-import { renumberTargets } from "./story.js";
+import { findStoryDir, renumberTargets } from "./story.js";
 import { writeZip } from "./zip.js";
 import { buildMetadata, buildNotes, buildNodes, iconName, storyDirName, storyUuid } from "./telmi.js";
 
@@ -207,10 +209,14 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   const contrast = options.contrast ?? 1;
   const luminosity = options.luminosity ?? 1;
   const [scene, coverSize] = screen(options.player ?? "telmi");
+  // The screen the story drew its own pictures for: one smaller than ours is drawn here at
+  // the size the story drew it, not at the size its file happens to be.
+  const ownScreen = options.carried ? storyScreen(findStoryDir(entries)?.layout) : null;
   /** `view`, with the fill one part's own picture asks for on this machine's screen. */
   const groundView = (picture) => {
     const fit = groundFit(picture, scene);
-    return fit === (view.fit ?? "crop") ? view : { ...view, fit };
+    if (fit !== "keep") return fit === (view.fit ?? "crop") ? view : { ...view, fit };
+    return { ...view, fit, scale: storyGrowth([picture.width, picture.height], ownScreen, scene) };
   };
   const cardLabel = options.cardLabel ?? ((number, count) => `Chapter ${number}/${count}`);
   const say = options.t ?? ((key) => key);

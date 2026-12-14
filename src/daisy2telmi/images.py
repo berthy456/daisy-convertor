@@ -857,7 +857,9 @@ def crop_view(
     }
 
 
-def _scale_chain(width: int, height: int, zoom: float = 1.0, aspect: float = 1.0, fit: str = "crop") -> str:
+def _scale_chain(
+    width: int, height: int, zoom: float = 1.0, aspect: float = 1.0, fit: str = "crop", growth: float = 1.0
+) -> str:
     """Scale the cover for `size`.
 
     Zoom 0 fits the whole cover inside the frame, zoom 1 fills the frame, and past
@@ -874,6 +876,11 @@ def _scale_chain(width: int, height: int, zoom: float = 1.0, aspect: float = 1.0
     the frame and the frame cuts its sides away, below 1 it is narrower and the frame's
     band fills the room left at the sides.
 
+    `growth` is the one scale `keep` does take: the ratio between the screen a story
+    drew its picture for and the screen it is being drawn on, so a small illustration
+    keeps the share of the screen the story gave it. 1 leaves it at the size it was
+    made at, which is what a picture of unknown origin gets.
+
     `ceil` to an even number so the scaled cover always reaches the frame, which
     `crop` cannot place outside itself. The quotes matter: the filter graph would
     read max()'s comma as the end of the scale filter.
@@ -885,11 +892,12 @@ def _scale_chain(width: int, height: int, zoom: float = 1.0, aspect: float = 1.0
     grow = f"max(1,{zoom})"
     step = f"min({zoom},1)"
     if fit == "keep":
-        # Neither scale is taken: the picture is drawn at the size it was made at, and
-        # the pad below fills the room the screen leaves around it. `FIT_MODES` does not
-        # list this one — it is what a picture smaller than the screen it is drawn onto
-        # gets, not a frame anyone can set.
-        factors = ["1", "1"]
+        # Neither the fit nor the fill is taken: the picture is drawn at its own size
+        # grown by `growth`, and the pad below fills the room the screen leaves around
+        # it. `FIT_MODES` does not list this one — it is what a picture smaller than the
+        # screen it is drawn onto gets, not a frame anyone can set.
+        kept = f"{growth:.6g}" if growth != 1.0 else "1"
+        factors = [kept, kept]
     elif fit == "stretch":
         fills = (f"{width}/iw", f"{height}/ih")
         factors = [f"({whole})*(pow(({fill})/({whole}),{step}))*{grow}" for fill in fills]
@@ -932,7 +940,7 @@ def _crop(
     # own band colour rather than black: it belongs to the card, not to the photo.
     # The frame sits at `focus` of the room the enlarged cover leaves around it.
     chain = (
-        f"{_scale_chain(width, height, zoom, seen.get('aspect', 1.0), seen.get('fit', 'crop'))},"
+        f"{_scale_chain(width, height, zoom, seen.get('aspect', 1.0), seen.get('fit', 'crop'), seen.get('scale', 1.0))},"
         f"pad='max(iw,{width})':'max(ih,{height})':(ow-iw)/2:(oh-ih)/2:color={_hex(band)},"
         f"crop={width}:{height}:(iw-{width})*{focus[0]}:(ih-{height})*{focus[1]}"
         f"{_contrast(contrast)}{_luminosity(luminosity)}"
@@ -1078,6 +1086,21 @@ def lif_png(source: Path, scratch: Path, name: str) -> Path:
     return out
 
 
+def _story_growth(size: tuple[int, int], own: tuple[int, int] | None, target: tuple[int, int]) -> float:
+    """How much a story's own small picture is grown on `target`.
+
+    The story drew the picture at `size` on a screen of `own`. The ratio between that
+    screen and this one is how big the same picture is here, so it takes the same share
+    of the screen the story gave it. It is never shrunk below the size it was made at,
+    nor grown past the screen it is drawn onto; a picture whose story's screen is
+    unknown stays the size it was made at.
+    """
+    if own is None:
+        return 1.0
+    growth = min(target[0] / own[0], target[1] / own[1])
+    return max(1.0, min(growth, target[0] / size[0], target[1] / size[1]))
+
+
 def write_cover(
     source: Path | None,
     out_dir: Path,
@@ -1098,6 +1121,7 @@ def write_cover(
     grounds: Sequence[Path | None] = (),
     card_grounds: Sequence[Path | None] = (),
     own_pictures: bool = False,
+    own_screen: tuple[int, int] | None = None,
     cards: bool | Sequence[bool] = True,
 ) -> None:
     """`title.png`, `cover.png`, `images/play.png` and one card per part, all from `source`.
@@ -1127,6 +1151,10 @@ def write_cover(
 
     `own_pictures` says `source` is one of the pack's own, which fills the screen it is
     drawn onto as every picture the pack carries does.
+
+    `own_screen` is the screen the story drew its own pictures for. A picture smaller
+    than that, and smaller than this screen, is grown by the ratio between the two, so it
+    takes the same share of our screen as the story gave it on its own.
 
     `cards` is false for a story whose parts lead onto each other: no stage of it shows
     a card, so none is drawn, and a part that brought no picture of its own is left with
@@ -1181,8 +1209,10 @@ def write_cover(
             A picture that is none of the players' screen sizes, and smaller than the
             screen it is drawn onto, keeps its own size on black: growing a small
             illustration to fill a screen blurs it, and the story drew it small on a black
-            screen, so the room it left is black too. A picture that is another player's
-            screen is still grown to fill this one, the way `picture_fit` says.
+            screen, so the room it left is black too. It is grown only by `own_screen`,
+            which is how big the story drew it on its own screen. A picture that is
+            another player's screen is still grown to fill this one, the way `picture_fit`
+            says.
             """
             view = framed(path, scene, True)
             try:
@@ -1190,7 +1220,8 @@ def write_cover(
             except ImageError:
                 return view, band
             if size not in SCENE_SIZES and size[0] < scene[0] and size[1] < scene[1]:
-                return {**(view or {}), "fit": "keep"}, (0, 0, 0)
+                growth = _story_growth(size, own_screen, scene)
+                return {**(view or {}), "fit": "keep", "scale": growth}, (0, 0, 0)
             return view, band
 
         # The cover the pack carries is one of its own pictures, and so is the first

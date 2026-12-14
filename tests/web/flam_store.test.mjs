@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { installCanvasStub } from "./canvas-stub.mjs";
+import { DRAWS, installCanvasStub } from "./canvas-stub.mjs";
 
 installCanvasStub();
 
@@ -16,6 +16,7 @@ const { extractBook } = await import("../../web/daisy.js");
 const { findStoryCover, findStoryDir } = await import("../../web/story.js");
 const { RUNTIME_SCRIPTS, readGraph } = await import("../../web/flam_store.js");
 const { buildStoryFiles } = await import("../../web/convert.js");
+const { screen } = await import("../../web/cover.js");
 const { flamRuntime, rewriteFlamStory } = await import("../../web/flam.js");
 const { readZip } = await import("../../web/zip.js");
 
@@ -620,6 +621,42 @@ test("a chapter card is lettered over its chapter's own mark, its part plays ove
     sizes.slice(0, 2),
     [[110, 142], [60, 65]],
     "the first part is drawn over the story's scene, its card over the key its chapter book draws it with",
+  );
+});
+
+/** The size every picture was drawn at on a Telmi card, each picture read at its own size. */
+async function drawnOnTelmi() {
+  const decode = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async (source) => {
+    const bytes = Buffer.from(await source.arrayBuffer());
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), close: () => {} };
+  };
+  DRAWS.length = 0;
+  try {
+    await buildStoryFiles(PACK, SILENCE, () => {}, { cut: "chapter", carried: true, player: "telmi" });
+  } finally {
+    globalThis.createImageBitmap = decode;
+  }
+  const scene = screen("telmi")[0];
+  return DRAWS.filter((draw) => draw.width === scene[0]).map((draw) => draw.args.slice(3));
+}
+
+test("the store drew its pictures for its own screen, and they are as big here as they were there", async () => {
+  const drawn = await drawnOnTelmi();
+
+  assert.ok(drawn.length, "the story's parts and their cards are all drawn");
+  assert.ok(
+    drawn.some(([width, height]) => width === 220 && height === 284),
+    "the scene a chapter plays over is drawn twice as big, as big as the Flam screen made it",
+  );
+  assert.ok(
+    drawn.some(([width, height]) => width === 120 && height === 130),
+    "the key its chapter card is lettered over too",
+  );
+  assert.deepEqual(
+    drawn.filter(([width, height]) => PICTURES.some(([, w, h]) => width === w && height === h)),
+    [],
+    "no picture is left at the size its file happens to be",
   );
 });
 

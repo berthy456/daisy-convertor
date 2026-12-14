@@ -606,6 +606,51 @@ def test_a_part_s_own_picture_smaller_than_the_screen_keeps_its_own_size(tmp_pat
 
 
 @NO_FFMPEG
+def test_a_story_s_own_small_picture_is_as_big_here_as_its_own_screen_made_it(tmp_path: Path) -> None:
+    """The store drew its scene and its chapter keys for its own 320x212 screen; the Telmi's is twice that."""
+    scene = tmp_path / "scene.lif"
+    scene.write_bytes(lif.encode(Image.new("RGB", (110, 142), (0, 90, 255))))
+    mark = tmp_path / "chapter.lif"
+    mark.write_bytes(lif.encode(Image.new("RGB", (60, 65), (255, 0, 0))))
+    out, flat = tmp_path / "story", tmp_path / "flat"
+    labels, words = [images.card_label("en", 1, 1)], [""]
+
+    images.write_cover(
+        None, out, labels, words, grounds=[scene], card_grounds=[mark], own_screen=(320, 212)
+    )
+    images.write_cover(None, flat, labels, words, grounds=[scene], card_grounds=[mark])
+
+    blue = (0, 90, 255)
+    picture = Image.open(out / "images/s0.png").convert("RGB")
+    assert picture.size == (640, 480)
+    assert _near(picture.getpixel((320, 240)), blue), "the part plays over the story's scene"
+    assert _near(picture.getpixel((230, 120)), blue), "the scene is drawn twice as big, as big as its own screen made it"
+    assert not _near(picture.getpixel((150, 60)), blue), "yet it is still not grown to fill the screen"
+    assert _near(picture.getpixel((6, 6)), (0, 0, 0)), "the room around it is the black the story drew it on"
+    assert not _near(
+        Image.open(flat / "images/s0.png").convert("RGB").getpixel((230, 120)), blue
+    ), "a story whose own screen is unknown leaves its picture the size its file is"
+    assert _average(out / "images/m0.png")[0] > _average(flat / "images/m0.png")[0], (
+        "the chapter card's own mark is drawn bigger too"
+    )
+
+
+@NO_FFMPEG
+def test_a_story_picture_is_never_grown_past_the_screen_it_is_drawn_on(tmp_path: Path) -> None:
+    """A story drawn for a far smaller screen still lands inside ours, rather than being cut by it."""
+    ground = tmp_path / "wide.lif"
+    ground.write_bytes(lif.encode(Image.new("RGB", (300, 200), (0, 90, 255))))
+    out = tmp_path / "story"
+
+    images.write_cover(None, out, [images.card_label("en", 1, 1)], [""], grounds=[ground], own_screen=(100, 100))
+
+    blue = (0, 90, 255)
+    picture = Image.open(out / "images/s0.png").convert("RGB")
+    assert _near(picture.getpixel((10, 240)), blue), "the picture reaches both sides of the screen"
+    assert not _near(picture.getpixel((10, 10)), blue), "and stops short of its top"
+
+
+@NO_FFMPEG
 def test_a_store_picture_s_empty_field_is_drawn_black(tmp_path: Path) -> None:
     """The store left the field transparent over a near-white colour; the Flam drew it on black."""
     field = Image.new("RGBA", (104, 136), (248, 252, 248, 0))

@@ -1135,6 +1135,9 @@ def convert(
                 book = ombres.restyle(book, work, cover_params)
             pictures = [chapter.image for chapter in book.chapters] if carried else []
             card_pictures = [chapter.card_image for chapter in book.chapters] if carried else []
+            # The screen the story drew its own pictures for: one smaller than ours is
+            # drawn here at the size the story drew it, not at the size its file happens to be.
+            own_screen = images.SCREENS.get(story_reader.player_of(pack), (None, None))[0] if story is not None else None
             report = None
             if fmt == "mp3":
                 # No cards, no story graph: the pack is the chapters themselves.
@@ -1185,6 +1188,7 @@ def convert(
                             card_pictures=card_pictures,
                             keep_cover_audio=cover_audio_original,
                             own_pictures=own_front,
+                            own_screen=own_screen,
                         )
                         archive = write_studio_zip(target, image_dir=grey)
                 else:
@@ -1205,6 +1209,7 @@ def convert(
                         card_pictures=card_pictures,
                         keep_cover_audio=cover_audio_original,
                         own_pictures=own_front,
+                        own_screen=own_screen,
                     )
                     if fmt == "lunii-pk":
                         archive = write_pack(target)

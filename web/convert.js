@@ -177,14 +177,17 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // over its own part's picture, cropped the same way at this machine's size. The
   // cover still outranks it, and a part with no picture of its own takes the cover's.
   const grounds = options.carried ? book.chapters.map((chapter) => chapter.image ?? null) : [];
+  // A story that draws each chapter on a card of its own letters that card over the mark the
+  // card carries — its coloured key — while the part plays over the scene the story chose.
+  const cardGrounds = options.carried ? book.chapters.map((chapter) => chapter.cardImage ?? null) : [];
   const coverOwn = Boolean(options.coverOwn);
   const decoded = new Map();
-  const ground = async (index) => {
-    const entry = grounds[index];
+  const bitmap = async (entry) => {
     if (!entry) return null;
     if (!decoded.has(entry.name)) decoded.set(entry.name, await coverBitmap(entry));
     return decoded.get(entry.name);
   };
+  const ground = async (index) => bitmap(grounds[index]);
   const view = {
     crop: options.crop ?? "center",
     zoom: options.zoom ?? 1,
@@ -270,6 +273,11 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     // or, smaller than it and of no screen at all, keeps its own size on black. A part
     // that fell back to the cover is filled the way the cover was chosen.
     const framedGround = ownGround ? groundView(ownGround) : framed(cover, scene, coverOwn);
+    // The card a chapter was announced on keeps that chapter's own mark, and falls back to
+    // the picture the part plays over when the story drew the card over no picture of its own.
+    const cardGround = await bitmap(cardGrounds[k]);
+    const cardPicture = cardGround ?? groundPicture;
+    const framedCard = cardGround ? groundView(cardGround) : framedGround;
     // A story whose parts lead onto each other has no card stage at all, so it gets
     // no card picture: only the parts that brought a picture of their own are drawn.
     if (menu && listed[k])
@@ -283,8 +291,8 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
               : cardLabel(cardAt.get(k) + 1, shown.length, cut === "chapter")
             : "",
           chapter.text,
-          groundPicture,
-          framedGround,
+          cardPicture,
+          framedCard,
           ...scene,
           style,
           negative,

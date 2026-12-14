@@ -15,6 +15,7 @@ const { encode } = await import("../../web/lif.js");
 const { extractBook } = await import("../../web/daisy.js");
 const { findStoryCover, findStoryDir } = await import("../../web/story.js");
 const { RUNTIME_SCRIPTS, readGraph } = await import("../../web/flam_store.js");
+const { buildStoryFiles } = await import("../../web/convert.js");
 const { flamRuntime, rewriteFlamStory } = await import("../../web/flam.js");
 const { readZip } = await import("../../web/zip.js");
 
@@ -75,6 +76,7 @@ end
 
 function setup()
     Global = require("global")
+    Global.setDefaultAudioPlayerCover("player_cover.lif", "script/empty.lif", "player_fg.lif")
     Global.progression.create({ totalChapters = 3, backBehavior = Start })
     InitVariables()
     IntroCard()
@@ -279,6 +281,7 @@ const PICTURES = [
   ["title_card.lif", 116, 120, [38, 66, 92]],
   ["thumbnail.lif", 104, 136, [38, 66, 92]],
   ["titre_chapitre.lif", 60, 65, [214, 176, 66]],
+  ["player_cover.lif", 110, 142, [66, 96, 122]],
   ["start.lif", 104, 136, [96, 122, 88]],
   ["besace.lif", 104, 136, [122, 96, 66]],
   ["A01_list_ch1.lif", 104, 136, [72, 108, 142]],
@@ -523,15 +526,20 @@ test("the store's own folder is read as a story", () => {
   assert.deepEqual(
     book.chapters.map((chapter) => chapter.image?.name ?? null),
     [
-      "img/titre_chapitre.lif",
-      null,
-      "img/A01_list_ch1.lif",
-      "img/A01_list_ch2.lif",
+      "img/player_cover.lif",
+      "img/player_cover.lif",
+      "img/player_cover.lif",
+      "img/player_cover.lif",
       "img/A02_hnotif.lif",
       "img/A03_hnotif.lif",
       "img/fin.lif",
     ],
-    "a chapter reached from an option keeps the picture that option was shown with",
+    "a part shows the picture its own screen names, and the story's scene behind the rest",
+  );
+  assert.deepEqual(
+    book.chapters.map((chapter) => chapter.cardImage?.name ?? null),
+    ["img/titre_chapitre.lif", null, "img/titre_chapitre.lif", "img/titre_chapitre.lif", null, null, null],
+    "the chapter's card keeps the mark its own chapter book draws it with",
   );
   assert.deepEqual(
     book.chapters.map((chapter) => chapter.cardAudio?.name ?? null),
@@ -571,18 +579,47 @@ test("a part one arm of a test leads to keeps that test", () => {
   assert.deepEqual(part.nextGates[2], [], "and the screen every arm leads to is taken either way");
 });
 
-test("the picture a choice option carries becomes the chapter it offers", () => {
+test("the picture a choice option carries is left on the list it was drawn on", () => {
   const book = extractBook(PACK);
 
   assert.deepEqual(book.chapters[1].next, [2, 3]);
   assert.deepEqual(
     book.chapters.slice(2, 4).map((chapter) => chapter.image.name),
-    ["img/A01_list_ch1.lif", "img/A01_list_ch2.lif"],
+    ["img/player_cover.lif", "img/player_cover.lif"],
+  );
+  assert.deepEqual(
+    book.chapters.slice(2, 4).map((chapter) => chapter.cardImage.name),
+    ["img/titre_chapitre.lif", "img/titre_chapitre.lif"],
   );
   assert.deepEqual(
     book.chapters.slice(2, 4).map((chapter) => chapter.cardAudio.name),
     ["sounds/titre_A02.mp3", "sounds/titre_A03.mp3"],
     "the chapter is still announced by its own title",
+  );
+});
+
+test("a chapter card is lettered over its chapter's own mark, its part plays over the story's scene", async () => {
+  const seen = [];
+  const decode = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = (source) => {
+    seen.push(source);
+    return decode(source);
+  };
+  try {
+    await buildStoryFiles(PACK, SILENCE, () => {}, { cut: "chapter", carried: true, player: "telmi" });
+  } finally {
+    globalThis.createImageBitmap = decode;
+  }
+  const sizes = await Promise.all(
+    seen.map(async (source) => {
+      const bytes = Buffer.from(await source.arrayBuffer());
+      return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+    }),
+  );
+  assert.deepEqual(
+    sizes.slice(0, 2),
+    [[110, 142], [60, 65]],
+    "the first part is drawn over the story's scene, its card over the key its chapter book draws it with",
   );
 });
 
@@ -609,6 +646,31 @@ test("the story list's own picture outranks the title screen's", () => {
 
   assert.equal(story.title.image, "thumbnail.lif");
   assert.ok(PACK.some((entry) => entry.name === "img/title_card.lif"), "the title screen's picture stays in the pack");
+});
+
+test("the scene the story sets behind every part it plays is read", () => {
+  const story = graph();
+
+  assert.equal(story.player, "player_cover.lif");
+  assert.notEqual(story.player, story.title.image, "the scene behind a chapter is not the cover its list shows");
+});
+
+test("a story that names no scene behind its parts gets the player's own", () => {
+  const bare = withScript(
+    "main.lua",
+    (lua) => lua.replace('    Global.setDefaultAudioPlayerCover("player_cover.lif", "script/empty.lif", "player_fg.lif")\n', ""),
+  );
+
+  assert.equal(readGraph(bare, "").player, "player_cover.lif");
+});
+
+test("a story that names the store's blank picture shows nothing behind its parts", () => {
+  const blank = withScript(
+    "main.lua",
+    (lua) => lua.replace('Global.setDefaultAudioPlayerCover("player_cover.lif"', 'Global.setDefaultAudioPlayerCover("empty.lif"'),
+  );
+
+  assert.equal(readGraph(blank, "").player, null);
 });
 
 // The player modules the card ships beside the story.
@@ -664,10 +726,10 @@ test("a story the store sold is written out as a standard pack, and reads back a
   assert.deepEqual(CHAPTERS.map((_, n) => holds(`sounds/s${n}.mp3`)), CHAPTERS.map(() => true), "each chapter plays its own sound");
   assert.deepEqual(
     CHAPTERS.map((_, n) => holds(`img/s${n}.lif`)),
-    [true, false, true, true, true, true, true],
-    "each part carries its own picture, except the one that brought none",
+    CHAPTERS.map(() => true),
+    "each part carries the picture it plays over, the story's own scene behind those that named none",
   );
-  assert.equal(holds("img/m1.lif"), false, "the part that brought no picture of its own is left without one");
+  assert.equal(holds("img/m1.lif"), false, "the screen the story ran through gets no card of its own");
   assert.deepEqual(
     names.filter((name) => name.startsWith("img/m")).sort(),
     ["img/m0.lif", "img/m2.lif", "img/m3.lif"],

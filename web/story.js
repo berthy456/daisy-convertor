@@ -595,6 +595,30 @@ function cardPictures(reader, folder, order, land, drawn, opening = null, action
 }
 
 /**
+ * Each part's card picture: the one the card that announces it is drawn over.
+ *
+ * A story whose player numbers its chapters marks each one on its own card, and that card
+ * carries a picture of its own — the Flam's key with its coloured cord. It is not the picture
+ * the chapter shows while it plays: the store's player draws one scene behind every part alike,
+ * whatever card introduced it. So it is read off the card, and kept apart from the part's own
+ * picture. Only a graph that names its chapter cards says anything here; the cards of a story
+ * pack are its parts' pictures already.
+ */
+function cardGrounds(reader, folder, order, land, drawn, actions = null) {
+  const parts = new Set(storyStages(order, actions).map(([key]) => key));
+  const found = new Map();
+  for (const [key, stage] of order) {
+    if (parts.has(key) || stage.role !== "chapter") continue;
+    const picture = stagePicture(reader, folder, key, stage, drawn);
+    if (picture === null) continue;
+    for (const [target] of land(stage.ok || stage.okTransition)) {
+      if (parts.has(target) && !found.has(target)) found.set(target, picture);
+    }
+  }
+  return found;
+}
+
+/**
  * The parts a card leads on to, walking past the cards and options in between.
  *
  * A choice option carries the picture of the part it was offered for, and that part
@@ -799,6 +823,10 @@ function graphStory(reader, graph) {
   const operations = stageOps(order, "reset", graph.actions);
   const drawn = drawnCards(graph);
   const cards = cardPictures(reader, "img", order, land, drawn, null, graph.actions);
+  const grounds = cardGrounds(reader, "img", order, land, drawn, graph.actions);
+  // The scene the story's own player draws behind a part that names no picture of its own:
+  // it is what every chapter is seen against, whatever card introduced it.
+  const scene = reader.asset("img", graph.player);
   const sounds = cardAudio(reader, "sounds", order, land, null, graph.actions);
   const stages = storyStages(order, graph.actions);
   const named = namedParts(order, new Set(stages.map(([key]) => key)), land, graph.actions);
@@ -812,7 +840,8 @@ function graphStory(reader, graph) {
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
       gates: gates.get(key) ?? [],
-      image: stagePicture(reader, "img", key, stage, drawn) ?? cards.get(key) ?? null,
+      image: stagePicture(reader, "img", key, stage, drawn) ?? scene ?? cards.get(key) ?? null,
+      cardImage: grounds.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
       autoplay: stageAutoplay(stage),
       listed: named.has(key),
@@ -886,6 +915,7 @@ export function readStory(entries, level = "chapter") {
       next: part.next ?? null,
       nextGates: part.gates ?? [],
       image: part.image ?? null,
+      cardImage: part.cardImage ?? null,
       cardAudio: part.cardAudio ?? null,
       autoplay: part.autoplay !== false,
       hidden: Boolean(part.hidden),

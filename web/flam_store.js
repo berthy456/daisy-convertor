@@ -11,6 +11,8 @@ const CLOSE = new Set(["end", "until"]);
 const ESCAPES = { a: "\x07", b: "\x08", f: "\x0C", n: "\n", r: "\r", t: "\t", v: "\x0B" };
 const GRANT = /^state\.(inventory|compendium)\.([A-Za-z0-9_]+)\.saved\.(hidden|locked)$/;
 const HOLDING = /^state\.(inventory|compendium)\.([A-Za-z0-9_]+)$/;
+// The `setup()` call that names the picture the player draws behind the parts it plays.
+const PLAYER_CALL = /setDefaultAudioPlayerCover\(\s*(["'])(?:[^"'\\]|\\.)*?\1/;
 // The two ways a test asks for a flag to be absent.
 const NEGATING = [
   ["==", "false"],
@@ -61,6 +63,10 @@ const SCREENS = {
 const MENU = new Set(["Start", "EndStory", "LateralBackStory", "DisplayInventory", "DisplayCompendium"]);
 // The story's own cover, kept beside its pictures.
 const THUMBNAIL = "thumbnail.lif";
+// The picture the player draws behind a part when the story never names one of its own.
+const PLAYER_COVER = "player_cover.lif";
+// The store's own "no picture": a story that names it shows nothing behind its parts.
+const EMPTY_PICTURE = "empty.lif";
 
 export class FlamStoreError extends Error {}
 
@@ -516,11 +522,27 @@ const base = (path) => path.split("/").pop();
 /** Every script the story ships: its own, apart from the player modules it calls. */
 function read(scripts, files) {
   for (const { stem, source } of files) {
+    if (scripts.player === null) scripts.player = playerCover(source);
     for (const [name, body] of functions(tokens(source))) {
       scripts.screens.set(name, screen(name, stem, body, scripts));
     }
   }
   return scripts;
+}
+
+/**
+ * The picture the story's `setup()` puts behind every part it plays.
+ *
+ * The store's `audio-player` draws `Global.apDefaultCover` unless the screen it is showing names
+ * a picture of its own, and a story sets that default once, in its `setup()`. It is the scene the
+ * player shows *through* a chapter, which is not the picture the card's list shows the story
+ * under, nor the small key its chapter book draws for a chapter. A story that names none gets the
+ * player's own default; one that names the store's blank picture shows nothing.
+ */
+function playerCover(source) {
+  const found = PLAYER_CALL.exec(source);
+  const name = found ? unquote(found[0].slice(found[0].indexOf("(") + 1).trim()) : PLAYER_COVER;
+  return name.toLowerCase() === EMPTY_PICTURE ? "" : name;
 }
 
 /** Which part of the graph one screen of the store's player becomes. */
@@ -908,7 +930,7 @@ function cover(entries, root, title) {
  * the branch scripts under `script/`, its pictures under `img/` and its sounds under `sounds/`.
  */
 export function readGraph(entries, root = "") {
-  const scripts = { screens: new Map(), inventory: new Map(), compendium: new Map(), title: {} };
+  const scripts = { screens: new Map(), inventory: new Map(), compendium: new Map(), title: {}, player: null };
   read(scripts, storyScripts(entries, root));
   const opening = entry(scripts);
   const folder = root.split("/").filter(Boolean).pop() ?? "";
@@ -920,6 +942,7 @@ export function readGraph(entries, root = "") {
   return {
     meta: { title: text(title.title) ?? infoTitle(entries, root), subtitle: text(title.subtitle) ?? "" },
     title: { audio: text(title.audio), image: cover(entries, root, title) },
+    player: text(scripts.player),
     start: { action: start, index: 0 },
     stages: graph.stages,
     actions: graph.actions,

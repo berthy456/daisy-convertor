@@ -416,6 +416,10 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     menu,
     listed,
     book.chapters.map((chapter) => chapter.nextGates ?? []),
+    // The chapter list under HOME is the Telmi player's own shape: the Flam launcher keeps its
+    // own chapter book, and the Lunii's archive has no way to say "open this list at the entry
+    // the story has reached".
+    named && (options.player ?? "telmi") === "telmi",
   );
   const notes = buildNotes(book, menu, listed);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });

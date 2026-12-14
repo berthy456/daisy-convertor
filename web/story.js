@@ -273,8 +273,8 @@ function choiceActions(moves, land, opening) {
  * the conditions the story wrote on the entry that reaches that part, which its own
  * player reads to take one arm of a test instead of showing a wheel.
  */
-function partTargets(order, land, choices) {
-  const parts = storyStages(order);
+function partTargets(order, land, choices, actions = null) {
+  const parts = storyStages(order, actions);
   const at = new Map(parts.map(([key], number) => [key, number]));
 
   const reached = (move, walked, gate, origin) => {
@@ -384,12 +384,17 @@ export function renumberTargets(chapters, kept) {
 /**
  * The stages that are a part's own audio, not the card that introduces it.
  *
- * Back from a part goes to the card it came from; Back from a card goes nowhere,
- * because the player is already on the menu. A story whose stages say nothing about
- * Back has no cards to tell apart, so every stage with audio is taken as a part.
+ * A card is a stage the story's own chapter menu holds, and a stage whose Back button
+ * goes nowhere — the player is already on the menu. Back from a part goes to the card it
+ * came from, and a story that rewinds through its own menu names that same card on Back,
+ * so the menu is what settles it. A story whose stages say nothing about Back has no
+ * cards to tell apart, so every stage with audio is taken as a part.
  */
-function storyStages(order) {
-  const parts = order.filter(([, stage]) => stage.home || stage.homeTransition);
+function storyStages(order, actions = null) {
+  const cards = menuStages(actions);
+  const parts = order.filter(
+    ([key, stage]) => !cards.has(key) && (stage.home || stage.homeTransition),
+  );
   return parts.length ? parts : order.filter(([, stage]) => stage.audio);
 }
 
@@ -430,7 +435,9 @@ function namedParts(order, parts, land, actions) {
  * A chapter menu and a game's back menu are made of stages the story walks to on its
  * own, so rebuilding the part list rebuilds them too. A hint or an info screen sits
  * off that path: only the Back button reaches it, and a story rebuilt from the part
- * list alone would drop it.
+ * list alone would drop it. A stage carrying neither a sound nor a picture is routing
+ * rather than a part — the silent scene the interactive packs set between the Back
+ * button and their chapter list — and is left out.
  */
 function backStages(order, land) {
   const walked = new Set(order.map(([key]) => key));
@@ -438,7 +445,7 @@ function backStages(order, land) {
   for (const [key, stage] of order) {
     const move = stage.home || stage.homeTransition;
     if (!move || typeof move !== "object") continue;
-    const extra = land(move).filter(([name]) => name !== key && !walked.has(name));
+    const extra = land(move).filter(([name, node]) => name !== key && !walked.has(name) && (node.audio || node.image));
     if (extra.length) {
       found.set(key, extra);
       for (const [name] of extra) walked.add(name);
@@ -494,8 +501,8 @@ function operation(value) {
  * its own for, so the operations it performs move onto the part that follows: the
  * story still changes its inventory once, when that part plays.
  */
-function stageOps(order, resetKey) {
-  const names = new Set(storyStages(order).map(([key]) => key));
+function stageOps(order, resetKey, actions = null) {
+  const names = new Set(storyStages(order, actions).map(([key]) => key));
   const found = new Map();
   let carried = [];
   let reset = false;
@@ -573,8 +580,8 @@ function stagePicture(reader, folder, key, stage, drawn) {
  * card a part is landed on from counts: the story's own cover sits further up the
  * graph, and every part would take that one picture.
  */
-function cardPictures(reader, folder, order, land, drawn, opening = null) {
-  const parts = new Set(storyStages(order).map(([key]) => key));
+function cardPictures(reader, folder, order, land, drawn, opening = null, actions = null) {
+  const parts = new Set(storyStages(order, actions).map(([key]) => key));
   const found = new Map();
   for (const [key, stage] of order) {
     if (parts.has(key) || key === opening) continue;
@@ -615,8 +622,8 @@ function landedParts(move, land, parts, walked) {
  * the stage the story opens on is left out — its sound is the title the player
  * already plays before any part.
  */
-function cardAudio(reader, folder, order, land, opening = null) {
-  const parts = new Set(storyStages(order).map(([key]) => key));
+function cardAudio(reader, folder, order, land, opening = null, actions = null) {
+  const parts = new Set(storyStages(order, actions).map(([key]) => key));
   const found = new Map();
   for (const [key, stage] of order) {
     if (parts.has(key) || key === opening) continue;
@@ -698,12 +705,17 @@ function telmiStory(reader) {
   const own = credits(metadata.description);
   const land = graphLand(nodes);
   const order = follow(land, nodes.startAction);
-  const [targets, gates] = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
-  const operations = stageOps(order, "inventoryReset");
+  const [targets, gates] = partTargets(
+    order,
+    land,
+    choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction),
+    nodes.actions,
+  );
+  const operations = stageOps(order, "inventoryReset", nodes.actions);
   const drawn = drawnCards(nodes);
-  const cards = cardPictures(reader, "images", order, land, drawn);
-  const sounds = cardAudio(reader, "audios", order, land);
-  const stages = storyStages(order);
+  const cards = cardPictures(reader, "images", order, land, drawn, null, nodes.actions);
+  const sounds = cardAudio(reader, "audios", order, land, null, nodes.actions);
+  const stages = storyStages(order, nodes.actions);
   const named = namedParts(order, new Set(stages.map(([key]) => key)), land, nodes.actions);
   const parts = stages.map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };
@@ -778,12 +790,17 @@ function graphStory(reader, graph) {
   const card = graph.title && typeof graph.title === "object" ? graph.title : {};
   const land = graphLand(graph);
   const order = follow(land, graph.start);
-  const [targets, gates] = partTargets(order, land, choiceActions(walkedMoves(order, graph.start), land, graph.start));
-  const operations = stageOps(order, "reset");
+  const [targets, gates] = partTargets(
+    order,
+    land,
+    choiceActions(walkedMoves(order, graph.start), land, graph.start),
+    graph.actions,
+  );
+  const operations = stageOps(order, "reset", graph.actions);
   const drawn = drawnCards(graph);
-  const cards = cardPictures(reader, "img", order, land, drawn);
-  const sounds = cardAudio(reader, "sounds", order, land);
-  const stages = storyStages(order);
+  const cards = cardPictures(reader, "img", order, land, drawn, null, graph.actions);
+  const sounds = cardAudio(reader, "sounds", order, land, null, graph.actions);
+  const stages = storyStages(order, graph.actions);
   const named = namedParts(order, new Set(stages.map(([key]) => key)), land, graph.actions);
   const parts = stages.map(([key, stage]) => {
     const changed = operations.get(key) ?? { items: [], reset: false };

@@ -392,6 +392,73 @@ def test_a_listed_chapter_holds_the_slot_the_menu_counts() -> None:
     assert validate_nodes(nodes) == []
 
 
+def test_home_walks_the_story_to_its_own_chapter_list() -> None:
+    """The interactive packs the store sold leave HOME to the player's own way out: every
+    scene names one silent scene, whose OK press opens the chapter list. A story rebuilt
+    off a store card follows the same chain, so HOME no longer replays the part it was
+    pressed on."""
+    nodes = build_nodes(SAMPLE, menu_parts=[True, False, True], menu_back=True)
+
+    assert nodes["stages"]["s0"]["home"] == {"action": "backAction", "index": 0}
+    assert nodes["stages"]["s1"]["home"] == {"action": "backAction", "index": 0}
+    assert nodes["stages"]["m0"]["home"] == {"action": "backAction", "index": 0}
+    assert nodes["actions"]["backAction"] == [{"stage": "backStage"}]
+    assert nodes["stages"]["backStage"] == {
+        "image": None,
+        "audio": None,
+        "ok": {"action": "backChildAction", "indexItem": 0},
+        "home": {"action": "backAction", "index": 0},
+        "control": {"ok": True, "home": False, "autoplay": True},
+    }
+    assert validate_nodes(nodes) == []
+
+
+def test_the_chapter_list_under_home_holds_the_chapters_the_story_reached() -> None:
+    """A chapter's entry passes once the story has come to it, and the first entry stays
+    open: a list whose every entry fails restarts the story from the beginning."""
+    nodes = build_nodes(SAMPLE, menu_parts=[True, False, True], menu_back=True)
+
+    assert nodes["actions"]["backChildAction"] == [
+        {"stage": "m0"},
+        {"stage": "m2", "conditions": [{"comparator": 4, "item": 0, "number": 1}]},
+    ]
+    assert validate_nodes(nodes) == []
+
+
+def test_each_chapter_marks_its_own_place_in_the_list() -> None:
+    """The counter the list reads is set to the chapter's slot in it, the same hidden
+    counter the published interactive packs keep under the same name."""
+    nodes = build_nodes(SAMPLE, menu_parts=[True, False, True], menu_back=True)
+
+    assert nodes["inventory"][-1] == {
+        "name": "progression",
+        "initialNumber": 0,
+        "maxNumber": 9999,
+        "display": 2,
+    }
+    assert nodes["stages"]["s0"]["items"] == [{"type": 2, "item": 0, "number": 0}]
+    assert nodes["stages"]["s2"]["items"] == [{"type": 2, "item": 0, "number": 1}]
+    assert "items" not in nodes["stages"]["s1"]
+    assert validate_nodes(nodes) == []
+
+
+def test_a_story_with_one_chapter_needs_no_way_back_to_it() -> None:
+    nodes = build_nodes(SAMPLE, menu_parts=[True, False, False], menu_back=True)
+
+    assert "backAction" not in nodes["actions"]
+    assert "progression" not in [item["name"] for item in nodes.get("inventory", [])]
+    assert nodes["stages"]["s0"]["home"] == {"action": "m", "index": 0}
+    assert validate_nodes(nodes) == []
+
+
+def test_a_story_the_player_never_lists_keeps_its_own_back() -> None:
+    nodes = build_nodes(SAMPLE, menu_parts=[True, False, True])
+
+    assert "backAction" not in nodes["actions"]
+    assert "progression" not in [item["name"] for item in nodes.get("inventory", [])]
+    assert validate_nodes(nodes) == []
+
+
 def test_a_story_whose_list_starts_later_opens_on_its_first_part() -> None:
     """The menu holds the chapters the story lists, but the story still begins on its first
     part, or the parts before the first listed chapter would have nothing leading to them."""

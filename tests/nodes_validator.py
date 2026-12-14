@@ -51,6 +51,11 @@ def validate_nodes(nodes: dict[str, Any]) -> list[str]:
         targets = actions[action]
         if not isinstance(targets, list) or not targets:
             problems.append(f"action {action!r} is not a non-empty list")
+        elif "indexItem" in transition:
+            # `indexItem` names an inventory amount the player lands on this entry's index in.
+            item = transition["indexItem"]
+            if not isinstance(item, int) or not 0 <= item < len(nodes.get("inventory") or ()):
+                problems.append(f"{where} indexItem {item!r} names no inventory item")
         elif not isinstance(index, int) or not 0 <= index < len(targets):
             problems.append(f"{where} index {index!r} is outside action {action!r}")
 

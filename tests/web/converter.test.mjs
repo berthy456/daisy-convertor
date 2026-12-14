@@ -651,9 +651,12 @@ test("the inventory and its icons are written back into the story", async () => 
   const again = await buildStoryZip(inventoryStory(story), silent);
   const nodes = nodesOf(again);
 
-  assert.deepEqual(nodes.inventory, INVENTORY);
-  assert.deepEqual(nodes.stages.s0.items, [{ type: 1, item: 0, number: 2 }]);
-  assert.deepEqual(nodes.stages.s1.items, [{ type: 3, item: 1, assignItem: 0 }]);
+  assert.deepEqual(nodes.inventory, [
+    ...INVENTORY,
+    { name: "progression", initialNumber: 0, maxNumber: 9999, display: 2 },
+  ]);
+  assert.deepEqual(nodes.stages.s0.items, [{ type: 1, item: 0, number: 2 }, { type: 2, item: 2, number: 0 }]);
+  assert.deepEqual(nodes.stages.s1.items, [{ type: 3, item: 1, assignItem: 0 }, { type: 2, item: 2, number: 1 }]);
   assert.equal(nodes.stages.s1.inventoryReset, true);
   assert.equal(nodes.stages.s0.inventoryReset, undefined);
 
@@ -725,8 +728,8 @@ test("dropping a part a choice offers leaves the choice a plain way on", async (
 
 const PARTS = ["s0", "s1", "s2"];
 const CHOICE = [[1], [0, 2], []];
-const held = (menuParts, next = null) =>
-  buildNodes(PARTS, [], [], false, [], null, null, next, true, null, null, null, null, true, menuParts);
+const held = (menuParts, next = null, back = false) =>
+  buildNodes(PARTS, [], [], false, [], null, null, next, true, null, null, null, null, true, menuParts, null, back);
 
 test("the menu holds only the parts the story lists", () => {
   const nodes = held([true, false, true]);
@@ -742,6 +745,49 @@ test("the menu holds only the parts the story lists", () => {
 
 test("a listed chapter holds the slot the menu counts", () => {
   assert.deepEqual(held([true, false, true]).stages.s2.home, { action: "m", index: 1 }, "the slots are counted over the cards the menu holds");
+});
+
+test("home walks the story to its own chapter list", () => {
+  const nodes = held([true, false, true], null, true);
+  assert.deepEqual(nodes.stages.s0.home, { action: "backAction", index: 0 });
+  assert.deepEqual(nodes.stages.s1.home, { action: "backAction", index: 0 });
+  assert.deepEqual(nodes.stages.m0.home, { action: "backAction", index: 0 });
+  assert.deepEqual(nodes.actions.backAction, [{ stage: "backStage" }]);
+  assert.deepEqual(nodes.stages.backStage, {
+    image: null,
+    audio: null,
+    ok: { action: "backChildAction", indexItem: 0 },
+    home: { action: "backAction", index: 0 },
+    control: { ok: true, home: false, autoplay: true },
+  });
+});
+
+test("the chapter list under home holds the chapters the story reached", () => {
+  assert.deepEqual(held([true, false, true], null, true).actions.backChildAction, [
+    { stage: "m0" },
+    { stage: "m2", conditions: [{ comparator: 4, item: 0, number: 1 }] },
+  ]);
+});
+
+test("each chapter marks its own place in the list", () => {
+  const nodes = held([true, false, true], null, true);
+  assert.deepEqual(nodes.inventory.at(-1), { name: "progression", initialNumber: 0, maxNumber: 9999, display: 2 });
+  assert.deepEqual(nodes.stages.s0.items, [{ type: 2, item: 0, number: 0 }]);
+  assert.deepEqual(nodes.stages.s2.items, [{ type: 2, item: 0, number: 1 }]);
+  assert.equal(nodes.stages.s1.items, undefined, "a part the list does not hold marks nothing");
+});
+
+test("a story with one chapter needs no way back to it", () => {
+  const nodes = held([true, false, false], null, true);
+  assert.equal(nodes.actions.backAction, undefined);
+  assert.equal((nodes.inventory ?? []).some((item) => item.name === "progression"), false);
+  assert.deepEqual(nodes.stages.s0.home, { action: "m", index: 0 });
+});
+
+test("a story the player never lists keeps its own back", () => {
+  const nodes = held([true, false, true], null, false);
+  assert.equal(nodes.actions.backAction, undefined);
+  assert.equal((nodes.inventory ?? []).some((item) => item.name === "progression"), false);
 });
 
 test("a story whose list starts later opens on its first part", () => {

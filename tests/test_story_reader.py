@@ -432,6 +432,19 @@ def test_a_hint_the_converter_wrote_reads_back_as_a_hint(tmp_path: Path) -> None
     assert [chapter.back for chapter in book.chapters] == [None, 2, None]
 
 
+def test_a_story_that_rewinds_through_its_menu_reads_the_same_parts(tmp_path: Path) -> None:
+    """The chapter list HOME walks to is made of the story's own cards, and a card is not a
+    part: naming those cards on Back does not add them to the part list, nor move a part's
+    title onto the card that introduces it."""
+    nodes = build_nodes(["s0", "s1", "s2"], ["c0.mp3", "c1.mp3", "c2.mp3"], menu_back=True)
+    notes = {name: {"title": f"Chapitre {name}", "notes": ""} for name in nodes["stages"] if name.startswith("s")}
+    book = extract(pack_of(write_story(tmp_path, nodes=nodes, notes=notes)))
+
+    assert [chapter.title for chapter in book.chapters] == ["Chapitre s0", "Chapitre s1", "Chapitre s2"]
+    assert [chapter.listed for chapter in book.chapters] == [True, True, True]
+    assert book.inventory[-1].name == "progression"
+
+
 def test_a_branch_running_back_into_the_story_is_read_once(tmp_path: Path) -> None:
     # `q1` runs into `q3`, which the choice already offers beside it, and `q2` runs
     # back to `s0`, which is where the choice came from.

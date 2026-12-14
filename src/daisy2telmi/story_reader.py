@@ -370,6 +370,7 @@ def _part_targets(
     order: list[tuple[str, dict]],
     lands: Callable[[object], list[Landed]],
     choices: set[object],
+    menu: object = None,
 ) -> tuple[dict[str, tuple[int, ...] | None], dict[str, tuple[tuple[dict, ...], ...]]]:
     """Where each part's OK press leads, as the numbers of the parts it can land on.
 
@@ -381,7 +382,7 @@ def _part_targets(
     the conditions the story wrote on the entry that reaches that part, which its own
     player reads to take one arm of a test instead of showing a wheel.
     """
-    parts = _story_stages(order)
+    parts = _story_stages(order, menu)
     at = {key: number for number, (key, _) in enumerate(parts)}
 
     def reached(
@@ -445,7 +446,9 @@ def _operation(value: dict) -> ItemOp:
     )
 
 
-def _stage_ops(order: list[tuple[str, dict]], reset_key: str) -> dict[str, tuple[tuple[ItemOp, ...], bool]]:
+def _stage_ops(
+    order: list[tuple[str, dict]], reset_key: str, menu: object = None
+) -> dict[str, tuple[tuple[ItemOp, ...], bool]]:
     """The inventory operations each part stage performs, with those written on the
     stages that lead into it.
 
@@ -453,9 +456,7 @@ def _stage_ops(order: list[tuple[str, dict]], reset_key: str) -> dict[str, tuple
     of its own for, so the operations it performs move onto the part that follows:
     the story still changes its inventory once, when that part plays.
     """
-    parts = [(key, stage) for key, stage in order if stage.get("home") or stage.get("homeTransition")]
-    if not parts:
-        parts = [(key, stage) for key, stage in order if stage.get("audio")]
+    parts = {key for key, _ in _story_stages(order, menu)}
     found: dict[str, tuple[tuple[ItemOp, ...], bool]] = {}
     carried: tuple[ItemOp, ...] = ()
     reset = False
@@ -463,7 +464,7 @@ def _stage_ops(order: list[tuple[str, dict]], reset_key: str) -> dict[str, tuple
         raw = stage.get("items")
         operations = tuple(_operation(value) for value in raw if isinstance(value, dict)) if isinstance(raw, list) else ()
         stage_reset = bool(stage.get(reset_key))
-        if key in {name for name, _ in parts}:
+        if key in parts:
             found[key] = (carried + operations, reset or stage_reset)
             carried, reset = (), False
         else:
@@ -490,14 +491,21 @@ def _inventory(root: Path, raw: object, folder: str, numbers: tuple[str, str]) -
     )
 
 
-def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+def _story_stages(order: list[tuple[str, dict]], menu: object = None) -> list[tuple[str, dict]]:
     """The stages that are a part's own audio, not the card that introduces it.
 
-    Back from a part goes to the card it came from; Back from a card goes nowhere,
-    because the player is already on the menu. A story whose stages say nothing about
-    Back has no cards to tell apart, so every stage with audio is taken as a part.
+    A card is a stage the story's own chapter menu holds, and a stage whose Back button
+    goes nowhere — the player is already on the menu. Back from a part goes to the card it
+    came from, and a story that rewinds through its own menu names that same card on Back,
+    so the menu is what settles it. A story whose stages say nothing about Back has no
+    cards to tell apart, so every stage with audio is taken as a part.
     """
-    parts = [(key, stage) for key, stage in order if stage.get("home") or stage.get("homeTransition")]
+    cards = _menu_stages(menu)
+    parts = [
+        (key, stage)
+        for key, stage in order
+        if key not in cards and (stage.get("home") or stage.get("homeTransition"))
+    ]
     return parts or [(key, stage) for key, stage in order if stage.get("audio")]
 
 
@@ -509,7 +517,9 @@ def _back_stages(
     A chapter menu and a game's back menu are made of stages the story walks to on its
     own, so rebuilding the part list rebuilds them too. A hint or an info screen sits
     off that path: only the Back button reaches it, and a story rebuilt from the part
-    list alone would drop it.
+    list alone would drop it. A stage carrying neither a sound nor a picture is routing
+    rather than a part — the silent scene the interactive packs set between the Back
+    button and their chapter list — and is left out.
     """
     walked = {key for key, _ in order}
     found: dict[str, list[tuple[str, dict]]] = {}
@@ -517,7 +527,11 @@ def _back_stages(
         move = stage.get("home") or stage.get("homeTransition")
         if not isinstance(move, dict):
             continue
-        extra = [(name, node) for name, node, _, _ in lands(move) if name != key and name not in walked]
+        extra = [
+            (name, node)
+            for name, node, _, _ in lands(move)
+            if name != key and name not in walked and (node.get("audio") or node.get("image"))
+        ]
         if extra:
             found[key] = extra
             walked.update(name for name, _ in extra)
@@ -564,6 +578,7 @@ def _card_pictures(
     lands: Callable[[object], list[Landed]],
     drawn: bool,
     opening: str | None = None,
+    menu: object = None,
 ) -> dict[str, Path]:
     """Each part's picture, taken from the card the player reaches it from.
 
@@ -579,7 +594,7 @@ def _card_pictures(
     The screen the story opens on is left out — its picture is the cover, which sits
     above every part rather than on the way to one of them.
     """
-    parts = {key for key, _ in _story_stages(order)}
+    parts = {key for key, _ in _story_stages(order, menu)}
     found: dict[str, Path] = {}
 
     def landed(move: object, walked: set[str]) -> list[str]:
@@ -611,6 +626,7 @@ def _card_audio(
     order: list[tuple[str, dict]],
     lands: Callable[[object], list[Landed]],
     opening: str | None = None,
+    menu: object = None,
 ) -> dict[str, Path]:
     """Each part's card sound, taken from the card the player reaches it from.
 
@@ -621,7 +637,7 @@ def _card_audio(
     the stage the story opens on is left out — its sound is the title the player
     already plays before any part.
     """
-    parts = {key for key, _ in _story_stages(order)}
+    parts = {key for key, _ in _story_stages(order, menu)}
     found: dict[str, Path] = {}
     for key, stage in order:
         if key in parts or key == opening:
@@ -682,14 +698,17 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     credits = _credits(metadata.get("description"))
     lands = _graph_lands(nodes.get("stages"), nodes.get("actions"))
     start = nodes.get("startAction")
+    menu = nodes.get("actions")
     order = _follow(lands, start)
-    targets, gates = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
-    operations = _stage_ops(order, "inventoryReset")
+    targets, gates = _part_targets(
+        order, lands, _choice_actions(_walked_moves(order, start), lands, start), menu
+    )
+    operations = _stage_ops(order, "inventoryReset", menu)
     drawn = _drawn_cards(nodes)
-    cards = _card_pictures(root, "images", order, lands, drawn)
-    sounds = _card_audio(root, "audios", order, lands)
-    stages = _story_stages(order)
-    named = _named_parts(order, {key for key, _ in stages}, lands, nodes.get("actions"))
+    cards = _card_pictures(root, "images", order, lands, drawn, menu=menu)
+    sounds = _card_audio(root, "audios", order, lands, menu=menu)
+    stages = _story_stages(order, menu)
+    named = _named_parts(order, {key for key, _ in stages}, lands, menu)
     parts: list[_Part] = []
     for key, stage in stages:
         note = notes.get(key)
@@ -798,14 +817,17 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
     title = graph.get("title") if isinstance(graph.get("title"), dict) else {}
     lands = _graph_lands(graph.get("stages"), graph.get("actions"))
     start = graph.get("start")
+    menu = graph.get("actions")
     order = _follow(lands, start)
-    targets, gates = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
-    operations = _stage_ops(order, "reset")
+    targets, gates = _part_targets(
+        order, lands, _choice_actions(_walked_moves(order, start), lands, start), menu
+    )
+    operations = _stage_ops(order, "reset", menu)
     drawn = _drawn_cards(graph)
-    cards = _card_pictures(root, "img", order, lands, drawn)
-    sounds = _card_audio(root, "sounds", order, lands)
-    stages = _story_stages(order)
-    named = _named_parts(order, {key for key, _ in stages}, lands, graph.get("actions"))
+    cards = _card_pictures(root, "img", order, lands, drawn, menu=menu)
+    sounds = _card_audio(root, "sounds", order, lands, menu=menu)
+    stages = _story_stages(order, menu)
+    named = _named_parts(order, {key for key, _ in stages}, lands, menu)
     parts: list[_Part] = []
     for key, stage in stages:
         ops, reset = operations.get(key, ((), False))

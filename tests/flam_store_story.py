@@ -22,8 +22,16 @@ ITEM = "clef"
 ITEM_TITLE = "La clef du moulin"
 SOUVENIR = "meule"
 SOUVENIR_TITLE = "La meule"
-# The parts the story walks through, in the order its own scripts walk them.
-CHAPTERS = ("Autour de la maison", "Ou vont le loup et le renard ?", "Le pont", "Le moulin", "Fin")
+# The parts the story runs through, in the order its reader numbers them.
+CHAPTERS = (
+    "Autour de la maison",
+    "Ou vont le loup et le renard ?",
+    "Le pont",
+    "Le moulin",
+    "Nouvel objet !",
+    "Souvenir !",
+    "Fin",
+)
 
 FRAME = bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(413)
 MP3 = FRAME * 6
@@ -188,11 +196,11 @@ end
 function Mini_Story.A03_hnotif()
     state.compendium.meule.saved.locked = false
     Global.load_module("horizontal-notification", "").create({
-        upText = "Souvenir !",
-        title = "La meule du moulin",
+        upText = state.compendium.meule.notification.notif_title,
+        title = state.compendium.meule.notification.notif_text,
         buttonText = "Continuer",
-        audio = "ajout_meule.mp3",
-        image = "A03_hnotif.lif",
+        audio = state.compendium.meule.notification.notif_audio,
+        image = state.compendium.meule.notification.notif_image,
         anim = 1,
         cb = Mini_Story.Fin
     })
@@ -240,6 +248,13 @@ function Mini_Inventory.InitVariables()
             img = "titre_inv_meule.lif",
             saved = {
                 locked = true
+            },
+            notification = {
+                notif_title = "Souvenir !",
+                notif_text = "La meule du moulin",
+                notif_audio = "ajout_meule.mp3",
+                notif_image = "A03_hnotif.lif",
+                A02_played = false
             }
         }
     end

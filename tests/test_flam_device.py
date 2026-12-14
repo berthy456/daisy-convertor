@@ -775,10 +775,12 @@ def test_the_rewritten_story_reads_back_as_a_story_of_its_own(tmp_path: Path) ->
         "c2.mp3",
         "c3.mp3",
         None,
+        None,
+        None,
     ], "the chapters the store announced keep their card, the screens it ran through inside them do not"
-    assert [chapter.listed for chapter in book.chapters] == [True, False, True, True, False]
+    assert [chapter.listed for chapter in book.chapters] == [True, False, True, True, False, False, False]
     assert book.chapters[1].next == (2, 3), "the wheel the store drew is still a choice"
-    assert book.chapters[3].items[0].type == 2, "the item the store handed over is still granted"
+    assert book.chapters[4].items[0].type == 2, "the item the store handed over is still granted"
     assert book.inventory[0].name == flam_store_story.ITEM_TITLE
 
 
@@ -792,7 +794,7 @@ def test_a_store_story_carries_the_numbers_its_own_book_gives_its_chapters(tmp_p
     with detector.open_pack(flam_device.dump(card, UUID_TEXT, tmp_path / "dumps")) as pack:
         book = story_reader.read_story(pack)
 
-    assert [chapter.listed_at for chapter in book.chapters] == [1, None, 2, 3, None]
+    assert [chapter.listed_at for chapter in book.chapters] == [1, None, 2, 3, None, None, None]
 
 
 def test_a_uuid_that_is_not_a_folder_name_is_refused(tmp_path: Path) -> None:

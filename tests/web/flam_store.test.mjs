@@ -39,7 +39,15 @@ const TITLE = "Le loup et le renard";
 const SUBTITLE = "Un conte de la foret";
 const ITEM_TITLE = "La clef du moulin";
 const SOUVENIR_TITLE = "La meule";
-const CHAPTERS = ["Autour de la maison", "Ou vont le loup et le renard ?", "Le pont", "Le moulin", "Fin"];
+const CHAPTERS = [
+  "Autour de la maison",
+  "Ou vont le loup et le renard ?",
+  "Le pont",
+  "Le moulin",
+  "Nouvel objet !",
+  "Souvenir !",
+  "Fin",
+];
 
 const MAIN_LUA = `
 function IntroCard()
@@ -201,11 +209,11 @@ end
 function Mini_Story.A03_hnotif()
     state.compendium.meule.saved.locked = false
     Global.load_module("horizontal-notification", "").create({
-        upText = "Souvenir !",
-        title = "La meule du moulin",
+        upText = state.compendium.meule.notification.notif_title,
+        title = state.compendium.meule.notification.notif_text,
         buttonText = "Continuer",
-        audio = "ajout_meule.mp3",
-        image = "A03_hnotif.lif",
+        audio = state.compendium.meule.notification.notif_audio,
+        image = state.compendium.meule.notification.notif_image,
         anim = 1,
         cb = Mini_Story.Fin
     })
@@ -253,6 +261,13 @@ function Mini_Inventory.InitVariables()
             img = "titre_inv_meule.lif",
             saved = {
                 locked = true
+            },
+            notification = {
+                notif_title = "Souvenir !",
+                notif_text = "La meule du moulin",
+                notif_audio = "ajout_meule.mp3",
+                notif_image = "A03_hnotif.lif",
+                A02_played = false
             }
         }
     end
@@ -390,17 +405,28 @@ test("the picture an image-choice screen names for itself is read", () => {
   assert.ok(!story.A01_list.text, "the screen names no title, only its picture");
 });
 
-test("an item the story handed over is granted on the part it ran on to", () => {
+test("the screen announcing a new item wins it on its own part", () => {
   const story = graph();
 
-  assert.ok(!story.stages.A02_hnotif.home, "the notification is a card, not a part");
-  assert.deepEqual(story.stages.A03.items, [{ type: 2, item: 0, number: 1 }]);
-  assert.deepEqual(story.stages.Fin.items, [{ type: 2, item: 1, number: 1 }],
+  assert.deepEqual(story.stages.A02_hnotif.home, { action: "A01", index: 0 },
+    "the announcement is a part the player stands on, not a card the story runs on from");
+  assert.deepEqual(story.stages.A02_hnotif.items, [{ type: 2, item: 0, number: 1 }]);
+  assert.deepEqual(story.stages.A03_hnotif.items, [{ type: 2, item: 1, number: 1 }],
     "the souvenir the story unlocks is granted the same way as the item");
+  assert.ok(!story.stages.A03.items, "and it is not granted a second time on the next part");
+  assert.ok(!story.stages.Fin.items);
   assert.deepEqual(story.inventory, [
     { name: ITEM_TITLE, init: 0, max: 1, image: "titre_inv_clef.lif" },
     { name: SOUVENIR_TITLE, init: 0, max: 1, image: "titre_inv_meule.lif" },
   ], "the malle leads the one collection our player has, whatever number each list gave its own entry");
+});
+
+test("a screen reading its wording off a souvenir keeps that wording", () => {
+  const story = graph().stages;
+
+  assert.equal(story.A03_hnotif.text, "Souvenir !");
+  assert.equal(story.A03_hnotif.audio, "ajout_meule.mp3");
+  assert.equal(story.A03_hnotif.image, "A03_hnotif.lif");
 });
 
 test("a test calling a test is written as one action", () => {
@@ -496,16 +522,28 @@ test("the store's own folder is read as a story", () => {
   );
   assert.deepEqual(
     book.chapters.map((chapter) => chapter.image?.name ?? null),
-    ["img/titre_chapitre.lif", null, "img/A01_list_ch1.lif", "img/A01_list_ch2.lif", "img/fin.lif"],
+    [
+      "img/titre_chapitre.lif",
+      null,
+      "img/A01_list_ch1.lif",
+      "img/A01_list_ch2.lif",
+      "img/A02_hnotif.lif",
+      "img/A03_hnotif.lif",
+      "img/fin.lif",
+    ],
     "a chapter reached from an option keeps the picture that option was shown with",
   );
   assert.deepEqual(
     book.chapters.map((chapter) => chapter.cardAudio?.name ?? null),
-    ["sounds/titre_A01.mp3", null, "sounds/titre_A02.mp3", "sounds/titre_A03.mp3", "sounds/ajout_meule.mp3"],
+    ["sounds/titre_A01.mp3", null, "sounds/titre_A02.mp3", "sounds/titre_A03.mp3", null, null, null],
   );
   assert.deepEqual(book.chapters[1].next, [2, 3]);
-  assert.deepEqual(book.chapters.map((chapter) => chapter.autoplay), [true, true, false, false, false]);
-  assert.deepEqual(book.chapters.slice(3).map((chapter) => chapter.items[0].item), [0, 1]);
+  assert.deepEqual(book.chapters.map((chapter) => chapter.autoplay), [true, true, false, false, false, false, false]);
+  assert.deepEqual(
+    book.chapters.slice(4, 6).map((chapter) => chapter.items[0].item),
+    [0, 1],
+    "each announcement wins the item it announces, on its own part",
+  );
   assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE, SOUVENIR_TITLE]);
   assert.deepEqual(
     book.frontMatter.map((segment) => segment.src),
@@ -518,10 +556,19 @@ test("the store's own folder is read as a story", () => {
 test("a part one arm of a test leads to keeps that test", () => {
   const book = extractBook(chain());
 
-  const part = book.chapters.find((chapter) => chapter.title === "Le moulin");
-  assert.ok(part.next && part.next.length === 2);
+  const at = new Map(book.chapters.map((chapter, number) => [chapter.title, number]));
+  const part = book.chapters[at.get("Le moulin")];
+  assert.deepEqual(
+    part.next,
+    [at.get("Le pont"), at.get("Souvenir !"), at.get("Fin")],
+  );
   assert.deepEqual(part.nextGates[0], [{ comparator: 2, item: 1, number: 0 }], "the chapter one arm leads to");
-  assert.deepEqual(part.nextGates[1], [], "and the screen both arms lead to is taken either way");
+  assert.deepEqual(
+    part.nextGates[1],
+    [{ comparator: 2, item: 1, number: 0 }, { comparator: 2, item: 0, number: 0 }],
+    "the announcement the inner test's first arm leads to keeps both tests",
+  );
+  assert.deepEqual(part.nextGates[2], [], "and the screen every arm leads to is taken either way");
 });
 
 test("the picture a choice option carries becomes the chapter it offers", () => {
@@ -544,7 +591,7 @@ test("the story carries the numbers its own book gives its chapters", () => {
 
   assert.deepEqual(
     book.chapters.map((chapter) => chapter.listedAt ?? null),
-    [1, null, 2, 3, null],
+    [1, null, 2, 3, null, null, null],
     "its chapter book walks these numbers, so they are the order its chapters are listed in",
   );
 });
@@ -617,7 +664,7 @@ test("a story the store sold is written out as a standard pack, and reads back a
   assert.deepEqual(CHAPTERS.map((_, n) => holds(`sounds/s${n}.mp3`)), CHAPTERS.map(() => true), "each chapter plays its own sound");
   assert.deepEqual(
     CHAPTERS.map((_, n) => holds(`img/s${n}.lif`)),
-    [true, false, true, true, true],
+    [true, false, true, true, true, true, true],
     "each part carries its own picture, except the one that brought none",
   );
   assert.equal(holds("img/m1.lif"), false, "the part that brought no picture of its own is left without one");
@@ -640,16 +687,16 @@ test("a story the store sold is written out as a standard pack, and reads back a
   );
   assert.deepEqual(
     book.chapters.map((chapter) => chapter.listed),
-    [true, false, true, true, false],
+    [true, false, true, true, false, false, false],
     "the chapters the store announced are the ones its own list holds",
   );
   assert.deepEqual(
     book.chapters.map((chapter) => chapter.cardAudio?.name ?? null),
-    ["sounds/c0.mp3", null, "sounds/c2.mp3", "sounds/c3.mp3", null],
+    ["sounds/c0.mp3", null, "sounds/c2.mp3", "sounds/c3.mp3", null, null, null],
     "the chapters the store announced keep their card, the screens it ran through inside them do not",
   );
   assert.deepEqual(book.inventory.map((item) => item.name), [ITEM_TITLE, SOUVENIR_TITLE]);
-  assert.deepEqual(book.chapters[3].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
+  assert.deepEqual(book.chapters[4].items, [{ type: 2, item: 0, number: 1, assignItem: null, playingTime: false }]);
 });
 
 // The store story branches, yet its own chapter list holds the chapters it announced, so

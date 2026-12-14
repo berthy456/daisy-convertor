@@ -564,6 +564,10 @@ class Graph {
     for (const screen of scripts.screens.values()) {
       if (screen.jump) this.jumps.set(screen.name, this.branchTarget(screen));
     }
+    this.tables = new Map([
+      ["inventory", scripts.inventory],
+      ["compendium", scripts.compendium],
+    ]);
     // The store keeps its malle and its souvenirs in two lists; our player has one collection.
     this.rows = new Map();
     for (const table of [scripts.inventory, scripts.compendium]) {
@@ -621,6 +625,25 @@ class Graph {
   }
 
   /**
+   * The wording a screen reads out of the story's own collections.
+   *
+   * A souvenir announcement writes none of its own: its heading, its line, its sound and its
+   * picture are the `notification` fields the inventory script fills for that souvenir.
+   */
+  word(value) {
+    if (typeof value === "string") return text(value);
+    if (!isName(value)) return null;
+    const parts = value.path.split(".");
+    let found = parts[0] === "state" && parts.length > 2 ? this.tables.get(parts[1]) : undefined;
+    for (const step of parts.slice(2)) {
+      if (found instanceof Map) found = found.get(step);
+      else if (isDict(found)) found = found[step];
+      else return null;
+    }
+    return text(found);
+  }
+
+  /**
    * The key a move lands on to show this function, writing the screens it needs first.
    *
    * `branch` marks a move the player picks: one entry of a choice list, or one arm of a
@@ -651,12 +674,18 @@ class Graph {
       return this.landed.get(resolved);
     }
     const stage = { ctrl: { ok: true, home: true, autoplay: what !== CARD && !branch } };
-    let title = text(screen.args.song_name) ?? text(screen.args.title);
-    if (what === CARD) title = text(screen.args.upText) ?? title;
+    let title = this.word(screen.args.song_name) ?? this.word(screen.args.title);
+    if (what === CARD) title = this.word(screen.args.upText) ?? title;
     if (title) stage.text = title;
-    const sound = text(screen.args.audio_path) ?? text(screen.args.audio) ?? text(screen.args.title_audio);
+    const sound =
+      this.word(screen.args.audio_path) ??
+      this.word(screen.args.audio) ??
+      this.word(screen.args.title_audio);
     if (sound) stage.audio = sound;
-    const picture = text(screen.args.image) ?? text(screen.args.image_path) ?? text(screen.args.title_image);
+    const picture =
+      this.word(screen.args.image) ??
+      this.word(screen.args.image_path) ??
+      this.word(screen.args.title_image);
     if (picture) stage.image = picture;
     if (what === CHOICE) {
       const options = this.options(key, screen);
@@ -669,7 +698,10 @@ class Graph {
     } else {
       stage.ok = this.move(this.callback(screen));
     }
-    if (what !== CARD) stage.home = this.start;
+    // A notification the player sees something on is a beat of the story, and keeps a Back of
+    // its own like every other part. One that shows nothing is only a step on the way to the
+    // next screen, and the rebuilt story has no stage of its own for it.
+    if (what !== CARD || title || sound || picture) stage.home = this.start;
     // The place the store's own chapter book holds this chapter: its view walks the numbers
     // 1..n and takes the chapter carrying each, not the order its story reaches them in.
     if (Number.isInteger(screen.chapter?.order)) stage.order = screen.chapter.order;
@@ -787,11 +819,11 @@ class Graph {
       if (!isDict(item)) return;
       const option = `${key}_${position}`;
       const stage = { ctrl: { ok: true, home: false, autoplay: false } };
-      const label = text(item.label);
+      const label = this.word(item.label);
       if (label) stage.text = label;
-      const sound = text(item.audio);
+      const sound = this.word(item.audio);
       if (sound) stage.audio = sound;
-      const picture = text(item.img);
+      const picture = this.word(item.img);
       if (picture) stage.image = picture;
       stage.ok = this.move(named(item.cb), true);
       this.stages[option] = stage;

@@ -587,6 +587,7 @@ class _Graph:
             if screen.jump
         }
         # The store keeps its malle and its souvenirs in two lists; our player has one collection.
+        self.tables = {"inventory": scripts.inventory, "compendium": scripts.compendium}
         self.rows: dict[str, dict] = {}
         for table in (scripts.inventory, scripts.compendium):
             for key, row in sorted(table.items(), key=lambda item: (_order(item[1]), item[0])):
@@ -636,6 +637,25 @@ class _Graph:
         landed = self._ensure(name, branch) if name else None
         return {"action": landed, "index": 0} if landed else None
 
+    def _word(self, value: object) -> str | None:
+        """The wording a screen reads out of the story's own collections.
+
+        A souvenir announcement writes none of its own: its heading, its line, its sound and its
+        picture are the `notification` fields the inventory script fills for that souvenir.
+        """
+        if isinstance(value, str):
+            return _text(value)
+        if not isinstance(value, Name):
+            return None
+        parts = value.path.split(".")
+        table = self.tables.get(parts[1]) if parts[:1] == ["state"] and len(parts) > 2 else None
+        found: object = table
+        for step in parts[2:]:
+            if not isinstance(found, dict):
+                return None
+            found = found.get(step)
+        return _text(found)
+
     def _ensure(self, name: str | None, branch: bool = False) -> str | None:
         """The key a move lands on to show this function, writing the screens it needs first.
 
@@ -665,22 +685,22 @@ class _Graph:
             ]
             return self.landed[name]
         stage: dict = {"ctrl": {"ok": True, "home": True, "autoplay": kind != _CARD and not branch}}
-        title = _text(screen.args.get("song_name")) or _text(screen.args.get("title"))
+        title = self._word(screen.args.get("song_name")) or self._word(screen.args.get("title"))
         if kind == _CARD:
-            title = _text(screen.args.get("upText")) or title
+            title = self._word(screen.args.get("upText")) or title
         if title:
             stage["text"] = title
         sound = (
-            _text(screen.args.get("audio_path"))
-            or _text(screen.args.get("audio"))
-            or _text(screen.args.get("title_audio"))
+            self._word(screen.args.get("audio_path"))
+            or self._word(screen.args.get("audio"))
+            or self._word(screen.args.get("title_audio"))
         )
         if sound:
             stage["audio"] = sound
         picture = (
-            _text(screen.args.get("image"))
-            or _text(screen.args.get("image_path"))
-            or _text(screen.args.get("title_image"))
+            self._word(screen.args.get("image"))
+            or self._word(screen.args.get("image_path"))
+            or self._word(screen.args.get("title_image"))
         )
         if picture:
             stage["image"] = picture
@@ -693,7 +713,10 @@ class _Graph:
                 stage["ok"] = self._move(self._callback(screen))
         else:
             stage["ok"] = self._move(self._callback(screen))
-        if kind != _CARD:
+        # A notification the player sees something on is a beat of the story, and keeps a Back of
+        # its own like every other part. One that shows nothing is only a step on the way to the
+        # next screen, and the rebuilt story has no stage of its own for it.
+        if kind != _CARD or title or sound or picture:
             stage["home"] = self.start
         number = (screen.chapter or {}).get("order")
         if isinstance(number, int):
@@ -810,13 +833,13 @@ class _Graph:
                 continue
             option = f"{key}_{position}"
             stage: dict = {"ctrl": {"ok": True, "home": False, "autoplay": False}}
-            label = _text(entry.get("label"))
+            label = self._word(entry.get("label"))
             if label:
                 stage["text"] = label
-            sound = _text(entry.get("audio"))
+            sound = self._word(entry.get("audio"))
             if sound:
                 stage["audio"] = sound
-            picture = _text(entry.get("img"))
+            picture = self._word(entry.get("img"))
             if picture:
                 stage["image"] = picture
             stage["ok"] = self._move(_name(entry.get("cb")), True)

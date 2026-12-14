@@ -95,18 +95,31 @@ def test_the_picture_an_image_choice_screen_names_for_itself_is_read(tmp_path: P
     assert not graph["stages"]["A01_list"].get("text"), "the screen names no title, only its picture"
 
 
-def test_an_item_the_story_handed_over_is_granted_on_the_part_it_ran_on_to(story: Path) -> None:
+def test_the_screen_announcing_a_new_item_wins_it_on_its_own_part(story: Path) -> None:
     graph = _graph(story)
 
-    assert not graph["stages"]["A02_hnotif"].get("home"), "the notification is a card, not a part"
-    assert graph["stages"]["A03"]["items"] == [{"type": 2, "item": 0, "number": 1}]
-    assert graph["stages"]["Fin"]["items"] == [{"type": 2, "item": 1, "number": 1}], (
+    assert graph["stages"]["A02_hnotif"]["home"] == {"action": "A01", "index": 0}, (
+        "the announcement is a part the player stands on, not a card the story runs on from"
+    )
+    assert graph["stages"]["A02_hnotif"]["items"] == [{"type": 2, "item": 0, "number": 1}]
+    assert graph["stages"]["A03_hnotif"]["items"] == [{"type": 2, "item": 1, "number": 1}], (
         "the souvenir the story unlocks is granted the same way as the item"
     )
+    assert not graph["stages"]["A03"].get("items"), "and it is not granted a second time on the next part"
+    assert not graph["stages"]["Fin"].get("items")
     assert graph["inventory"] == [
         {"name": mini.ITEM_TITLE, "init": 0, "max": 1, "image": "titre_inv_clef.lif"},
         {"name": mini.SOUVENIR_TITLE, "init": 0, "max": 1, "image": "titre_inv_meule.lif"},
     ], "the malle leads the one collection our player has, whatever number each list gave its own entry"
+
+
+def test_a_screen_reading_its_wording_off_a_souvenir_keeps_that_wording(story: Path) -> None:
+    """The souvenir announcement writes none of its own: the inventory script fills it for each."""
+    graph = _graph(story)
+
+    assert graph["stages"]["A03_hnotif"]["text"] == "Souvenir !"
+    assert graph["stages"]["A03_hnotif"]["audio"] == "ajout_meule.mp3"
+    assert graph["stages"]["A03_hnotif"]["image"] == "A03_hnotif.lif"
 
 
 def test_a_test_calling_a_test_is_written_as_one_action(story: Path) -> None:
@@ -159,10 +172,15 @@ def test_a_part_one_arm_of_a_test_leads_to_keeps_that_test(tmp_path: Path) -> No
     with detector.open_pack(_chain(tmp_path)) as pack:
         book = story_reader.read_story(pack)
 
-    part = next(chapter for chapter in book.chapters if chapter.title == "Le moulin")
-    assert part.next and len(part.next) == 2
+    at = {chapter.title: number for number, chapter in enumerate(book.chapters)}
+    part = book.chapters[at["Le moulin"]]
+    assert part.next == (at["Le pont"], at["Souvenir !"], at["Fin"])
     assert part.next_gates[0] == ({"comparator": 2, "item": 1, "number": 0},), "the chapter one arm leads to"
-    assert not part.next_gates[1], "and the screen both arms lead to is taken either way"
+    assert part.next_gates[1] == (
+        {"comparator": 2, "item": 1, "number": 0},
+        {"comparator": 2, "item": 0, "number": 0},
+    ), "the announcement the inner test's first arm leads to keeps both tests"
+    assert not part.next_gates[2], "and the screen every arm leads to is taken either way"
 
 
 def test_the_part_a_choice_leads_to_waits_for_ok(story: Path) -> None:
@@ -228,6 +246,8 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
         None,
         "A01_list_ch1.lif",
         "A01_list_ch2.lif",
+        "A02_hnotif.lif",
+        "A03_hnotif.lif",
         "fin.lif",
     ], "a chapter reached from an option keeps the picture that option was shown with"
     assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
@@ -235,11 +255,15 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
         None,
         "titre_A02.mp3",
         "titre_A03.mp3",
-        "ajout_meule.mp3",
+        None,
+        None,
+        None,
     ]
     assert book.chapters[1].next == (2, 3)
-    assert [chapter.autoplay for chapter in book.chapters] == [True, True, False, False, False]
-    assert [chapter.items[0].item for chapter in book.chapters[3:]] == [0, 1]
+    assert [chapter.autoplay for chapter in book.chapters] == [True, True, False, False, False, False, False]
+    assert [chapter.items[0].item for chapter in book.chapters[4:6]] == [0, 1], (
+        "each announcement wins the item it announces, on its own part"
+    )
     assert [item.name for item in book.inventory] == [mini.ITEM_TITLE, mini.SOUVENIR_TITLE]
     assert book.front_matter[0].src.name == "title_card.mp3", "the store's own spoken title"
     assert book.cover is not None and book.cover.name == "thumbnail.lif", "the picture its own story list shows"

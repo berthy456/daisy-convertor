@@ -567,6 +567,25 @@ def test_write_cover_draws_a_card_over_a_lif_picture(tmp_path: Path) -> None:
 
 
 @NO_FFMPEG
+def test_a_chapter_card_is_lettered_over_its_own_picture_while_its_part_plays_over_the_scene(tmp_path: Path) -> None:
+    """The store drew each chapter's card with a mark of its own; the chapter plays over its scene."""
+    mark = tmp_path / "chapter.lif"
+    mark.write_bytes(lif.encode(Image.new("RGB", (320, 212), (255, 0, 0))))
+    scene = tmp_path / "scene.lif"
+    scene.write_bytes(lif.encode(Image.new("RGB", (320, 212), (0, 90, 255))))
+    out = tmp_path / "story"
+
+    images.write_cover(None, out, [images.card_label("en", 1, 1)], [""], grounds=[scene], card_grounds=[mark])
+
+    assert _average(out / "images/s0.png")[2] > 150, "the part plays over the story's scene"
+    assert _average(out / "images/m0.png")[0] > 150, "the card is lettered over its chapter's own mark"
+
+    kept = tmp_path / "kept"
+    images.write_cover(None, kept, [images.card_label("en", 1, 1)], [""], grounds=[scene], card_grounds=[None])
+    assert _average(kept / "images/m0.png")[2] > 150, "a card with no mark of its own keeps its part's picture"
+
+
+@NO_FFMPEG
 def test_a_part_s_own_picture_smaller_than_the_screen_keeps_its_own_size(tmp_path: Path) -> None:
     """The store drew each option's picture small; the card it becomes keeps it small."""
     ground = tmp_path / "option.lif"

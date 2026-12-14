@@ -371,6 +371,33 @@ def test_a_branching_story_asks_for_no_card_picture(tmp_path, monkeypatch) -> No
     assert asked == [[False] * 3, [True] * 2]
 
 
+def test_a_listed_chapter_card_is_asked_for_over_the_picture_its_own_story_gave_it(tmp_path, monkeypatch) -> None:
+    """`card_pictures` reaches the card, and only the card: the part keeps its own ground."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    asked: list[list] = []
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: asked.append(named["card_grounds"]) or True)
+
+    chapters = (
+        Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), listed=True, card_image=tmp_path / "key1.png"),
+        Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), listed=True, card_image=tmp_path / "key2.png"),
+        Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), card_image=tmp_path / "key3.png"),
+    )
+    build_story(
+        make_book(chapters=chapters),
+        tmp_path / "story",
+        Announce(mode="chapter"),
+        pictures=[tmp_path / "scene.png"] * 3,
+        card_pictures=[chapter.card_image for chapter in chapters],
+    )
+
+    assert asked == [[tmp_path / "key1.png", tmp_path / "key2.png", None]], (
+        "the card the story lists takes its own picture; the part it introduces is not a card"
+    )
+
+
 def test_the_menu_holds_only_the_parts_the_story_lists() -> None:
     """A story the store sold numbers its chapters on the card it announces each one on,
     and its own list holds those and none of the screens a chapter runs through. HOME from

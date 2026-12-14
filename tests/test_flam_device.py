@@ -743,8 +743,9 @@ def test_a_story_the_store_sold_is_rewritten_as_a_pack_of_our_own(tmp_path: Path
     assert not any(name.endswith(".lsf") for name in names), "the store's own scripts do not travel"
     chapters = range(len(flam_store_story.CHAPTERS))
     assert all(f"sounds/s{n}.mp3" in names for n in chapters), "each chapter plays its own sound"
-    assert all(f"img/s{n}.lif" in names for n in chapters if n != 1), "each part carries its own picture"
-    assert "img/s1.lif" not in names, "the part that brought no picture of its own is left without one"
+    assert all(f"img/s{n}.lif" in names for n in chapters), (
+        "each part carries the picture it plays over, the story's own scene behind those that named none"
+    )
     assert [name for name in names if name.startswith("img/m")] == ["img/m0.lif", "img/m2.lif", "img/m3.lif"], (
         "a card is drawn for each chapter the store announced, and none for the screens it ran through"
     )

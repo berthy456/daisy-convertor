@@ -62,6 +62,7 @@ end
 
 function setup()
     Global = require("global")
+    Global.setDefaultAudioPlayerCover("player_cover.lif", "script/empty.lif", "player_fg.lif")
     Global.progression.create({ totalChapters = 3, backBehavior = Start })
     InitVariables()
     IntroCard()
@@ -266,6 +267,7 @@ PICTURES = {
     "title_card.lif": (116, 120, (38, 66, 92)),
     "thumbnail.lif": (104, 136, (38, 66, 92)),
     "titre_chapitre.lif": (60, 65, (214, 176, 66)),
+    "player_cover.lif": (110, 142, (66, 96, 122)),
     "start.lif": (104, 136, (96, 122, 88)),
     "besace.lif": (104, 136, (122, 96, 66)),
     "A01_list_ch1.lif": (104, 136, (72, 108, 142)),

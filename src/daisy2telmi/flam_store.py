@@ -55,6 +55,8 @@ _CLOSE = {"end", "until"}
 _ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 _GRANT = re.compile(r"state\.(inventory|compendium)\.([A-Za-z0-9_]+)\.saved\.(hidden|locked)\Z")
 _HOLDING = re.compile(r"state\.(inventory|compendium)\.([A-Za-z0-9_]+)\Z")
+# The `setup()` call that names the picture the player draws behind the parts it plays.
+_PLAYER_COVER = re.compile(r'setDefaultAudioPlayerCover\(\s*("(?:[^"\\]|\\.)*")')
 # How the scripts write a flag tested the other way round.
 _NEGATING = (["==", "false"], ["~=", "true"])
 _BUILTINS = ("Global.", "table.", "string.", "math.", "state.", "context_menu.")
@@ -93,6 +95,10 @@ CHAPTER_FIELDS = ("label", "audio", "img")
 MENU = ("Start", "EndStory", "LateralBackStory", "DisplayInventory", "DisplayCompendium")
 # The story's own cover, kept beside its pictures.
 THUMBNAIL = "thumbnail.lif"
+# The picture the player draws behind a part when the story never names one of its own.
+PLAYER_COVER = "player_cover.lif"
+# The store's own "no picture": a story that names it shows nothing behind its parts.
+EMPTY_PICTURE = "empty.lif"
 
 
 class FlamStoreError(ValueError):
@@ -138,6 +144,9 @@ class Scripts:
     inventory: dict[str, dict] = field(default_factory=dict)
     compendium: dict[str, dict] = field(default_factory=dict)
     title: dict = field(default_factory=dict)
+    # The picture the story's `setup()` puts behind every part it plays; None until a script
+    # has been read, and empty when one names the store's blank picture.
+    player: str | None = None
 
 
 def _tokens(text: str) -> list[str]:
@@ -511,11 +520,13 @@ def _read(root: Path) -> Scripts:
     scripts = Scripts()
     for path in _story_scripts(root):
         try:
-            tokens = _tokens(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise FlamStoreError(f"could not read {path.name}: {exc}") from exc
+        if scripts.player is None:
+            scripts.player = _player_cover(text)
         stem = path.stem
-        for name, body in _functions(tokens):
+        for name, body in _functions(_tokens(text)):
             screen = _screen(name, stem, body, scripts)
             scripts.screens[name] = screen
     return scripts
@@ -528,6 +539,21 @@ def _story_scripts(root: Path) -> list[Path]:
     found = [path for path in sorted(folder.glob("*.lua")) if path.name not in runtime]
     main = root / "main.lua"
     return ([main] if main.is_file() else []) + found
+
+
+def _player_cover(text: str) -> str:
+    """The picture the story's `setup()` puts behind every part it plays.
+
+    The store's `audio-player` draws `Global.apDefaultCover` unless the screen it is showing
+    names a picture of its own, and a story sets that default once, in its `setup()`. It is
+    the scene the player shows *through* a chapter, which is not the picture the card's list
+    shows the story under, nor the small key its chapter book draws for a chapter. A story
+    that names none gets the player's own default; one that names the store's blank picture
+    shows nothing.
+    """
+    found = _PLAYER_COVER.search(text)
+    name = _unquote(found[1]) if found else PLAYER_COVER
+    return "" if name.strip().lower() == EMPTY_PICTURE else name.strip()
 
 
 def _kind(screen: Screen) -> str:
@@ -908,6 +934,7 @@ def read_graph(root: Path) -> dict:
 
     `root` is the story as it sits on the card or in a backup of it: `main.lua`, the branch
     scripts under `script/`, its pictures under `img/` and its sounds under `sounds/`.
+    `player` is the picture that player draws behind a part which names none of its own.
     """
     scripts = _read(root)
     entry = _entry(scripts)
@@ -927,6 +954,7 @@ def read_graph(root: Path) -> dict:
             "audio": _text(title.get("audio")),
             "image": _cover(root, title),
         },
+        "player": _text(scripts.player),
         "start": {"action": start, "index": 0},
         "stages": graph.stages,
         "actions": graph.actions,

@@ -110,6 +110,10 @@ class Chapter:
     # The picture the pack carries for this part. Only a story pack read back in has
     # one, and it is the size that pack's own screen draws it at.
     image: Path | None = None
+    # The picture of the card that announces this part, where the story draws its chapters
+    # on cards of their own. It is the ground the card is lettered over, not what the part
+    # shows while it plays.
+    card_image: Path | None = None
     # The sound the pack's own card plays before this part. Only a story pack that
     # speaks its announcements on its cards has one.
     card_audio: Path | None = None

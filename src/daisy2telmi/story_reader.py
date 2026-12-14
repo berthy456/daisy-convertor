@@ -56,6 +56,10 @@ class _Part:
     # that reaches it. Empty for a part whose targets are not tests.
     gates: tuple[tuple[dict, ...], ...] = ()
     image: Path | None = None
+    # The picture of the card that announces this part, kept apart from the part's own:
+    # a story that draws each chapter on its own card marks it with a picture the chapter
+    # itself never shows.
+    card_image: Path | None = None
     card_audio: Path | None = None
     autoplay: bool = True
     hidden: bool = False
@@ -622,6 +626,37 @@ def _card_pictures(
     return found
 
 
+def _card_grounds(
+    root: Path,
+    folder: str,
+    order: list[tuple[str, dict]],
+    lands: Callable[[object], list[Landed]],
+    drawn: bool,
+    menu: object = None,
+) -> dict[str, Path]:
+    """Each part's card picture: the one the card that announces it is drawn over.
+
+    A story whose player numbers its chapters marks each one on its own card, and that
+    card carries a picture of its own — the Flam's key with its coloured cord. It is not
+    the picture the chapter shows while it plays: the store's player draws one scene
+    behind every part alike, whatever card introduced it. So it is read off the card, and
+    kept apart from the part's own picture. Only a graph that names its chapter cards
+    says anything here; the cards of a story pack are its parts' pictures already.
+    """
+    parts = {key for key, _ in _story_stages(order, menu)}
+    found: dict[str, Path] = {}
+    for key, stage in order:
+        if key in parts or stage.get("role") != "chapter":
+            continue
+        picture = _stage_picture(root, folder, key, stage, drawn)
+        if picture is None:
+            continue
+        for landed, _, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
+            if landed in parts:
+                found.setdefault(landed, picture)
+    return found
+
+
 def _card_audio(
     root: Path,
     folder: str,
@@ -827,6 +862,10 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
     operations = _stage_ops(order, "reset", menu)
     drawn = _drawn_cards(graph)
     cards = _card_pictures(root, "img", order, lands, drawn, menu=menu)
+    grounds = _card_grounds(root, "img", order, lands, drawn, menu=menu)
+    # The scene the story's own player draws behind a part that names no picture of its own:
+    # it is what every chapter is seen against, whatever card introduced it.
+    scene = _asset(root, "img", graph.get("player"))
     sounds = _card_audio(root, "sounds", order, lands, menu=menu)
     stages = _story_stages(order, menu)
     named = _named_parts(order, {key for key, _ in stages}, lands, menu)
@@ -842,7 +881,8 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
                 reset=reset,
                 next=targets.get(key),
                 gates=gates.get(key, ()),
-                image=_stage_picture(root, "img", key, stage, _drawn_cards(graph)) or cards.get(key),
+                image=_stage_picture(root, "img", key, stage, drawn) or scene or cards.get(key),
+                card_image=grounds.get(key),
                 card_audio=sounds.get(key),
                 autoplay=_stage_autoplay(stage),
                 listed=key in named,
@@ -913,6 +953,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 next=part.next,
                 next_gates=part.gates,
                 image=part.image,
+                card_image=part.card_image,
                 card_audio=part.card_audio,
                 autoplay=part.autoplay,
                 hidden=part.hidden,

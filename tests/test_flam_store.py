@@ -218,6 +218,41 @@ def test_the_story_list_s_own_picture_outranks_the_title_screen_s(story: Path) -
     assert (story / "img" / "title_card.lif").is_file(), "the title screen's picture stays in the pack"
 
 
+def test_the_scene_the_story_sets_behind_every_part_it_plays_is_read(story: Path) -> None:
+    """`setup()` names one picture for the player to draw behind its parts, once."""
+    graph = _graph(story)
+
+    assert graph["player"] == "player_cover.lif"
+    assert graph["player"] != graph["title"]["image"], "the scene behind a chapter is not the cover its list shows"
+
+
+def test_a_story_that_names_no_scene_behind_its_parts_gets_the_player_s_own(tmp_path: Path) -> None:
+    """The store's own `global.lua` sets that default; a story that says nothing keeps it."""
+    root = mini.folder(tmp_path / "Mini-Story")
+    script = root / "main.lua"
+    script.write_text(
+        script.read_text(encoding="utf-8").replace(
+            '    Global.setDefaultAudioPlayerCover("player_cover.lif", "script/empty.lif", "player_fg.lif")\n', ""
+        ),
+        encoding="utf-8",
+    )
+
+    assert _graph(root)["player"] == "player_cover.lif"
+
+
+def test_a_story_that_names_the_store_s_blank_picture_shows_nothing_behind_its_parts(tmp_path: Path) -> None:
+    root = mini.folder(tmp_path / "Mini-Story")
+    script = root / "main.lua"
+    script.write_text(
+        script.read_text(encoding="utf-8").replace(
+            'Global.setDefaultAudioPlayerCover("player_cover.lif"', 'Global.setDefaultAudioPlayerCover("empty.lif"'
+        ),
+        encoding="utf-8",
+    )
+
+    assert _graph(root)["player"] is None
+
+
 def test_scripts_that_open_on_no_chapter_are_refused(tmp_path: Path) -> None:
     root = tmp_path / "No-Chapter"
     root.mkdir()
@@ -242,14 +277,23 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
     assert book.title == mini.TITLE
     assert [chapter.title for chapter in book.chapters] == list(mini.CHAPTERS)
     assert [chapter.image.name if chapter.image else None for chapter in book.chapters] == [
-        "titre_chapitre.lif",
-        None,
-        "A01_list_ch1.lif",
-        "A01_list_ch2.lif",
+        "player_cover.lif",
+        "player_cover.lif",
+        "player_cover.lif",
+        "player_cover.lif",
         "A02_hnotif.lif",
         "A03_hnotif.lif",
         "fin.lif",
-    ], "a chapter reached from an option keeps the picture that option was shown with"
+    ], "a part shows the picture its own screen names, and the story's scene behind the rest"
+    assert [chapter.card_image.name if chapter.card_image else None for chapter in book.chapters] == [
+        "titre_chapitre.lif",
+        None,
+        "titre_chapitre.lif",
+        "titre_chapitre.lif",
+        None,
+        None,
+        None,
+    ], "the chapter's card keeps the mark its own chapter book draws it with"
     assert [chapter.card_audio.name if chapter.card_audio else None for chapter in book.chapters] == [
         "titre_A01.mp3",
         None,
@@ -269,13 +313,18 @@ def test_the_store_s_own_folder_is_read_as_a_story(story: Path) -> None:
     assert book.cover is not None and book.cover.name == "thumbnail.lif", "the picture its own story list shows"
 
 
-def test_the_picture_a_choice_option_carries_becomes_the_chapter_it_offers(story: Path) -> None:
-    """The store drew a picture for each option; the chapter that option offers keeps it."""
+def test_the_picture_a_choice_option_carries_is_left_on_the_list_it_was_drawn_on(story: Path) -> None:
+    """The store drew a picture beside each option; the chapter it offers plays over its own scene.
+
+    That picture is the list's, not the chapter's: the store's player draws one scene behind
+    every part, and the chapter's card carries the mark its own chapter book numbers it with.
+    """
     with detector.open_pack(story) as pack:
         book = story_reader.read_story(pack)
 
     assert book.chapters[1].next == (2, 3)
-    assert [chapter.image.name for chapter in book.chapters[2:4]] == ["A01_list_ch1.lif", "A01_list_ch2.lif"]
+    assert [chapter.image.name for chapter in book.chapters[2:4]] == ["player_cover.lif", "player_cover.lif"]
+    assert [chapter.card_image.name for chapter in book.chapters[2:4]] == ["titre_chapitre.lif", "titre_chapitre.lif"]
     assert [chapter.card_audio.name for chapter in book.chapters[2:4]] == [
         "titre_A02.mp3",
         "titre_A03.mp3",

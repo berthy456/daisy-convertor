@@ -840,6 +840,7 @@ def build_story(
     captions: bool = False,
     captions_upper: bool = False,
     pictures: Sequence[Path | None] = (),
+    card_pictures: Sequence[Path | None] = (),
     keep_cover_audio: bool = False,
     own_pictures: bool = False,
 ) -> StoryReport:
@@ -864,6 +865,10 @@ def build_story(
     `pictures` is the picture a story pack carries for each of its parts: each card
     is then drawn over its own part's picture, at `player`'s size. `cover` still
     outranks it, and a part with no picture of its own takes the cover's.
+
+    `card_pictures` is the picture a story's chapter cards are drawn over, where that is
+    not the picture their parts play over: the card is lettered over its own, and the part
+    plays over its own.
 
     `keep_cover_audio` says the pack's own sounds are this story's sounds: the sound the
     pack carries for its cover is written into title.mp3 as that pack carries it, copied
@@ -1068,7 +1073,11 @@ def build_story(
         else [False] * count
     )
     grounds = list(pictures)[:count]
+    card_grounds = [
+        card_pictures[k] if k < len(card_pictures) and k in card_at else None for k in range(count)
+    ]
     own = sum(1 for picture in grounds if picture is not None)
+    over_cards = sum(1 for picture in card_grounds if picture is not None)
     contrast = announce.contrast if announce is not None else 1.0
     luminosity = announce.luminosity if announce is not None else 1.0
     def draw(target: Path, style: str) -> bool:
@@ -1113,6 +1122,7 @@ def build_story(
                     title_at,
                     title_big=title_big,
                     grounds=grounds,
+                    card_grounds=card_grounds,
                     own_pictures=own_pictures,
                     cards=[menu and k in card_at for k in range(count)],
                 )
@@ -1161,8 +1171,9 @@ def build_story(
 
     from_cover = "" if cover is None else f" from the cover {cover.name}"
     over_own = f", {own} of them over the story's own picture" if own else ""
+    over_card = f", {over_cards} card(s) over their chapter's own picture" if over_cards else ""
     if menu:
-        log.info("drawing %d card(s)%s%s", len(shown), from_cover, over_own)
+        log.info("drawing %d card(s)%s%s%s", len(shown), from_cover, over_own, over_card)
     else:
         log.info("no card to draw: the cover and %d part picture(s)%s", own, from_cover)
     drew_cover = draw(out_dir, "colour")

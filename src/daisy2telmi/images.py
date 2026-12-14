@@ -1096,6 +1096,7 @@ def write_cover(
     title_at: str = CARD_TITLE_PLACE,
     title_big: bool = False,
     grounds: Sequence[Path | None] = (),
+    card_grounds: Sequence[Path | None] = (),
     own_pictures: bool = False,
     cards: bool | Sequence[bool] = True,
 ) -> None:
@@ -1119,6 +1120,11 @@ def write_cover(
     no picture of its own falls back to it. Such a part gets its picture a second time,
     unlettered, as `images/s<k>.png` — the one its own stage shows while it plays.
 
+    `card_grounds` is one picture per card for a story that draws its chapter cards over
+    a picture of their own, which is not the one their parts play over: the card is
+    lettered over `card_grounds`, the part over `grounds`. A card with no picture there
+    falls back to its part's.
+
     `own_pictures` says `source` is one of the pack's own, which fills the screen it is
     drawn onto as every picture the pack carries does.
 
@@ -1136,6 +1142,10 @@ def write_cover(
     band = _palette(style)["band"]
 
     own = [grounds[index] if index < len(grounds) else None for index in range(len(labels))]
+    card_own = [
+        card_grounds[index] if index < len(card_grounds) and card_grounds[index] is not None else own[index]
+        for index in range(len(labels))
+    ]
     front = source or next((path for path in own if path is not None), None)
     if front is None:
         raise ImageError("no picture to draw the cards from")
@@ -1206,19 +1216,23 @@ def write_cover(
 
         named = list(titles) + [""] * len(labels)
         carded = [cards] * len(labels) if isinstance(cards, bool) else list(cards)
+
+        def cut_to(path: Path) -> Path:
+            """One picture at the screen's size, cut once however often it is used."""
+            ground = cut.get(path)
+            if ground is None:
+                picture = lif_png(path, scratch, f"lif{len(cut)}")
+                ground = scratch / f"ground{len(cut)}.png"
+                fit, ink = ground_frame(picture)
+                _crop(ffmpeg, picture, scene, ground, crop, fit, ink, contrast, luminosity)
+                cut[path] = ground
+            return ground
+
         for index, (label, text) in enumerate(zip(labels, texts)):
-            ground = card_base
-            if own[index] is not None:
-                ground = cut.get(own[index])
-                if ground is None:
-                    picture = lif_png(own[index], scratch, f"lif{len(cut)}")
-                    ground = scratch / f"ground{len(cut)}.png"
-                    view, ink = ground_frame(picture)
-                    _crop(ffmpeg, picture, scene, ground, crop, view, ink, contrast, luminosity)
-                    cut[own[index]] = ground
+            ground = card_base if own[index] is None else cut_to(own[index])
             if carded[index]:
                 Image.alpha_composite(
-                    ground_of(ground),
+                    ground_of(card_base if card_own[index] is None else cut_to(card_own[index])),
                     card_layer(
                         label,
                         text,

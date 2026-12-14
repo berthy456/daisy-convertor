@@ -1134,6 +1134,7 @@ def convert(
             if cover_scenes:
                 book = ombres.restyle(book, work, cover_params)
             pictures = [chapter.image for chapter in book.chapters] if carried else []
+            card_pictures = [chapter.card_image for chapter in book.chapters] if carried else []
             report = None
             if fmt == "mp3":
                 # No cards, no story graph: the pack is the chapters themselves.
@@ -1181,6 +1182,7 @@ def convert(
                             view=view,
                             negative=negative,
                             pictures=pictures,
+                            card_pictures=card_pictures,
                             keep_cover_audio=cover_audio_original,
                             own_pictures=own_front,
                         )
@@ -1200,6 +1202,7 @@ def convert(
                         captions=captions,
                         captions_upper=captions_upper,
                         pictures=pictures,
+                        card_pictures=card_pictures,
                         keep_cover_audio=cover_audio_original,
                         own_pictures=own_front,
                     )

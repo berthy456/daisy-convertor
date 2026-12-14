@@ -335,6 +335,19 @@ def open_pack(path: Path) -> Iterator[DaisyPack]:
                     raise DaisyPackError(
                         f"no table of contents (ncc.html or *.ncx) found inside {path}"
                     )
+                root, layout = story
+                if layout == "flam":
+                    # A story folder zipped off the card carries no `.mdf`: the archive holds
+                    # the story, not the device its scripts were ciphered for.
+                    card = flam_device.card_of(root)
+                    if card is None:
+                        raise DaisyPackError(
+                            f"{path} holds a story written for the Flam, but no card's .mdf "
+                            "sits above it: its scripts are read with the card's own keys"
+                        )
+                    with _flam_pack(card, root.name) as story_pack:
+                        yield story_pack
+                    return
                 yield _story_pack(*story, folder=_folder_name(story[0], Path(tmp)), cover_dir=Path(tmp))
                 return
             yield replace(pack, folder=_folder_name(pack.root, Path(tmp)))

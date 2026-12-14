@@ -344,6 +344,32 @@ def test_a_flam_story_copied_off_its_card_is_refused(tmp_path: Path) -> None:
             pass
 
 
+def test_a_flam_story_zipped_off_its_card_is_refused(tmp_path: Path) -> None:
+    story = write_flam_card(tmp_path)
+    archive = tmp_path / "story.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for file in sorted(story.rglob("*")):
+            if file.is_file():
+                zf.write(file, file.relative_to(story.parent))
+    with pytest.raises(DaisyPackError, match="card"):
+        with open_pack(archive):
+            pass
+
+
+def test_a_zipped_flam_card_is_read_back(tmp_path: Path) -> None:
+    write_flam_card(tmp_path)
+    card = tmp_path / "FLAM"
+    archive = tmp_path / "card.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for file in sorted(card.rglob("*")):
+            if file.is_file():
+                zf.write(file, file.relative_to(card))
+    with open_pack(archive) as pack:
+        assert pack.layout == "plain"
+        assert pack.folder == FLAM_UUID
+        assert not (pack.root / "key").exists()
+
+
 def test_a_cover_that_cannot_be_redrawn_is_dropped(tmp_path: Path) -> None:
     story = write_flam_story(tmp_path)
     (story / "img").mkdir()

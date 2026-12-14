@@ -556,7 +556,7 @@ class Graph {
     if (title) stage.text = title;
     const sound = text(screen.args.audio_path) ?? text(screen.args.audio) ?? text(screen.args.title_audio);
     if (sound) stage.audio = sound;
-    const picture = text(screen.args.image) ?? text(screen.args.image_path);
+    const picture = text(screen.args.image) ?? text(screen.args.image_path) ?? text(screen.args.title_image);
     if (picture) stage.image = picture;
     if (what === CHOICE) {
       const options = this.options(key, screen);

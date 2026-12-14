@@ -589,7 +589,11 @@ class _Graph:
         )
         if sound:
             stage["audio"] = sound
-        picture = _text(screen.args.get("image")) or _text(screen.args.get("image_path"))
+        picture = (
+            _text(screen.args.get("image"))
+            or _text(screen.args.get("image_path"))
+            or _text(screen.args.get("title_image"))
+        )
         if picture:
             stage["image"] = picture
         if kind == _CHOICE:

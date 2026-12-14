@@ -353,6 +353,22 @@ test("a wheel of options becomes a question and one card per option", () => {
   assert.equal(story.A01_list_0.ctrl.home, false, "an option is not a place to come back to");
 });
 
+test("the picture an image-choice screen names for itself is read", () => {
+  const changed = withScript(
+    "script/Mini-Story.lua",
+    (lua) =>
+      lua.replace(
+        'Global.load_module("list-choice", "1_0_0").create({\n        title = "Ou vont le loup et le renard ?",',
+        'Global.load_module("image-choice", "1_0_0").create({\n        title_image = "A01_panorama.lif",',
+      ),
+  );
+
+  const story = readGraph(changed, "").stages;
+
+  assert.equal(story.A01_list.image, "A01_panorama.lif");
+  assert.ok(!story.A01_list.text, "the screen names no title, only its picture");
+});
+
 test("an item the story handed over is granted on the part it ran on to", () => {
   const story = graph();
 

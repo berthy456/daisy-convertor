@@ -53,6 +53,24 @@ def test_a_wheel_of_options_becomes_a_question_and_one_card_per_option(story: Pa
     assert not graph["stages"]["A01_list_0"]["ctrl"]["home"], "an option is not a place to come back to"
 
 
+def test_the_picture_an_image_choice_screen_names_for_itself_is_read(tmp_path: Path) -> None:
+    """`image-choice` calls its own picture `title_image`: it is the scene the child picks from."""
+    root = mini.folder(tmp_path / "Mini-Story")
+    script = root / "script" / "Mini-Story.lua"
+    script.write_text(
+        script.read_text(encoding="utf-8").replace(
+            'Global.load_module("list-choice", "1_0_0").create({\n        title = "Ou vont le loup et le renard ?",',
+            'Global.load_module("image-choice", "1_0_0").create({\n        title_image = "A01_panorama.lif",',
+        ),
+        encoding="utf-8",
+    )
+
+    graph = _graph(root)
+
+    assert graph["stages"]["A01_list"]["image"] == "A01_panorama.lif"
+    assert not graph["stages"]["A01_list"].get("text"), "the screen names no title, only its picture"
+
+
 def test_an_item_the_story_handed_over_is_granted_on_the_part_it_ran_on_to(story: Path) -> None:
     graph = _graph(story)
 

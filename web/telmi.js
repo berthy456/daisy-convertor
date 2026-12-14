@@ -105,16 +105,31 @@ function direct(stage, actions) {
 }
 
 /**
- * `entries[k]` is what a move names chapter k by: the card of a chapter the story's own
- * menu holds, the chapter's own stage for one it does not.
+ * Where chapter k's OK press leads, as the move the player takes.
+ *
+ * A move to one chapter names that chapter alone, so the player is carried to it.
+ * Only a move with several targets becomes an action of its own: the player lands
+ * on the first and scrolls the wheel to reach the others.
+ *
+ * `gates` is each target's test, in the order of `targets`. An entry that waits for an
+ * item is the story's own test: its player takes the first entry whose test passes and
+ * never shows the wheel, which is how a store story's `Condition_*` fork reads on the
+ * device. A move to one chapter has nowhere to write a test — its entry belongs to that
+ * chapter's own action, which every way in shares — so it is carried ungated.
+ *
+ * `entries` is what a move names, chapter by chapter: the card of a chapter the story's
+ * own menu holds, the chapter's own stage for one it does not.
  */
-function nextMove(k, targets, count, actions, entries) {
+function nextMove(k, targets, gates, count, actions, entries) {
   if (targets === null || targets === undefined) {
     return k + 1 < count ? direct(`${entries[k + 1]}${k + 1}`, actions) : null;
   }
   if (!targets.length) return null;
   if (targets.length === 1) return direct(`${entries[targets[0]]}${targets[0]}`, actions);
-  actions[`c${k}`] = targets.map((target) => ({ stage: `${entries[target]}${target}` }));
+  actions[`c${k}`] = targets.map((target, index) => {
+    const gate = gates[index] ?? [];
+    return { stage: `${entries[target]}${target}`, ...(gate.length ? { conditions: gate } : {}) };
+  });
   return { action: `c${k}`, index: 0 };
 }
 
@@ -132,6 +147,11 @@ function nextMove(k, targets, count, actions, entries) {
  * `chapterNext` is where each chapter's OK press leads: nothing for the chapter
  * that follows it, an empty list for the end of the story, one chapter number to
  * jump to, or several, which becomes a choice the player scrolls through.
+ *
+ * `chapterGates` is each target's test, held beside the targets of `chapterNext`: the
+ * conditions the story wrote on the way to that chapter. Written onto the entry, they are
+ * the story's own test — its player takes the first entry whose test passes, so a fork
+ * takes one arm instead of showing a wheel the player has to guess at.
  *
  * `chapterAutoplay` is one answer for every chapter, or one per chapter, for a story
  * whose parts differ: a chapter that runs on by itself is reached from the one before
@@ -180,6 +200,7 @@ export function buildNodes(
   cardRole = null,
   menu = true,
   menuParts = null,
+  chapterGates = null,
 ) {
   if (!chapterNames.length) throw new Error("no chapters to build a story from");
 
@@ -190,6 +211,7 @@ export function buildNodes(
   const hidden = chapterHidden ?? chapterNames.map(() => false);
   const back = chapterBack ?? chapterNames.map(() => null);
   const sounds = chapterAudio ?? chapterNames.map((name) => `${name}.mp3`);
+  const gates = chapterGates ?? chapterNames.map(() => []);
   const visible = chapterNames.map((_, k) => k).filter((k) => !hidden[k]);
   const listed = menuParts ?? chapterNames.map(() => true);
   const held = visible.filter((k) => menu && listed[k]);
@@ -256,7 +278,7 @@ export function buildNodes(
     const stage = {
       image: chapterImages[k] ?? null,
       audio: sounds[k],
-      ok: nextMove(k, leads[k], chapterNames.length, actions, entries),
+      ok: nextMove(k, leads[k], gates[k], chapterNames.length, actions, entries),
       home: target !== null && target !== undefined ? { action: `s${target}`, index: 0 } : backTo(k),
       control: { ok: !plays[k] || wheel, home: true, autoplay: plays[k] && !wheel },
     };

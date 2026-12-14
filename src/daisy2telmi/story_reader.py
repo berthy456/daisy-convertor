@@ -19,13 +19,16 @@ from typing import Callable, Iterable, Sequence
 
 from . import flam_store, images, lua_table, yoto
 from .detector import DaisyPackError, StoryPack, child_ci
-from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span, renumber_targets
+from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span, looser_gate, renumber_targets
 from .flam_device import story_folder
 
 _LISTED_PART = re.compile(r"^- (.+) \(\d+/\d+\)$", re.M)
 _STAGE_NAME = re.compile(r"^[ms]\d+$")
 _NODE_ID = re.compile(r"^[msa]\d+$")
 _MENU_ACTION = "m"
+# One stage a move can land on: its name, its stage, where its entry sits in the action it
+# names, and the conditions that entry waits for.
+Landed = tuple[str, dict, int, tuple[dict, ...]]
 _SRT_MARK = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{3})")
 _LRC_MARK = re.compile(r"^\[(\d+):(\d{2})[,.](\d{1,3})\](.*)$")
 _CREDIT_LABELS = ("Author", "Narrator", "Publisher", "Language")
@@ -49,6 +52,9 @@ class _Part:
     items: tuple[ItemOp, ...] = ()
     reset: bool = False
     next: tuple[int, ...] | None = None
+    # Each target's gate, in the order of `next`: the conditions the pack wrote on the entry
+    # that reaches it. Empty for a part whose targets are not tests.
+    gates: tuple[tuple[dict, ...], ...] = ()
     image: Path | None = None
     card_audio: Path | None = None
     autoplay: bool = True
@@ -269,7 +275,7 @@ def _option_index(move: object) -> int:
 
 
 def _follow(
-    lands: Callable[[object], list[tuple[str, dict, int]]], move: object, known: Iterable[str] = ()
+    lands: Callable[[object], list[Landed]], move: object, known: Iterable[str] = ()
 ) -> list[tuple[str, dict]]:
     """Every stage the graph reaches from `move`, in the order the player reaches them.
 
@@ -280,7 +286,7 @@ def _follow(
     seen: set[str] = set(known)
     queue = [move]
     while queue:
-        for key, stage, _ in lands(queue.pop(0)):
+        for key, stage, _, _ in lands(queue.pop(0)):
             if key in seen:
                 continue
             seen.add(key)
@@ -289,26 +295,31 @@ def _follow(
     return order
 
 
-def _graph_lands(stages: object, actions: object) -> Callable[[object], list[tuple[str, dict, int]]]:
-    """Every stage one move can land on, with where each sits in its action."""
+def _graph_lands(stages: object, actions: object) -> Callable[[object], list[Landed]]:
+    """Every stage one move can land on, with where each sits in its action.
+
+    An entry's `conditions` come along: an action whose entries wait for an item is the story's
+    own test, and its player takes the first entry whose test passes.
+    """
     stages = stages if isinstance(stages, dict) else {}
     actions = actions if isinstance(actions, dict) else {}
 
-    def lands(move: object) -> list[tuple[str, dict, int]]:
+    def lands(move: object) -> list[Landed]:
         if not isinstance(move, dict):
             return []
-        found: list[tuple[str, dict, int]] = []
+        found: list[Landed] = []
         for position, option in enumerate(actions.get(move.get("action")) or []):
             key = option.get("stage") if isinstance(option, dict) else None
             stage = stages.get(key) if isinstance(key, str) else None
             if isinstance(stage, dict):
-                found.append((key, stage, position))
+                rows = option.get("conditions")
+                found.append((key, stage, position, tuple(rows) if isinstance(rows, list) else ()))
         return found
 
     return lands
 
 
-def _studio_lands(story: dict) -> Callable[[object], list[tuple[str, dict, int]]]:
+def _studio_lands(story: dict) -> Callable[[object], list[Landed]]:
     nodes = [node for node in story.get("stageNodes") or [] if isinstance(node, dict)]
     options = {
         action.get("id"): action.get("options") or []
@@ -316,21 +327,21 @@ def _studio_lands(story: dict) -> Callable[[object], list[tuple[str, dict, int]]
         if isinstance(action, dict)
     }
 
-    def lands(move: object) -> list[tuple[str, dict, int]]:
+    def lands(move: object) -> list[Landed]:
         if not isinstance(move, dict):
             return []
-        found: list[tuple[str, dict, int]] = []
+        found: list[Landed] = []
         for position, uuid in enumerate(options.get(move.get("actionNode")) or []):
             node = next((n for n in nodes if n.get("uuid") == uuid), None)
             if isinstance(node, dict):
-                found.append((uuid, node, position))
+                found.append((uuid, node, position, ()))
         return found
 
     return lands
 
 
 def _choice_actions(
-    moves: Iterable[object], lands: Callable[[object], list[tuple[str, dict, int]]], opening: object
+    moves: Iterable[object], lands: Callable[[object], list[Landed]], opening: object
 ) -> set[object]:
     """The actions a player chooses between.
 
@@ -357,45 +368,67 @@ def _choice_actions(
 
 def _part_targets(
     order: list[tuple[str, dict]],
-    lands: Callable[[object], list[tuple[str, dict, int]]],
+    lands: Callable[[object], list[Landed]],
     choices: set[object],
-) -> dict[str, tuple[int, ...] | None]:
+) -> tuple[dict[str, tuple[int, ...] | None], dict[str, tuple[tuple[dict, ...], ...]]]:
     """Where each part's OK press leads, as the numbers of the parts it can land on.
 
     None means the part that follows it, which is what a story without a choice does;
     an empty tuple means the story ends there. A card is not a part, so a move that
     lands on one is followed on to the part it introduces.
+
+    The second answer holds each part's targets' gates, in the same order as its numbers:
+    the conditions the story wrote on the entry that reaches that part, which its own
+    player reads to take one arm of a test instead of showing a wheel.
     """
     parts = _story_stages(order)
     at = {key: number for number, (key, _) in enumerate(parts)}
 
-    def reached(move: object, walked: set[str]) -> list[int]:
+    def reached(
+        move: object, walked: frozenset[str], gate: tuple[dict, ...], origin: int
+    ) -> list[tuple[int, tuple[dict, ...]]]:
         options = lands(move)
-        if _action_name(move) in choices:
+        # A choice list and a test both stand on every entry they hold: the player picks one of
+        # the first, and of the second takes the first whose test passes. Only a move the story
+        # walks on its own names one entry.
+        if _action_name(move) in choices or any(held for *_, held in options):
             landed = options
         else:
             index = _option_index(move)
             landed = options[index : index + 1] or options[:1]
-        found: list[int] = []
-        for key, stage, _ in landed:
-            if key in walked:
-                continue
-            walked.add(key)
+        found: dict[int, tuple[dict, ...]] = {}
+        for key, stage, _, conditions in landed:
+            # A card carries no test of its own, so the part behind it keeps the gate that
+            # reached the card. Two arms reaching one part are one entry, gated by what the two
+            # tests add up to — so a part both arms lead to is not gated at all.
+            held = conditions or gate
             if key in at:
-                found.append(at[key])
-            else:
-                found.extend(reached(stage.get("ok") or stage.get("okTransition"), walked))
-        return sorted(set(found))
+                if at[key] != origin:
+                    found[at[key]] = looser_gate(found[at[key]], held) if at[key] in found else held
+            elif key not in walked:
+                # `walked` follows one way through the screens, not the whole walk: two arms
+                # reaching one card are two ways, and each has its own test to carry.
+                for index, inner in reached(
+                    stage.get("ok") or stage.get("okTransition"), walked | {key}, held, origin
+                ):
+                    found[index] = looser_gate(found[index], inner) if index in found else inner
+        return sorted(found.items())
 
-    found: dict[str, tuple[int, ...] | None] = {}
+    targets: dict[str, tuple[int, ...] | None] = {}
+    gates: dict[str, tuple[tuple[dict, ...], ...]] = {}
     for number, (key, stage) in enumerate(parts):
         move = stage.get("ok") or stage.get("okTransition")
         if not move:
-            found[key] = ()
+            targets[key] = ()
             continue
-        targets = reached(move, {key})
-        found[key] = None if targets == [number + 1] else tuple(targets)
-    return found
+        reached_on = reached(move, frozenset(), (), number)
+        numbers = [index for index, _ in reached_on]
+        if numbers == [number + 1]:
+            targets[key] = None
+        else:
+            targets[key] = tuple(numbers)
+            gates[key] = tuple(held for _, held in reached_on)
+    return targets, gates
 
 
 def _amount(value: object) -> int | float:
@@ -469,7 +502,7 @@ def _story_stages(order: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
 
 
 def _back_stages(
-    order: list[tuple[str, dict]], lands: Callable[[object], list[tuple[str, dict, int]]]
+    order: list[tuple[str, dict]], lands: Callable[[object], list[Landed]]
 ) -> dict[str, list[tuple[str, dict]]]:
     """The stages a part's Back button leads to that nothing else ever reaches.
 
@@ -484,7 +517,7 @@ def _back_stages(
         move = stage.get("home") or stage.get("homeTransition")
         if not isinstance(move, dict):
             continue
-        extra = [(name, node) for name, node, _ in lands(move) if name != key and name not in walked]
+        extra = [(name, node) for name, node, _, _ in lands(move) if name != key and name not in walked]
         if extra:
             found[key] = extra
             walked.update(name for name, _ in extra)
@@ -528,7 +561,7 @@ def _card_pictures(
     root: Path,
     folder: str,
     order: list[tuple[str, dict]],
-    lands: Callable[[object], list[tuple[str, dict, int]]],
+    lands: Callable[[object], list[Landed]],
     drawn: bool,
     opening: str | None = None,
 ) -> dict[str, Path]:
@@ -551,7 +584,7 @@ def _card_pictures(
 
     def landed(move: object, walked: set[str]) -> list[str]:
         reached: list[str] = []
-        for key, stage, _ in lands(move):
+        for key, stage, _, _ in lands(move):
             if key in walked:
                 continue
             walked.add(key)
@@ -576,7 +609,7 @@ def _card_audio(
     root: Path,
     folder: str,
     order: list[tuple[str, dict]],
-    lands: Callable[[object], list[tuple[str, dict, int]]],
+    lands: Callable[[object], list[Landed]],
     opening: str | None = None,
 ) -> dict[str, Path]:
     """Each part's card sound, taken from the card the player reaches it from.
@@ -596,7 +629,7 @@ def _card_audio(
         sound = _asset(root, folder, stage.get("audio"))
         if sound is None:
             continue
-        for part, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
+        for part, _, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
             if part in parts:
                 found.setdefault(part, sound)
     return found
@@ -615,7 +648,7 @@ def _menu_stages(actions: object) -> set[str]:
 def _named_parts(
     order: list[tuple[str, dict]],
     parts: set[str],
-    lands: Callable[[object], list[tuple[str, dict, int]]],
+    lands: Callable[[object], list[Landed]],
     menu: object = None,
 ) -> set[str]:
     """The parts the story's own player counts as its chapters.
@@ -631,7 +664,7 @@ def _named_parts(
     for key, stage in order:
         if key not in named:
             continue
-        for landed, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
+        for landed, _, _, _ in lands(stage.get("ok") or stage.get("okTransition")):
             if landed in parts:
                 found.add(landed)
     return found
@@ -650,7 +683,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
     lands = _graph_lands(nodes.get("stages"), nodes.get("actions"))
     start = nodes.get("startAction")
     order = _follow(lands, start)
-    targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
+    targets, gates = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "inventoryReset")
     drawn = _drawn_cards(nodes)
     cards = _card_pictures(root, "images", order, lands, drawn)
@@ -670,6 +703,7 @@ def _telmi_story(root: Path, folder: str | None) -> _Story:
                 items=ops,
                 reset=reset,
                 next=targets.get(key),
+                gates=gates.get(key, ()),
                 image=_stage_picture(root, "images", key, stage, drawn) or cards.get(key),
                 card_audio=sounds.get(key),
                 autoplay=_stage_autoplay(stage),
@@ -705,7 +739,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
         if cover is not None
         else []
     )
-    targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, opening), lands, opening))
+    targets, gates = _part_targets(order, lands, _choice_actions(_walked_moves(order, opening), lands, opening))
     stages = _story_stages(order)
     listed = [title for title in _LISTED_PART.findall(story.get("description") or "")]
     opening = (cover or {}).get("uuid")
@@ -723,6 +757,7 @@ def _studio_story(root: Path, folder: str | None) -> _Story:
                 audio=_asset(root, "assets", stage.get("audio")),
                 lines=(),
                 next=targets.get(key),
+                gates=gates.get(key, ()),
                 image=_stage_picture(root, "assets", key, stage, True) or cards.get(key),
                 card_audio=sounds.get(key),
                 autoplay=_stage_autoplay(stage),
@@ -764,7 +799,7 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
     lands = _graph_lands(graph.get("stages"), graph.get("actions"))
     start = graph.get("start")
     order = _follow(lands, start)
-    targets = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
+    targets, gates = _part_targets(order, lands, _choice_actions(_walked_moves(order, start), lands, start))
     operations = _stage_ops(order, "reset")
     drawn = _drawn_cards(graph)
     cards = _card_pictures(root, "img", order, lands, drawn)
@@ -782,6 +817,7 @@ def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
                 items=ops,
                 reset=reset,
                 next=targets.get(key),
+                gates=gates.get(key, ()),
                 image=_stage_picture(root, "img", key, stage, _drawn_cards(graph)) or cards.get(key),
                 card_audio=sounds.get(key),
                 autoplay=_stage_autoplay(stage),
@@ -850,6 +886,7 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
                 items=part.items,
                 inventory_reset=part.reset,
                 next=part.next,
+                next_gates=part.gates,
                 image=part.image,
                 card_audio=part.card_audio,
                 autoplay=part.autoplay,

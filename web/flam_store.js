@@ -11,6 +11,11 @@ const CLOSE = new Set(["end", "until"]);
 const ESCAPES = { a: "\x07", b: "\x08", f: "\x0C", n: "\n", r: "\r", t: "\t", v: "\x0B" };
 const GRANT = /^state\.(inventory|compendium)\.([A-Za-z0-9_]+)\.saved\.(hidden|locked)$/;
 const HOLDING = /^state\.(inventory|compendium)\.([A-Za-z0-9_]+)$/;
+// The two ways a test asks for a flag to be absent.
+const NEGATING = [
+  ["==", "false"],
+  ["~=", "true"],
+];
 const BUILTINS = ["Global.", "table.", "string.", "math.", "state.", "context_menu."];
 const BARE_BUILTINS = new Set([
   "require", "print", "ipairs", "pairs", "error", "assert", "tostring", "tonumber", "select",
@@ -328,13 +333,103 @@ function create(tokens, at) {
   return [module, args, next];
 }
 
+/**
+ * The item flags one `if` tests, and the index just past the `then` closing its condition.
+ *
+ * Only the flags our graph has room for come across: `saved.locked` and `saved.hidden` are the
+ * two ways the store marks an item not yet won, and the per-chapter `*_played` marks its player
+ * keeps beside them are left out. A condition joined by `or` tests several things at once, so
+ * none of it is carried.
+ */
+function tests(body, at) {
+  const found = [];
+  let joined = false;
+  let depth = 0;
+  let negated = false;
+  while (at < body.length) {
+    const piece = body[at];
+    if (piece === "then" && !depth) return [joined ? [] : found, at + 1];
+    if (OPEN.has(piece)) depth += 1;
+    else if (CLOSE.has(piece)) depth -= 1;
+    else if (piece === "or") joined = true;
+    else if (piece === "not") negated = true;
+    else if (NAME.test(piece) && piece.startsWith("state.")) {
+      const held = GRANT.exec(piece);
+      if (held) {
+        const compared = NEGATING.some(([sign, word]) => body[at + 1] === sign && body[at + 2] === word);
+        found.push([held[2], negated || compared]);
+      }
+      negated = false;
+    }
+    at += 1;
+  }
+  return [[], at];
+}
+
+/**
+ * The flags one call of the story's scripts sits behind, read the way that arm tests them.
+ *
+ * The `else` arm of a test runs when the test fails. Negating a whole conjunction is not
+ * negating each of its flags, so an `else` arm sitting behind more than one is left ungated —
+ * and so is the last arm of an `if`/`elseif` chain, whose `else` runs whenever none of the
+ * chain's tests held, not only when the last one fails. Leaving it ungated keeps the chain's
+ * fallback reachable, which matters: a player given entries that all fail starts the story over.
+ */
+function arm(arms) {
+  if (!arms.length) return [];
+  const [flags, negated, branches] = arms[arms.length - 1];
+  if (negated && (flags.length !== 1 || branches > 1)) return [];
+  return flags.map(([item, flag]) => [item, flag !== negated]);
+}
+
+/**
+ * The test two ways of reaching one part add up to.
+ *
+ * A test only one of the two carries is not a condition on that part at all: the other way
+ * reaches it whatever the item's count is. Two tests that split one item — one waiting for it to
+ * be missing, the other for it to be there — cover every count between them, so the part is
+ * reachable either way. Both cases are left ungated rather than written unreachable: a player
+ * handed entries that all fail starts the story over.
+ */
+export function looserGate(first, second) {
+  if (!first.length || !second.length) return [];
+  const left = new Map(first.map((row) => [row.item, [row.comparator, row.number]]));
+  const right = new Map(second.map((row) => [row.item, [row.comparator, row.number]]));
+  for (const [item, held] of left) {
+    if (!right.has(item)) continue;
+    const other = right.get(item);
+    if (held[0] !== other[0] || held[1] !== other[1]) return [];
+  }
+  return first;
+}
+
 /** What one function of the story's scripts shows, and where its buttons go. */
 function screen(name, script, body, scripts) {
-  const found = { name, script, module: "", args: {}, chapter: null, grants: [], calls: [], branch: "", jump: "" };
+  const found = { name, script, module: "", args: {}, chapter: null, grants: [], calls: [], guards: [], branch: "", jump: "" };
+  const arms = [];
   let at = 0;
   while (at < body.length) {
     const piece = body[at];
-    if (piece.endsWith(".load_module") || piece === "load_module") {
+    if (piece === "if") {
+      const [flags, next] = tests(body, at + 1);
+      arms.push([flags, false, 1]);
+      at = next;
+      continue;
+    } else if (piece === "elseif") {
+      const [flags, next] = tests(body, at + 1);
+      arms.splice(arms.length - 1, 1, [flags, false, arms.length ? arms[arms.length - 1][2] + 1 : 1]);
+      at = next;
+      continue;
+    } else if (piece === "else") {
+      if (arms.length) {
+        const [flags, , branches] = arms[arms.length - 1];
+        arms[arms.length - 1] = [flags, true, branches];
+      }
+    } else if (CLOSE.has(piece)) {
+      if (arms.length) arms.pop();
+    } else if (OPEN.has(piece)) {
+      arms.push([[], false, 1]);
+    } else if (piece.endsWith(".load_module") || piece === "load_module") {
       const made = create(body, at);
       if (made !== null) {
         const [module, args, next] = made;
@@ -376,6 +471,7 @@ function screen(name, script, body, scripts) {
       bare(piece) !== bare(name)
     ) {
       found.calls.push(piece);
+      found.guards.push(arm(arms));
     }
     at += 1;
   }
@@ -478,6 +574,7 @@ class Graph {
       }
     }
     this.items = [...this.rows.keys()];
+    this.at = new Map(this.items.map((key, number) => [key, number]));
     this.stages = {};
     this.actions = {};
     this.landed = new Map();
@@ -547,7 +644,10 @@ class Graph {
     const card = screen.chapter && what !== FORK ? `${key}_c` : null;
     this.landed.set(resolved, card ?? key);
     if (what === FORK) {
-      this.actions[key] = this.targets(screen).map((target) => ({ stage: target }));
+      this.actions[key] = this.targets(screen).map(([target, gate]) => ({
+        stage: target,
+        ...(gate.length ? { conditions: gate } : {}),
+      }));
       return this.landed.get(resolved);
     }
     const stage = { ctrl: { ok: true, home: true, autoplay: what !== CARD && !branch } };
@@ -605,36 +705,74 @@ class Graph {
   }
 
   /**
-   * The screens a `Condition_*` function can call, each written as the screens it shows.
+   * The screens a `Condition_*` function can call, each with the test that reaches it.
    *
    * A test calling another test is written as one action: our graph has no name a second
    * test could be reached by, so the screens the inner one can call stand in the outer's
-   * place. The two tests of a story like this always lead to the same screens in the end.
+   * place, each keeping the test it really sits behind.
    */
   targets(screen) {
-    return this.lands(screen, new Set());
+    return this.lands(screen, new Set(), []);
   }
 
-  lands(screen, seen) {
+  lands(screen, seen, outer) {
     const found = [];
-    for (const call of screen.calls) {
-      for (const landed of this.callLands(call, new Set([...seen, screen.name]))) {
-        if (landed && !found.includes(landed)) found.push(landed);
+    screen.calls.forEach((call, number) => {
+      const guard = screen.guards[number] ?? [];
+      for (const [landed, gate] of this.callLands(call, new Set([...seen, screen.name]), [...outer, ...guard])) {
+        this.reach(found, landed, gate);
       }
-    }
+    });
     const jumped = this.ensure(this.jumps.get(screen.name), true);
-    if (jumped && !found.includes(jumped)) found.push(jumped);
+    if (jumped) this.reach(found, jumped, this.conditions(outer));
     return found;
   }
 
-  callLands(name, seen) {
+  /**
+   * One more screen the story can call, keeping the looser of the two ways to reach it.
+   *
+   * Two arms calling the same screen are two entries of the same action, which is how the
+   * store's player reads them too: it takes the first whose test passes.
+   */
+  reach(found, landed, gate) {
+    for (const entry of found) {
+      if (entry[0] !== landed) continue;
+      entry[1] = looserGate(entry[1], gate);
+      return;
+    }
+    found.push([landed, gate]);
+  }
+
+  callLands(name, seen, guard) {
     const resolved = this.resolve(name, seen);
     if (resolved === null) return [];
     if (!seen.has(resolved) && kind(this.screens.get(resolved)) === FORK) {
-      return this.lands(this.screens.get(resolved), new Set([...seen, resolved]));
+      return this.lands(this.screens.get(resolved), new Set([...seen, resolved]), guard);
     }
     const landed = this.ensure(resolved, true);
-    return landed ? [landed] : [];
+    return landed ? [[landed, this.conditions(guard)]] : [];
+  }
+
+  /**
+   * The graph's own test for one arm of a fork, on the item the store's test looks at.
+   *
+   * `saved.locked` and `saved.hidden` are the store's two ways of saying the item has not
+   * been won yet, so the arm that runs while the test holds waits for a count of none; the
+   * arm behind `not` waits for the item to be there. A flag naming an item the story's own
+   * inventory script never declared is left out, and an arm waiting for one item both to be
+   * and not to be there is left ungated rather than written unreachable.
+   */
+  conditions(guard) {
+    const rows = new Map();
+    for (const [item, held] of guard) {
+      const at = this.at.get(item);
+      if (at === undefined) continue;
+      const row = held ? { comparator: 4, item: at, number: 1 } : { comparator: 2, item: at, number: 0 };
+      const known = rows.get(at);
+      if (known !== undefined && (known.comparator !== row.comparator || known.number !== row.number)) return [];
+      rows.set(at, row);
+    }
+    return [...rows.values()];
   }
 
   /** One stage per entry of a choice list, each introducing the part it leads to. */

@@ -104,6 +104,9 @@ class Chapter:
     # can lead somewhere other than the part that follows it. None is that part, an
     # empty tuple is the end of the story, and several numbers are a choice.
     next: tuple[int, ...] | None = None
+    # Each target's gate, in the order of `next`: what the pack's own player waits for before
+    # it takes that way, as the story wrote it. Empty for a part whose targets are not tests.
+    next_gates: tuple[tuple[dict, ...], ...] = ()
     # The picture the pack carries for this part. Only a story pack read back in has
     # one, and it is the size that pack's own screen draws it at.
     image: Path | None = None
@@ -145,9 +148,27 @@ class Book:
     cover: Path | None = None
 
 
+def looser_gate(first: Sequence[dict], second: Sequence[dict]) -> tuple[dict, ...]:
+    """The test two ways of reaching one part add up to.
+
+    A test only one of the two carries is not a condition on that part at all: the other way
+    reaches it whatever the item's count is. Two tests that split one item — one waiting for it to
+    be missing, the other for it to be there — cover every count between them, so the part is
+    reachable either way. Both cases are left ungated rather than written unreachable: a player
+    handed entries that all fail starts the story over.
+    """
+    if not first or not second:
+        return ()
+    left = {row["item"]: (row["comparator"], row["number"]) for row in first}
+    right = {row["item"]: (row["comparator"], row["number"]) for row in second}
+    if any(left[item] != right[item] for item in left.keys() & right.keys()):
+        return ()
+    return tuple(first)
+
+
 def renumber_targets(chapters: Sequence[Chapter], kept: Sequence[int]) -> tuple[Chapter, ...]:
     """`chapters` without those positions, with each part's `next` moved to the numbers
-    its targets now have.
+    its targets now have, and each target's gate kept beside it.
 
     A part whose targets were all dropped leads on to the part that follows it, so
     dropping one does not end the story there.
@@ -160,12 +181,25 @@ def renumber_targets(chapters: Sequence[Chapter], kept: Sequence[int]) -> tuple[
             continue
         if chapter.next is None:
             lead: tuple[int, ...] | None = None
+            gates: tuple[tuple[dict, ...], ...] = ()
         elif not chapter.next:
-            lead = ()
+            lead, gates = (), ()
         else:
-            moved = sorted({at[target] for target in chapter.next if target in at})
-            lead = None if not moved or moved == [number + 1] else tuple(moved)
-        out.append(replace(chapter, next=lead, back=at.get(chapter.back) if chapter.back is not None else None))
+            moved: dict[int, tuple[dict, ...]] = {}
+            for target, gate in zip(chapter.next, chapter.next_gates + ((),) * len(chapter.next)):
+                if target in at:
+                    moved[at[target]] = looser_gate(moved[at[target]], gate) if at[target] in moved else gate
+            numbers = sorted(moved)
+            lead = None if not numbers or numbers == [number + 1] else tuple(numbers)
+            gates = () if lead is None else tuple(moved[n] for n in numbers)
+        out.append(
+            replace(
+                chapter,
+                next=lead,
+                next_gates=gates,
+                back=at.get(chapter.back) if chapter.back is not None else None,
+            )
+        )
     return tuple(out)
 
 

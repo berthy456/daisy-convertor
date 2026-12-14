@@ -391,6 +391,7 @@ def _direct(stage: str, actions: dict[str, list[dict]]) -> dict:
 def _next_move(
     k: int,
     targets: Sequence[int] | None,
+    gates: Sequence[tuple[dict, ...]],
     count: int,
     actions: dict[str, list[dict]],
     entries: Sequence[str],
@@ -401,6 +402,12 @@ def _next_move(
     Only a move with several targets becomes an action of its own: the player lands
     on the first and scrolls the wheel to reach the others.
 
+    `gates` is each target's test, in the order of `targets`. An entry that waits for an
+    item is the story's own test: its player takes the first entry whose test passes and
+    never shows the wheel, which is how a store story's `Condition_*` fork reads on the
+    device. A move to one chapter has nowhere to write a test — its entry belongs to that
+    chapter's own action, which every way in shares — so it is carried ungated.
+
     `entries` is what a move names, chapter by chapter: the card of a chapter the story's
     own menu holds, the chapter's own stage for one it does not.
     """
@@ -410,7 +417,11 @@ def _next_move(
         return None
     if len(targets) == 1:
         return _direct(f"{entries[targets[0]]}{targets[0]}", actions)
-    actions[f"c{k}"] = [{"stage": f"{entries[target]}{target}"} for target in targets]
+    held = tuple(gates) + ((),) * len(targets)
+    actions[f"c{k}"] = [
+        {"stage": f"{entries[target]}{target}", **({"conditions": list(gate)} if gate else {})}
+        for target, gate in zip(targets, held)
+    ]
     return {"action": f"c{k}", "index": 0}
 
 
@@ -430,6 +441,7 @@ def build_nodes(
     card_role: str | None = None,
     menu: bool = True,
     menu_parts: Sequence[bool] | None = None,
+    chapter_gates: Sequence[Sequence[dict]] | None = None,
 ) -> dict:
     """`nodes.json`: a chapter menu for a story read as a book, its scenes alone for one that branches.
 
@@ -461,6 +473,11 @@ def build_nodes(
     `chapter_next` is where each chapter's OK press leads: nothing for the chapter
     that follows it, an empty list for the end of the story, one chapter number to
     jump to, or several, which becomes a choice the player scrolls through.
+
+    `chapter_gates` is each target's test, held beside the targets of `chapter_next`: the
+    conditions the story wrote on the way to that chapter. Written onto the entry, they are
+    the story's own test — its player takes the first entry whose test passes, so a fork
+    takes one arm instead of showing a wheel the player has to guess at.
 
     `chapter_hidden` marks the parts no card announces and no chapter menu lists —
     the hint or the info screen a chapter keeps behind its Back button. `chapter_back`
@@ -511,6 +528,8 @@ def build_nodes(
         chapter_resets = [False] * len(chapter_names)
     if chapter_next is None:
         chapter_next = [None] * len(chapter_names)
+    if chapter_gates is None:
+        chapter_gates = [()] * len(chapter_names)
     if isinstance(chapter_autoplay, bool):
         chapter_autoplay = [chapter_autoplay] * len(chapter_names)
     if chapter_hidden is None:
@@ -593,7 +612,7 @@ def build_nodes(
         stage = {
             "image": chapter_images[k],
             "audio": chapter_audio[k],
-            "ok": _next_move(k, chapter_next[k], len(chapter_names), actions, entries),
+            "ok": _next_move(k, chapter_next[k], chapter_gates[k], len(chapter_names), actions, entries),
             "home": {"action": f"s{back}", "index": 0} if back is not None else back_to(k),
             "control": {
                 "ok": not chapter_autoplay[k] or wheel,
@@ -1139,6 +1158,7 @@ def build_story(
         card_role="title" if player in FLAM_PLAYERS else None,
         menu=menu,
         menu_parts=listed,
+        chapter_gates=[chapter.next_gates for chapter in book.chapters],
     )
     # Counted from the graph rather than from `pauses`: a card several branches begin on
     # waits for OK whatever it carries, so that the wheel can be scrolled onto it.

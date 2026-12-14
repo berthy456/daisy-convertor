@@ -415,6 +415,7 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     FLAM_FORMATS.includes(options.player ?? "telmi") ? "title" : null,
     menu,
     listed,
+    book.chapters.map((chapter) => chapter.nextGates ?? []),
   );
   const notes = buildNotes(book, menu, listed);
   files.push({ name: `${dirName}/metadata.json`, data: json(metadata) });

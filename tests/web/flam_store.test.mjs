@@ -319,6 +319,27 @@ const graph = () => readGraph(PACK, "");
 const stages = () => graph().stages;
 const entered = (name) => graph().actions[name].map((entry) => entry.stage);
 
+// The story with `Condition_A03_bis` written as a chain of three tests.
+const chain = () =>
+  withScript(
+    "script/Mini-Story.lua",
+    (lua) =>
+      lua.replace(
+        `    if (state.inventory.clef.saved.hidden) then
+        Mini_Story.A03_hnotif()
+    else
+        Mini_Story.Fin()
+    end`,
+        `    if (state.inventory.clef.saved.hidden) then
+        Mini_Story.A03_hnotif()
+    elseif (state.compendium.meule.saved.locked) then
+        Mini_Story.A02()
+    else
+        Mini_Story.Fin()
+    end`,
+      ),
+  );
+
 // The screens, and where they lead.
 
 test("the folder is read as a story the store sold", () => {
@@ -388,6 +409,33 @@ test("a test calling a test is written as one action", () => {
   assert.deepEqual(entered("Condition_A03"), ["A03_hnotif", "Fin"]);
   assert.equal(story.stages.Condition_A03_bis, undefined);
   assert.deepEqual(story.stages.A03.ok, { action: "Condition_A03", index: 0 });
+});
+
+test("an arm of a test waits for the item that test looks at", () => {
+  assert.deepEqual(graph().actions.Condition_A03_bis, [
+    { stage: "A03_hnotif", conditions: [{ comparator: 2, item: 0, number: 0 }] },
+    { stage: "Fin", conditions: [{ comparator: 4, item: 0, number: 1 }] },
+  ]);
+});
+
+test("a test inside a test keeps the test around it", () => {
+  assert.deepEqual(graph().actions.Condition_A03, [
+    {
+      stage: "A03_hnotif",
+      conditions: [{ comparator: 2, item: 1, number: 0 }, { comparator: 2, item: 0, number: 0 }],
+    },
+    { stage: "Fin" },
+  ], "the screen every arm of the two tests reaches is not gated at all");
+});
+
+test("the arm after a chain of tests is the way through when none of them hold", () => {
+  const story = readGraph(chain(), "").actions;
+
+  assert.deepEqual(story.Condition_A03_bis, [
+    { stage: "A03_hnotif", conditions: [{ comparator: 2, item: 0, number: 0 }] },
+    { stage: "A02_c", conditions: [{ comparator: 2, item: 1, number: 0 }] },
+    { stage: "Fin" },
+  ]);
 });
 
 test("the part a choice leads to waits for OK", () => {
@@ -465,6 +513,15 @@ test("the store's own folder is read as a story", () => {
     "the store's own spoken title",
   );
   assert.equal(findStoryCover(PACK).name, "img/thumbnail.lif", "the picture its own story list shows");
+});
+
+test("a part one arm of a test leads to keeps that test", () => {
+  const book = extractBook(chain());
+
+  const part = book.chapters.find((chapter) => chapter.title === "Le moulin");
+  assert.ok(part.next && part.next.length === 2);
+  assert.deepEqual(part.nextGates[0], [{ comparator: 2, item: 1, number: 0 }], "the chapter one arm leads to");
+  assert.deepEqual(part.nextGates[1], [], "and the screen both arms lead to is taken either way");
 });
 
 test("the picture a choice option carries becomes the chapter it offers", () => {

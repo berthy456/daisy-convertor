@@ -20,6 +20,30 @@ def _graph(story: Path) -> dict:
     return flam_store.read_graph(story)
 
 
+def _chain(tmp_path: Path) -> Path:
+    """The story with `Condition_A03_bis` written as a chain of three tests."""
+    root = mini.folder(tmp_path / "Mini-Story")
+    script = root / "script" / "Mini-Story.lua"
+    script.write_text(
+        script.read_text(encoding="utf-8").replace(
+            """    if (state.inventory.clef.saved.hidden) then
+        Mini_Story.A03_hnotif()
+    else
+        Mini_Story.Fin()
+    end""",
+            """    if (state.inventory.clef.saved.hidden) then
+        Mini_Story.A03_hnotif()
+    elseif (state.compendium.meule.saved.locked) then
+        Mini_Story.A02()
+    else
+        Mini_Story.Fin()
+    end""",
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
 # The screens, and where they lead.
 
 
@@ -92,6 +116,53 @@ def test_a_test_calling_a_test_is_written_as_one_action(story: Path) -> None:
     assert [entry["stage"] for entry in graph["actions"]["Condition_A03"]] == ["A03_hnotif", "Fin"]
     assert "Condition_A03_bis" not in graph["stages"]
     assert graph["stages"]["A03"]["ok"] == {"action": "Condition_A03", "index": 0}
+
+
+def test_an_arm_of_a_test_waits_for_the_item_that_test_looks_at(story: Path) -> None:
+    """`saved.hidden` is one of the two ways the store says an item has not been won yet."""
+    graph = _graph(story)
+
+    assert graph["actions"]["Condition_A03_bis"] == [
+        {"stage": "A03_hnotif", "conditions": [{"comparator": 2, "item": 0, "number": 0}]},
+        {"stage": "Fin", "conditions": [{"comparator": 4, "item": 0, "number": 1}]},
+    ]
+
+
+def test_a_test_inside_a_test_keeps_the_test_around_it(story: Path) -> None:
+    graph = _graph(story)
+
+    assert graph["actions"]["Condition_A03"] == [
+        {
+            "stage": "A03_hnotif",
+            "conditions": [
+                {"comparator": 2, "item": 1, "number": 0},
+                {"comparator": 2, "item": 0, "number": 0},
+            ],
+        },
+        {"stage": "Fin"},
+    ], "the screen every arm of the two tests reaches is not gated at all"
+
+
+def test_the_arm_after_a_chain_of_tests_is_the_way_through_when_none_of_them_hold(tmp_path: Path) -> None:
+    """The `else` of an `if`/`elseif` chain runs whenever no earlier test held — not only when the
+    last one fails — so it is written ungated: a player handed entries that all fail restarts."""
+    graph = _graph(_chain(tmp_path))
+
+    assert graph["actions"]["Condition_A03_bis"] == [
+        {"stage": "A03_hnotif", "conditions": [{"comparator": 2, "item": 0, "number": 0}]},
+        {"stage": "A02_c", "conditions": [{"comparator": 2, "item": 1, "number": 0}]},
+        {"stage": "Fin"},
+    ]
+
+
+def test_a_part_one_arm_of_a_test_leads_to_keeps_that_test(tmp_path: Path) -> None:
+    with detector.open_pack(_chain(tmp_path)) as pack:
+        book = story_reader.read_story(pack)
+
+    part = next(chapter for chapter in book.chapters if chapter.title == "Le moulin")
+    assert part.next and len(part.next) == 2
+    assert part.next_gates[0] == ({"comparator": 2, "item": 1, "number": 0},), "the chapter one arm leads to"
+    assert not part.next_gates[1], "and the screen both arms lead to is taken either way"
 
 
 def test_the_part_a_choice_leads_to_waits_for_ok(story: Path) -> None:

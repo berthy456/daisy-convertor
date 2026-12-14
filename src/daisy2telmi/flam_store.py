@@ -19,9 +19,11 @@ it can call.
 What the store's player keeps to itself does not come across. Its `collection` screens are the
 story's inventory and its souvenirs, and our launcher has screens of its own for both; the two
 lists come across as the one collection our player has, the malle first and the souvenirs after
-them, each unlocked by the screen that hands it over. A `Condition_*` fork is taken both ways
-instead of by the flags it tests, since those flags are per-chapter marks the store's own player
-keeps and our graph has no room for.
+them, each unlocked by the screen that hands it over. A `Condition_*` fork is written as the test
+it is: `saved.locked` and `saved.hidden` are the store's two ways of saying an item has not been
+won yet, so each arm of the fork is gated on that item's count and the store's own player takes
+the arm whose test passes. The per-chapter `*_played` marks those tests keep beside them have no
+count to be written as.
 """
 
 from __future__ import annotations
@@ -29,6 +31,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Sequence
+
+from .extractor import looser_gate
 
 RUNTIME_SCRIPTS = Path(__file__).parent / "flam_runtime" / "runtime" / "script"
 
@@ -50,6 +55,8 @@ _CLOSE = {"end", "until"}
 _ESCAPES = {"a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 _GRANT = re.compile(r"state\.(inventory|compendium)\.([A-Za-z0-9_]+)\.saved\.(hidden|locked)\Z")
 _HOLDING = re.compile(r"state\.(inventory|compendium)\.([A-Za-z0-9_]+)\Z")
+# How the scripts write a flag tested the other way round.
+_NEGATING = (["==", "false"], ["~=", "true"])
 _BUILTINS = ("Global.", "table.", "string.", "math.", "state.", "context_menu.")
 _BARE_BUILTINS = {"require", "print", "ipairs", "pairs", "error", "assert", "tostring", "tonumber", "select"}
 # A keyword followed by `(` is the story testing something, not calling one of its own screens.
@@ -100,6 +107,11 @@ class Name:
     path: str
 
 
+# One `if` the story's scripts are inside: the flags its current arm tests, whether that arm is an
+# `else`, and how many arms the chain it belongs to has.
+Arm = tuple[tuple[tuple[str, bool], ...], bool, int]
+
+
 @dataclass
 class Screen:
     """One function of the store's scripts: the screen it shows, and where it goes from there."""
@@ -111,6 +123,9 @@ class Screen:
     chapter: dict | None = None
     grants: tuple[str, ...] = ()
     calls: tuple[str, ...] = ()
+    # One entry per call: the flags of the innermost `if` it sits behind, as `(<item>, <won>)`
+    # pairs — `won` is true when that arm runs once the item has been picked up.
+    guards: tuple[tuple[tuple[str, bool], ...], ...] = ()
     branch: str = ""
     jump: str = ""
 
@@ -351,13 +366,81 @@ def _argument(tokens: list[str], at: int) -> object:
     return found
 
 
+def _tests(tokens: list[str], at: int) -> tuple[tuple[tuple[str, bool], ...], int]:
+    """The item flags one `if` tests, and the index just past the `then` closing its condition.
+
+    Only the flags our graph has room for come across: `saved.locked` and `saved.hidden` are the
+    two ways the store marks an item not yet won, and the per-chapter `*_played` marks its player
+    keeps beside them are left out. A condition joined by `or` tests several things at once, so
+    none of it is carried.
+    """
+    found: list[tuple[str, bool]] = []
+    joined = False
+    depth = 0
+    negated = False
+    while at < len(tokens):
+        piece = tokens[at]
+        if piece == "then" and not depth:
+            return (tuple(found) if not joined else ()), at + 1
+        if piece in _OPEN:
+            depth += 1
+        elif piece in _CLOSE:
+            depth -= 1
+        elif piece == "or":
+            joined = True
+        elif piece == "not":
+            negated = True
+        elif _NAME.fullmatch(piece) and piece.startswith("state."):
+            held = _GRANT.fullmatch(piece)
+            if held is not None:
+                compared = tokens[at + 1 : at + 3]
+                found.append((held[2], negated or compared in _NEGATING))
+            negated = False
+        at += 1
+    return (), at
+
+
+def _arm(arms: list[Arm]) -> tuple[tuple[str, bool], ...]:
+    """The flags one call of the story's scripts sits behind, read the way that arm tests them.
+
+    The `else` arm of a test runs when the test fails. Negating a whole conjunction is not
+    negating each of its flags, so an `else` arm sitting behind more than one is left ungated —
+    and so is the last arm of an `if`/`elseif` chain, whose `else` runs whenever none of the
+    chain's tests held, not only when the last one fails. Leaving it ungated keeps the chain's
+    fallback reachable, which matters: a player given entries that all fail starts the story over.
+    """
+    if not arms:
+        return ()
+    tests, negated, branches = arms[-1]
+    if negated and (len(tests) != 1 or branches > 1):
+        return ()
+    return tuple((item, flag != negated) for item, flag in tests)
+
+
 def _screen(name: str, script: str, body: list[str], scripts: Scripts) -> Screen:
     """What one function of the story's scripts shows, and where its buttons go."""
     screen = Screen(name=name, script=script)
+    arms: list[Arm] = []
     at = 0
     while at < len(body):
         piece = body[at]
-        if piece.endswith(".load_module") or piece == "load_module":
+        if piece == "if":
+            tests, at = _tests(body, at + 1)
+            arms.append((tests, False, 1))
+            continue
+        elif piece == "elseif":
+            tests, at = _tests(body, at + 1)
+            arms[-1:] = [(tests, False, 1 if not arms else arms[-1][2] + 1)]
+            continue
+        elif piece == "else":
+            if arms:
+                arms[-1] = (arms[-1][0], True, arms[-1][2])
+        elif piece in _CLOSE:
+            if arms:
+                arms.pop()
+        elif piece in _OPEN:
+            arms.append(((), False, 1))
+        elif piece.endswith(".load_module") or piece == "load_module":
             found = _create(body, at)
             if found is not None:
                 screen.module, args, at = found
@@ -398,6 +481,7 @@ def _screen(name: str, script: str, body: list[str], scripts: Scripts) -> Screen
             and _bare(piece) != _bare(name)
         ):
             screen.calls += (piece,)
+            screen.guards += (_arm(arms),)
         at += 1
     if screen.module == "title-card":
         scripts.title = screen.args
@@ -508,6 +592,7 @@ class _Graph:
             for key, row in sorted(table.items(), key=lambda item: (_order(item[1]), item[0])):
                 self.rows.setdefault(key, row)
         self.items = list(self.rows)
+        self.at = {key: number for number, key in enumerate(self.items)}
         self.stages: dict[str, dict] = {}
         self.actions: dict[str, list[dict]] = {}
         self.landed: dict[str, str | None] = {}
@@ -574,7 +659,10 @@ class _Graph:
         card = f"{key}_c" if screen.chapter and kind != _FORK else None
         self.landed[name] = card or key
         if kind == _FORK:
-            self.actions[key] = [{"stage": target} for target in self._targets(screen)]
+            self.actions[key] = [
+                {"stage": target, **({"conditions": list(gate)} if gate else {})}
+                for target, gate in self._targets(screen)
+            ]
             return self.landed[name]
         stage: dict = {"ctrl": {"ok": True, "home": True, "autoplay": kind != _CARD and not branch}}
         title = _text(screen.args.get("song_name")) or _text(screen.args.get("title"))
@@ -638,34 +726,73 @@ class _Graph:
                 return named
         return None
 
-    def _targets(self, screen: Screen) -> list[str]:
-        """The screens a `Condition_*` function can call, each written as the screens it shows.
+    def _targets(self, screen: Screen) -> list[tuple[str, tuple[dict, ...]]]:
+        """The screens a `Condition_*` function can call, each with the test that reaches it.
 
         A test calling another test is written as one action: our graph has no name a second
         test could be reached by, so the screens the inner one can call stand in the outer's
-        place. The two tests of a story like this always lead to the same screens in the end.
+        place, each keeping the test it really sits behind.
         """
-        return self._lands(screen, frozenset())
+        return self._lands(screen, frozenset(), ())
 
-    def _lands(self, screen: Screen, seen: frozenset[str]) -> list[str]:
-        found: list[str] = []
-        for call in screen.calls:
-            for landed in self._call_lands(call, seen | {screen.name}):
-                if landed and landed not in found:
-                    found.append(landed)
+    def _lands(
+        self, screen: Screen, seen: frozenset[str], outer: tuple[tuple[str, bool], ...]
+    ) -> list[tuple[str, tuple[dict, ...]]]:
+        found: list[tuple[str, tuple[dict, ...]]] = []
+        for call, guard in zip(screen.calls, screen.guards):
+            # A test inside another test is only reached when both hold, so the arms of an
+            # inlined test keep the flags the test around it was already waiting for.
+            for landed, gate in self._call_lands(call, seen | {screen.name}, outer + guard):
+                self._reach(found, landed, gate)
         jumped = self._ensure(self.jumps.get(screen.name), True)
-        if jumped and jumped not in found:
-            found.append(jumped)
+        if jumped:
+            self._reach(found, jumped, self._conditions(outer))
         return found
 
-    def _call_lands(self, name: str, seen: frozenset[str]) -> list[str]:
+    def _reach(self, found: list[tuple[str, tuple[dict, ...]]], landed: str, gate: tuple[dict, ...]) -> None:
+        """One more screen the story can call, keeping the looser of the two ways to reach it.
+
+        Two arms calling the same screen are two entries of the same action, which is how the
+        store's player reads them too: it takes the first whose test passes.
+        """
+        for number, (key, held) in enumerate(found):
+            if key != landed:
+                continue
+            found[number] = (landed, looser_gate(held, gate))
+            return
+        found.append((landed, gate))
+
+    def _call_lands(
+        self, name: str, seen: frozenset[str], guard: tuple[tuple[str, bool], ...]
+    ) -> list[tuple[str, tuple[dict, ...]]]:
         resolved = self._resolve(name, seen)
         if resolved is None:
             return []
         if resolved not in seen and _kind(self.screens[resolved]) == _FORK:
-            return self._lands(self.screens[resolved], seen | {resolved})
+            return self._lands(self.screens[resolved], seen | {resolved}, guard)
         landed = self._ensure(resolved, True)
-        return [landed] if landed else []
+        return [(landed, self._conditions(guard))] if landed else []
+
+    def _conditions(self, guard: tuple[tuple[str, bool], ...]) -> tuple[dict, ...]:
+        """The graph's own test for one arm of a fork, on the item the store's test looks at.
+
+        `saved.locked` and `saved.hidden` are the store's two ways of saying the item has not
+        been won yet, so the arm that runs while the test holds waits for a count of none; the
+        arm behind `not` waits for the item to be there. A flag naming an item the story's own
+        inventory script never declared is left out, and an arm waiting for one item both to be
+        and not to be there is left ungated rather than written unreachable.
+        """
+        rows: dict[int, dict] = {}
+        for item, held in guard:
+            at = self.at.get(item)
+            if at is None:
+                continue
+            row = {"comparator": 4, "item": at, "number": 1} if held else {"comparator": 2, "item": at, "number": 0}
+            known = rows.get(at)
+            if known is not None and known != row:
+                return ()
+            rows[at] = row
+        return tuple(rows.values())
 
     def _options(self, key: str, screen: Screen) -> list[str]:
         """One stage per entry of a choice list, each introducing the part it leads to."""

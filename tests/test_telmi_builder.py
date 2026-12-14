@@ -947,6 +947,29 @@ def test_a_choice_becomes_an_action_of_its_own() -> None:
     assert nodes["stages"]["s2"]["ok"] is None
 
 
+def test_an_option_the_story_only_takes_when_an_item_is_missing_is_gated() -> None:
+    """The device picks the entry itself: it walks the action from the index it was given and
+    takes the first entry whose test passes, skipping the rest."""
+    nodes = build_nodes(
+        SAMPLE,
+        chapter_next=[(1, 2), (2,), ()],
+        chapter_gates=[
+            [
+                [{"comparator": 2, "item": 0, "number": 0}],
+                [{"comparator": 4, "item": 0, "number": 1}],
+            ],
+            [],
+            [],
+        ],
+    )
+    assert validate_nodes(nodes) == []
+    assert nodes["actions"]["c0"] == [
+        {"stage": "m1", "conditions": [{"comparator": 2, "item": 0, "number": 0}]},
+        {"stage": "m2", "conditions": [{"comparator": 4, "item": 0, "number": 1}]},
+    ]
+    assert nodes["stages"]["s0"]["ok"] == {"action": "c0", "index": 0}
+
+
 def test_a_part_leading_to_one_other_part_is_taken_there() -> None:
     """A move to one part names that part alone, in an action holding nothing else.
 

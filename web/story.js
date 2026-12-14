@@ -3,7 +3,7 @@
 // out of the scripts it ships. Port of src/daisy2telmi/story_reader.py.
 
 import { dirName, isIgnored, normalizePath } from "./daisy.js";
-import { readGraph } from "./flam_store.js";
+import { looserGate, readGraph } from "./flam_store.js";
 import { parse as parseLua } from "./lua.js";
 
 const TELMI_MARKERS = ["metadata.json", "nodes.json", "title.mp3", "title.png"];
@@ -204,7 +204,10 @@ function graphLand(nodes) {
     for (const [position, option] of (actions[move.action] || []).entries()) {
       const key = option && typeof option === "object" ? option.stage : null;
       const stage = typeof key === "string" ? stages[key] : null;
-      if (stage && typeof stage === "object") found.push([key, stage, position]);
+      if (stage && typeof stage === "object") {
+        const held = Array.isArray(option.conditions) ? option.conditions : [];
+        found.push([key, stage, position, held]);
+      }
     }
     return found;
   };
@@ -223,7 +226,7 @@ function studioLand(story) {
     const found = [];
     for (const [position, uuid] of (options.get(move.actionNode) || []).entries()) {
       const node = nodes.find((candidate) => candidate.uuid === uuid);
-      if (node) found.push([uuid, node, position]);
+      if (node) found.push([uuid, node, position, []]);
     }
     return found;
   };
@@ -265,42 +268,71 @@ function choiceActions(moves, land, opening) {
  * null means the part that follows it, which is what a story without a choice does;
  * an empty list means the story ends there. A card is not a part, so a move that
  * lands on one is followed on to the part it introduces.
+ *
+ * The second answer holds each part's targets' gates, in the same order as its numbers:
+ * the conditions the story wrote on the entry that reaches that part, which its own
+ * player reads to take one arm of a test instead of showing a wheel.
  */
 function partTargets(order, land, choices) {
-  const at = new Map(storyStages(order).map(([key], number) => [key, number]));
+  const parts = storyStages(order);
+  const at = new Map(parts.map(([key], number) => [key, number]));
 
-  const reached = (move, walked) => {
+  const reached = (move, walked, gate, origin) => {
     const options = land(move);
-    const index = optionIndex(move);
-    const landed = choices.has(actionName(move))
-      ? options
-      : index < options.length
-        ? [options[index]]
-        : options.slice(0, 1);
-    const found = [];
-    for (const [key, stage] of landed) {
-      if (walked.has(key)) continue;
-      walked.add(key);
+    // A choice list and a test both stand on every entry they hold: the player picks one of
+    // the first, and of the second takes the first whose test passes. Only a move the story
+    // walks on its own names one entry.
+    const landed =
+      choices.has(actionName(move)) || options.some(([, , , held]) => held.length)
+        ? options
+        : optionIndex(move) < options.length
+          ? [options[optionIndex(move)]]
+          : options.slice(0, 1);
+    const found = new Map();
+    for (const [key, stage, , conditions] of landed) {
+      // A card carries no test of its own, so the part behind it keeps the gate that
+      // reached the card. Two arms reaching one part are one entry, gated by what the two
+      // tests add up to — so a part both arms lead to is not gated at all.
+      const held = conditions.length ? conditions : gate;
       if (at.has(key)) {
-        found.push(at.get(key));
-      } else {
-        found.push(...reached(stage.ok || stage.okTransition, walked));
+        const number = at.get(key);
+        if (number !== origin) {
+          found.set(number, found.has(number) ? looserGate(found.get(number), held) : held);
+        }
+      } else if (!walked.has(key)) {
+        // `walked` follows one way through the screens, not the whole walk: two arms
+        // reaching one card are two ways, and each has its own test to carry.
+        for (const [index, inner] of reached(
+          stage.ok || stage.okTransition,
+          new Set([...walked, key]),
+          held,
+          origin,
+        )) {
+          found.set(index, found.has(index) ? looserGate(found.get(index), inner) : inner);
+        }
       }
     }
-    return [...new Set(found)].sort((a, b) => a - b);
+    return [...found].sort((a, b) => a[0] - b[0]);
   };
 
   const targets = new Map();
-  for (const [number, [key, stage]] of storyStages(order).entries()) {
+  const gates = new Map();
+  for (const [number, [key, stage]] of parts.entries()) {
     const move = stage.ok || stage.okTransition;
     if (!move || typeof move !== "object") {
       targets.set(key, []);
       continue;
     }
-    const found = reached(move, new Set([key]));
-    targets.set(key, found.length === 1 && found[0] === number + 1 ? null : found);
+    const reachedOn = reached(move, new Set(), [], number);
+    const numbers = reachedOn.map(([index]) => index);
+    if (numbers.length === 1 && numbers[0] === number + 1) {
+      targets.set(key, null);
+      continue;
+    }
+    targets.set(key, numbers);
+    gates.set(key, reachedOn.map(([, held]) => held));
   }
-  return targets;
+  return [targets, gates];
 }
 
 /** Every move the story's stages make, and the one it starts on. */
@@ -310,7 +342,7 @@ function walkedMoves(order, start) {
 
 /**
  * `chapters` without those positions, with each part's `next` moved to the numbers
- * its targets now have.
+ * its targets now have, and each target's gate kept beside it.
  *
  * A part whose targets were all dropped leads on to the part that follows it, so
  * dropping one does not end the story there.
@@ -322,19 +354,29 @@ export function renumberTargets(chapters, kept) {
     const number = at.get(position);
     if (number === undefined) continue;
     const targets = chapter.next;
+    const written = chapter.nextGates ?? [];
     let lead;
+    let gates;
     if (targets === null || targets === undefined) {
       lead = null;
+      gates = [];
     } else if (!targets.length) {
       lead = [];
+      gates = [];
     } else {
-      const moved = [...new Set(targets.filter((target) => at.has(target)).map((target) => at.get(target)))].sort(
-        (a, b) => a - b,
-      );
-      lead = !moved.length || (moved.length === 1 && moved[0] === number + 1) ? null : moved;
+      const moved = new Map();
+      targets.forEach((target, index) => {
+        if (!at.has(target)) return;
+        const landed = at.get(target);
+        const gate = written[index] ?? [];
+        moved.set(landed, moved.has(landed) ? looserGate(moved.get(landed), gate) : gate);
+      });
+      const numbers = [...moved.keys()].sort((a, b) => a - b);
+      lead = !numbers.length || (numbers.length === 1 && numbers[0] === number + 1) ? null : numbers;
+      gates = lead === null ? [] : numbers.map((landed) => moved.get(landed));
     }
     const back = chapter.back === null || chapter.back === undefined ? null : (at.get(chapter.back) ?? null);
-    out.push({ ...chapter, next: lead, back });
+    out.push({ ...chapter, next: lead, nextGates: gates, back });
   }
   return out;
 }
@@ -656,7 +698,7 @@ function telmiStory(reader) {
   const own = credits(metadata.description);
   const land = graphLand(nodes);
   const order = follow(land, nodes.startAction);
-  const targets = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
+  const [targets, gates] = partTargets(order, land, choiceActions(walkedMoves(order, nodes.startAction), land, nodes.startAction));
   const operations = stageOps(order, "inventoryReset");
   const drawn = drawnCards(nodes);
   const cards = cardPictures(reader, "images", order, land, drawn);
@@ -672,6 +714,7 @@ function telmiStory(reader) {
       items: changed.items,
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
+      gates: gates.get(key) ?? [],
       image: stagePicture(reader, "images", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
       autoplay: stageAutoplay(stage),
@@ -697,7 +740,7 @@ function studioStory(reader) {
   const cover = (story.stageNodes || []).find((node) => node && typeof node === "object" && node.type === "cover");
   const opening = cover?.okTransition;
   const order = cover ? [[cover.uuid, cover], ...follow(land, opening, [cover.uuid])] : [];
-  const targets = partTargets(order, land, choiceActions(walkedMoves(order, opening), land, opening));
+  const [targets, gates] = partTargets(order, land, choiceActions(walkedMoves(order, opening), land, opening));
   const stages = storyStages(order);
   const listed = [...(story.description ?? "").matchAll(LISTED_PART)].map((part) => part[1]);
   const cards = cardPictures(reader, "assets", order, land, true, cover?.uuid ?? null);
@@ -714,6 +757,7 @@ function studioStory(reader) {
       items: [],
       inventoryReset: false,
       next: targets.get(key) ?? null,
+      gates: gates.get(key) ?? [],
       image: stagePicture(reader, "assets", key, stage, true) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
       autoplay: stageAutoplay(stage),
@@ -734,7 +778,7 @@ function graphStory(reader, graph) {
   const card = graph.title && typeof graph.title === "object" ? graph.title : {};
   const land = graphLand(graph);
   const order = follow(land, graph.start);
-  const targets = partTargets(order, land, choiceActions(walkedMoves(order, graph.start), land, graph.start));
+  const [targets, gates] = partTargets(order, land, choiceActions(walkedMoves(order, graph.start), land, graph.start));
   const operations = stageOps(order, "reset");
   const drawn = drawnCards(graph);
   const cards = cardPictures(reader, "img", order, land, drawn);
@@ -750,6 +794,7 @@ function graphStory(reader, graph) {
       items: changed.items,
       inventoryReset: changed.reset,
       next: targets.get(key) ?? null,
+      gates: gates.get(key) ?? [],
       image: stagePicture(reader, "img", key, stage, drawn) ?? cards.get(key) ?? null,
       cardAudio: sounds.get(key) ?? null,
       autoplay: stageAutoplay(stage),
@@ -821,6 +866,7 @@ export function readStory(entries, level = "chapter") {
       items: part.items,
       inventoryReset: part.inventoryReset,
       next: part.next ?? null,
+      nextGates: part.gates ?? [],
       image: part.image ?? null,
       cardAudio: part.cardAudio ?? null,
       autoplay: part.autoplay !== false,

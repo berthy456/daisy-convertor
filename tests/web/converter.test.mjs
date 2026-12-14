@@ -321,6 +321,16 @@ test("a choice becomes an action of its own", () => {
   assert.equal(nodes.stages.s2.ok, null);
 });
 
+test("an option the story only takes when an item is missing is gated", () => {
+  const gates = [[[{ comparator: 2, item: 0, number: 0 }], [{ comparator: 4, item: 0, number: 1 }]], [], []];
+  const nodes = buildNodes(["s0", "s1", "s2"], [], [], false, [], null, null, [[1, 2], [2], []], true, null, null, null, null, true, null, gates);
+  assert.deepEqual(nodes.actions.c0, [
+    { stage: "m1", conditions: [{ comparator: 2, item: 0, number: 0 }] },
+    { stage: "m2", conditions: [{ comparator: 4, item: 0, number: 1 }] },
+  ]);
+  assert.deepEqual(nodes.stages.s0.ok, { action: "c0", index: 0 });
+});
+
 test("a part leading to one other part is taken straight to its card", () => {
   const nodes = buildNodes(["s0", "s1", "s2"], [], [], false, [], null, null, [[2], null, []]);
   assert.deepEqual(nodes.stages.s0.ok, { action: "m2", index: 0 });

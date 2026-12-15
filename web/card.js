@@ -1036,6 +1036,30 @@ export async function saveFlamStory(root, uuid, rewrite = null) {
 }
 
 /**
+ * Take the story under `str/<uuid>` off the card: its folder, its line on the list, and the
+ * firmware's menu cache.
+ *
+ * The menu reads `etc/library/list` and its cache, not the folders under `str`: a folder
+ * removed with its uuid left on the list leaves the menu offering a story the card cannot
+ * play. The list is written first, so a folder that will not go leaves an unreadable story
+ * sitting on the card rather than a broken menu on it.
+ */
+export async function deleteFlamStory(root, uuid) {
+  if (!isUuid(uuid)) throw new CardError(`${uuid} is not a story folder name`);
+  const mdf = await existingFile(root, MDF_FILE);
+  if (mdf === null) throw new CardError(`${root.name} has no ${MDF_FILE}: it is not a mounted Flam`);
+  const stories = await existingFolder(root, FLAM_STORIES_DIR);
+  if (stories === null) throw new CardError(`${root.name} has no ${FLAM_STORIES_DIR} folder: it is not a mounted Flam`);
+  const folder = await storyFolderAt(stories, uuid, uuid.toLowerCase(), (one) => one.toLowerCase());
+  const kept = (await readFlamIndex(root)).filter((entry) => entry !== uuid.toLowerCase());
+  const library = await folderAt(root, FLAM_LIBRARY_DIR);
+  await writeAt(library, FLAM_INDEX_FILE, new TextEncoder().encode(kept.map((one) => `${one}\n`).join("")));
+  await removeEntry(stories, folder.name);
+  await removePath(root, FLAM_LIBRARY_CACHE);
+  return folder.name;
+}
+
+/**
  * The pack entry a file of a Lunii story folder came from, and the key it is ciphered with.
  *
  * The inverse of `cardName` for the names `installLunii` writes: `li` was `li.plain`,
@@ -1127,4 +1151,23 @@ export async function saveLuniiStory(root, uuid, title = "") {
   }
   entries.push({ name: "uuid.bin", data: uuidBytes(uuid) });
   return { name: luniiPackName(title, uuid), bytes: await writeZip(entries) };
+}
+
+/**
+ * Take the story `uuid` off the card: its folder under `.content` and its record on `.pi`.
+ *
+ * `.pi` is the menu: a folder removed with its record left on the list leaves the menu
+ * offering a story the card cannot play. The list is written first, so a folder that will
+ * not go leaves an unreadable story on the card rather than a broken menu on it.
+ * `.pi.hidden`, the card's own, is left where it is.
+ */
+export async function deleteLuniiStory(root, uuid) {
+  const content = await existingFolder(root, LUNII_STORIES_DIR);
+  if (content === null) throw new CardError(`${root.name} has no ${LUNII_STORIES_DIR} folder: it is not a mounted Lunii`);
+  const raw = uuidBytes(uuid);
+  const folder = await storyFolderAt(content, uuid, luniiFolder(raw), (one) => one.toUpperCase());
+  const kept = (await readLuniiIndex(root)).filter((entry) => hex(entry) !== hex(raw));
+  await writeAt(root, LUNII_INDEX_FILE, new Uint8Array(kept.reduce((all, one) => all.concat([...one]), [])));
+  await removeEntry(content, folder.name);
+  return folder.name;
 }

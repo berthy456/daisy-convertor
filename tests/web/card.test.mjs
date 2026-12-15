@@ -11,6 +11,8 @@ import { test } from "node:test";
 const {
   CardError,
   cardMachine,
+  deleteFlamStory,
+  deleteLuniiStory,
   flamStories,
   installFlam,
   installLunii,
@@ -638,6 +640,55 @@ test("a flam folder holding no launcher is not saved", async () => {
   await assert.rejects(async () => saveFlamStory(new FakeFolder("SD"), UUID_TEXT), /not a mounted Flam/);
 });
 
+test("a story taken off the flam takes its line on the list with it", async () => {
+  const card = await flamCard();
+  await installFlam(await pack(flamEntries()), card);
+
+  assert.equal(await deleteFlamStory(card, UUID_TEXT), UUID_TEXT);
+  assert.deepEqual(await held(await card.getDirectoryHandle("str")), []);
+  // The menu reads the list, not the folders: the story's own line is gone with its folder,
+  // and the firmware's cache goes so the menu is rebuilt from what is left on the list.
+  assert.equal(new TextDecoder().decode(await read(card, "etc/library/list")), "00112233-4455-6677-8899-aabbccddeeff\n");
+  await assert.rejects(async () => read(card, "usr/0/library.cache"), /no file/);
+  assert.deepEqual(await flamStories(card), []);
+});
+
+test("the stories the flam keeps are left on its list", async () => {
+  const card = await flamCard();
+  await seed(card, "etc/library/list", new TextEncoder().encode(`00112233-4455-6677-8899-aabbccddeeff\n${SECOND}\n`));
+  await installFlam(await pack(flamEntries()), card);
+  await storeStory(card, SECOND, "Le Louvre");
+  assert.deepEqual((await flamStories(card)).map((story) => story.uuid), [UUID_TEXT, SECOND]);
+
+  await deleteFlamStory(card, UUID_TEXT);
+  assert.deepEqual(
+    (await flamStories(card)).map((story) => [story.uuid, story.title]),
+    [[SECOND, "Le Louvre"]],
+  );
+  assert.equal(
+    new TextDecoder().decode(await read(card, "etc/library/list")),
+    `00112233-4455-6677-8899-aabbccddeeff\n${SECOND}\n`,
+  );
+});
+
+test("a flam story folder is found whatever case the card spells it in", async () => {
+  const card = await flamCard();
+  const spelled = UUID_TEXT.toUpperCase();
+  await seed(card, `str/${spelled}/version`, new TextEncoder().encode("1"));
+  assert.equal(await deleteFlamStory(card, UUID_TEXT), spelled);
+  assert.deepEqual(await held(await card.getDirectoryHandle("str")), []);
+});
+
+test("a story the flam does not hold is left alone, list and all", async () => {
+  const card = await flamCard();
+  // FOREIGN is on the list but holds no folder: the folder is looked for first, so a story
+  // this page cannot find does not rewrite the list behind it.
+  await assert.rejects(async () => deleteFlamStory(card, FOREIGN), /holds no story/);
+  assert.equal(new TextDecoder().decode(await read(card, "etc/library/list")), "00112233-4455-6677-8899-aabbccddeeff\n");
+  await assert.rejects(async () => deleteFlamStory(card, "not-a-story-id"), CardError);
+  await assert.rejects(async () => deleteFlamStory(new FakeFolder("SD"), UUID_TEXT), /not a mounted Flam/);
+});
+
 test("the lunii stories are the ones its own list names", async () => {
   const card = await luniiCard();
   await installLunii(await pack(luniiEntries()), card);
@@ -708,6 +759,29 @@ test("a folder that is not a mounted lunii gives no story list", async () => {
   await assert.rejects(async () => luniiStories(root), /not a mounted Lunii/);
   await assert.rejects(async () => saveLuniiStory(root, UUID_TEXT), /not a mounted Lunii/);
   await assert.rejects(async () => saveLuniiStory(await luniiCard(), FOREIGN), /holds no story/);
+});
+
+test("a story taken off the lunii takes its record off the list with it", async () => {
+  const card = await luniiCard();
+  await seed(card, ".pi.hidden", OTHER);
+  await installLunii(await pack(luniiEntries()), card);
+  assert.equal(hex(await read(card, ".pi")).length, 64, "the card's own record and the one this page added");
+
+  assert.equal(await deleteLuniiStory(card, UUID_TEXT), FOLDER);
+  assert.deepEqual(await held(await card.getDirectoryHandle(".content")), []);
+  // Only the record this page added came off: the card's own record and its hidden list are
+  // the device's, and a story the menu still names is worse than one it no longer names.
+  assert.equal(hex(await read(card, ".pi")), hex(OTHER));
+  assert.equal(hex(await read(card, ".pi.hidden")), hex(OTHER));
+  assert.deepEqual(await luniiStories(card), []);
+});
+
+test("a lunii story the card does not hold is left alone, list and all", async () => {
+  const card = await luniiCard();
+  await assert.rejects(async () => deleteLuniiStory(card, FOREIGN), /holds no story/);
+  assert.equal(hex(await read(card, ".pi")), hex(OTHER));
+  await assert.rejects(async () => deleteLuniiStory(card, "not-a-story-id"), CardError);
+  await assert.rejects(async () => deleteLuniiStory(new FakeFolder("SD"), UUID_TEXT), /not a mounted Lunii/);
 });
 
 // A Merlin card: the flat root, and the one file that is its whole menu.

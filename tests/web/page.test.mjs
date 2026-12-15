@@ -373,6 +373,11 @@ test("the card work says what it is doing and writes a line for every pack it co
     "stories_sending",
     "stories_sent_many",
     "stories_drop",
+    "stories_delete",
+    "stories_delete_ask",
+    "stories_deleting",
+    "stories_deleting_one",
+    "stories_deleted",
   ]) {
     const page = [...words.matchAll(new RegExp(`^\\s*${key}: "(.*)",$`, "gm"))].map((match) => match[1]);
     const window = [...desktop.matchAll(new RegExp(`"${key}": "(.*)",`, "g"))].map((match) => match[1]);
@@ -388,7 +393,7 @@ test("the card work says what it is doing and writes a line for every pack it co
     "a pack copied off the card is never written in the journal",
   );
   assert.ok(
-    js.includes("storiesRead.disabled = storiesSave.disabled = storiesPack.disabled = busy"),
+    js.includes("storiesRead.disabled = storiesSave.disabled = storiesPack.disabled = storiesDelete.disabled = busy"),
     "the card's buttons are left usable while the card is at work",
   );
   assert.ok(
@@ -403,6 +408,19 @@ test("the card work says what it is doing and writes a line for every pack it co
     js.includes('storiesNote.textContent = t("stories_rewriting"') &&
       [...words.matchAll(/^\s*stories_rewriting: "(.*)",$/gm)].length === 10,
     "a story the store wrote is rebuilt in silence",
+  );
+});
+
+test("the story panel takes a story off the card, and asks before it does", () => {
+  assert.ok(html.includes('id="stories-delete" type="button" data-i18n="stories_delete"'), "the panel has no delete button");
+  assert.ok(js.includes('storiesDelete.addEventListener("click", deleteCardStories)'), "the delete button answers to nothing");
+  const deleting = js.slice(js.indexOf("async function deleteCardStories("), js.indexOf("async function sendCardPacks("));
+  assert.ok(deleting.includes('globalThis.window.confirm(t("stories_delete_ask"'), "a story is taken off the card without asking");
+  assert.ok(deleting.includes("await loadCardStories()"), "the list is not read off the card again after a delete");
+  assert.ok(deleting.includes('t("stories_deleted", { n: gone, machine })'), "the delete ends without saying how many went");
+  assert.ok(
+    js.includes("storiesSave.hidden = storiesDelete.hidden = storiesAllRow.hidden"),
+    "the delete button stands before a card has been read",
   );
 });
 

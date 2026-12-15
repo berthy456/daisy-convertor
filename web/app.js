@@ -1,6 +1,8 @@
 import {
   canWriteCard,
   cardMachine,
+  deleteFlamStory,
+  deleteLuniiStory,
   flamStories,
   installFlam,
   installLunii,
@@ -129,6 +131,7 @@ const storiesAllRow = document.getElementById("stories-all-row");
 const storiesAll = document.getElementById("stories-all");
 const storiesSave = document.getElementById("stories-save");
 const storiesPack = document.getElementById("stories-pack");
+const storiesDelete = document.getElementById("stories-delete");
 const storiesNote = document.getElementById("stories-note");
 const storiesDrop = document.getElementById("stories-drop");
 const storiesHead = document.getElementById("stories-head");
@@ -1558,7 +1561,7 @@ function drawCardStories() {
   storiesList.textContent = "";
   cardBoxes = [];
   storiesList.hidden = storiesHead.hidden = cardStories.length === 0;
-  storiesSave.hidden = storiesAllRow.hidden = card === null || cardStories.length === 0;
+  storiesSave.hidden = storiesDelete.hidden = storiesAllRow.hidden = card === null || cardStories.length === 0;
   storiesPack.disabled = card === null;
   // A Merlin card reads the export the page wrote, not a `.pk`.
   storiesPack.accept = card !== null && card.machine === "merlin" ? ".zip" : ".pk";
@@ -1606,7 +1609,7 @@ function tickAllStories() {
 
 /** The card's buttons, held while the card is at work and given back when it is done. */
 function cardWork(busy) {
-  storiesRead.disabled = storiesSave.disabled = storiesPack.disabled = busy;
+  storiesRead.disabled = storiesSave.disabled = storiesPack.disabled = storiesDelete.disabled = busy;
 }
 
 /** The ticked stories, each written out as a pack, into a folder the user picks. */
@@ -1660,6 +1663,55 @@ async function saveCardStories() {
       }
     }
     cardHeld = failed.length ? failed[0] : t("stories_saved", { n: written, name: folder.name });
+    log(cardHeld);
+  } finally {
+    cardWork(false);
+    drawCardStories();
+  }
+}
+
+/**
+ * The ticked stories, taken off the card.
+ *
+ * Asked first, the way the window asks: this is the one action here the page cannot undo
+ * afterwards - only a pack saved off the card earlier can put a story back on it. One story
+ * the card will not give up is refused on its own, and the list is read off the card again
+ * at the end, so what is left on it is what the page shows.
+ */
+async function deleteCardStories() {
+  if (card === null) return;
+  const chosen = cardStories.filter((story, index) => cardTicked[index]);
+  if (chosen.length === 0) {
+    log(t("stories_none"));
+    return;
+  }
+  const machine = t(`machine_${card.machine}`);
+  if (!globalThis.window.confirm(t("stories_delete_ask", { n: chosen.length, machine }))) return;
+  cardWork(true);
+  const failed = [];
+  let gone = 0;
+  try {
+    for (const [index, story] of chosen.entries()) {
+      const name = story.title || t("stories_unknown");
+      storiesNote.textContent =
+        chosen.length === 1
+          ? t("stories_deleting_one", { story: name })
+          : t("stories_deleting", { story: name, n: index + 1, total: chosen.length });
+      // One story the card will not give up is refused on its own: the rest still go.
+      try {
+        await (card.machine === "flam" ? deleteFlamStory(card.root, story.uuid) : deleteLuniiStory(card.root, story.uuid));
+        gone += 1;
+      } catch (error) {
+        failed.push(`${name}: ${error.message ?? error}`);
+        log(failed.at(-1));
+      }
+    }
+    const answer = t("stories_deleted", { n: gone, machine });
+    log(answer);
+    cardHeld = failed.length ? failed[0] : answer;
+    await loadCardStories();
+  } catch (error) {
+    cardHeld = t("log_error", { message: error.message ?? error });
     log(cardHeld);
   } finally {
     cardWork(false);
@@ -1743,6 +1795,7 @@ function startStories() {
   storiesRead.addEventListener("click", readCardStories);
   storiesAll.addEventListener("change", tickAllStories);
   storiesSave.addEventListener("click", saveCardStories);
+  storiesDelete.addEventListener("click", deleteCardStories);
   storiesPack.addEventListener("change", () => {
     const files = [...storiesPack.files];
     storiesPack.value = "";

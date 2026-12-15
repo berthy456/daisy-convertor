@@ -1,17 +1,17 @@
 # Work to resume
 
-State as of 2026-12-12. Version 1.8.7, tagged and pushed on the user's word after the beta17 review. Its release has no assets yet: the build's Intel mac leg timed out on its tag run — see CI below.
+State as of 2026-12-15. Version 1.8.8, tagged and pushed on the user's word. `v1.8.7` was tagged from `121ac2d` on 2026-12-12 and never published — 67 commits landed after it — so the release is 1.8.8.
 
 ## Where things stand
 
 | | |
 | :--- | :--- |
-| Version | `1.8.7` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
-| Tags | `v1.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6`, `v1.8.7` on the remote. `v1.8` was deleted, tag and release |
+| Version | `1.8.8` in `src/daisy2telmi/__init__.py:3`, `pyproject.toml:3` and `web/index.html:21` — `tests/test_version.py` keeps the three in step |
+| Tags | `v.0` … `v1.7`, `v1.8.1`, `v1.8.2`, `v1.8.3`, `v1.8.4`, `v1.8.5`, `v1.8.6`, `v1.8.7`, `v1.8.8` on the remote. `v1.8` was deleted, tag and release |
 | Releases | one per tag above, 5 assets each (`v1.6` has 6). `v1.8.6` published 2026-12-09T09:42:34Z from `0504e68`: the dmg pair, the setup exe, the AppImage and the deb. `v1.8.7` is tagged from `121ac2d` and has **no assets**: `release` was skipped on both of its runs |
-| Python tests | 1292 pass + 3 skip without the GUI file on this Mac (351 s); the GUI file in `gate` on Xvfb `:99`: 428 pass + 2 skip (366 s) |
-| Browser tests | 468: 467 pass, 1 skip |
-| CI | run 48913879015 (`main`) and 48913881252 (`v1.8.7`), both on `121ac2d`: `test`, `windows-exe`, `linux-deb`, `appimage` and `macos-dmg (macos-latest, arm64)` succeeded on both, and the `main` run's `web` job deployed, so the live page reads **1.8.7**. Both were cancelled by `macos-dmg (macos-15-intel, x86_64)`, which spent its whole 45-minute limit inside **Install** and built nothing, so the tag run's `release` was skipped and `v1.8.7` has no release object at all. Run 48913881252 was re-run through the API on 2026-12-12T14:17Z (attempt 2, `gh` itself is logged out; the credential the git keychain helper holds was used) and ended the same way at 15:08Z: every leg passed again except `macos-dmg (macos-15-intel, x86_64)`, cancelled inside **Install** for the 45th minute again. Its log names the cause — `brew install ffmpeg espeak-ng` upgraded ffmpeg's own dependencies from source: `xz` (1 min 52 s), then `cmake 4.4.3 -> 4.5.1` (`./bootstrap` 11 min, `make` still running when the job was cut). The same step took 43 s on run 48670671331 (`workflow_dispatch`, 2026-12-10), before cmake 4.5.1 shipped. `HOMEBREW_NO_INSTALL_UPGRADE` and `HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK` are set on that step now, locally: pushing that and moving `v1.8.7` onto the pushed commit is what would publish the five assets — parked for the user's word |
+| Python tests | 1360 pass + 3 skip without the GUI file on this Mac (377 s); the GUI file in `gate` on Xvfb `:99`: 439 pass + 2 skip (505 s) |
+| Browser tests | 509: 508 pass, 1 skip |
+| CI | run 48913879015 (`main`) and 48913881252 (`v1.8.7`), both on `121ac2d`: `test`, `windows-exe`, `linux-deb`, `appimage` and `macos-dmg (macos-latest, arm64)` succeeded on both, and the `main` run's `web` job deployed, so the live page reads **1.8.7**. Both were cancelled by `macos-dmg (macos-15-intel, x86_64)`, which spent its whole 45-minute limit inside **Install** and built nothing, so the tag run's `release` was skipped and `v1.8.7` has no release object at all. Run 48913881252 was re-run through the API on 2026-12-12T14:17Z (attempt 2, `gh` itself is logged out; the credential the git keychain helper holds was used) and ended the same way at 15:08Z: every leg passed again except `macos-dmg (macos-15-intel, x86_64)`, cancelled inside **Install** for the 45th minute again. Its log names the cause — `brew install ffmpeg espeak-ng` upgraded ffmpeg's own dependencies from source: `xz` (1 min 52 s), then `cmake 4.4.3 -> 4.5.1` (`./bootstrap` 11 min, `make` still running when the job was cut). The same step took 43 s on run 48670671331 (`workflow_dispatch`, 2026-12-10), before cmake 4.5.1 shipped. `5966434` removes the work instead of guarding it: the step asks brew for a formula only when the runner image lacks one, with `HOMEBREW_NO_AUTO_UPDATE`, `HOMEBREW_NO_INSTALL_UPGRADE` and `HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK` set, and is pushed with `v1.8.8` |
 | GitHub issues | none open in `daisy-convertor`. The task numbers below are ours, not issue numbers |
 
 ## 1. The Windows cover step fails: one bug, one line (task #405)

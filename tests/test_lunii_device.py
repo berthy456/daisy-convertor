@@ -502,3 +502,56 @@ def test_a_folder_named_by_hand_is_taken_only_when_it_holds_the_card(tmp_path: P
     assert lunii_device.named_mount(str(tmp_path / "gone")) is None
     assert lunii_device.named_mount(None) is None
     assert lunii_device.named_mount("") is None
+
+
+def test_deleting_a_story_takes_its_folder_and_its_record(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.lunii.pk", _story_entries())
+    lunii_device.install(pack, _device(), card)
+    (card / ".pi.hidden").write_bytes(OTHER)
+
+    lunii_device.delete(card, record(bytes=UUID))
+
+    assert not (card / ".content" / FOLDER).exists()
+    assert (card / ".pi").read_bytes() == OTHER
+    assert (card / ".pi.hidden").read_bytes() == OTHER
+    assert not (card / ".pi.new").exists()
+    assert not (card / ".pi.bak").exists()
+
+
+def test_deleting_one_story_leaves_the_other_record(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.lunii.pk", _story_entries())
+    lunii_device.install(pack, _device(), card)
+    other = card / ".content" / "CCDDEEFF"
+    other.mkdir()
+    (other / "nm").write_bytes(b"une autre")
+    (card / ".pi").write_bytes(UUID + OTHER)
+
+    lunii_device.delete(card, record(bytes=UUID))
+
+    assert (other / "nm").read_bytes() == b"une autre"
+    assert (card / ".pi").read_bytes() == OTHER
+
+
+def test_a_story_named_as_text_is_deleted_too(tmp_path: Path) -> None:
+    """The window holds the uuid as the text the card's list carries it in."""
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.lunii.pk", _story_entries())
+    lunii_device.install(pack, _device(), card)
+
+    lunii_device.delete(card, "3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f708")
+
+    assert not (card / ".content" / FOLDER).exists()
+    assert (card / ".pi").read_bytes() == OTHER
+
+
+def test_a_story_the_card_does_not_hold_leaves_the_list_alone(tmp_path: Path) -> None:
+    """`.pi` is only rewritten once the folder it names is known to be there: a card that
+    cannot answer for the folder keeps the menu it had."""
+    card = _card(tmp_path)
+
+    with pytest.raises(lunii_device.LuniiDeviceError):
+        lunii_device.delete(card, record(bytes=UUID))
+
+    assert (card / ".pi").read_bytes() == OTHER

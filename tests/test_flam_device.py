@@ -914,3 +914,64 @@ def test_a_folder_named_by_hand_is_taken_only_when_it_holds_the_keys(tmp_path: P
     assert flam_device.named_mount(str(tmp_path / "gone")) is None
     assert flam_device.named_mount(None) is None
     assert flam_device.named_mount("") is None
+
+
+def test_deleting_a_story_takes_its_folder_and_its_line(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.plain.pk", _story_entries())
+    flam_device.install(pack, _device(), card)
+    (card / "etc" / "library" / "list").write_bytes(f"{OTHER}\n{UUID_TEXT}\n".encode())
+    (card / "usr" / "0" / "library.cache").write_bytes(b"rebuilt by the firmware")
+
+    flam_device.delete(card, UUID_TEXT)
+
+    assert not (card / "str" / UUID_TEXT).exists()
+    assert (card / "etc" / "library" / "list").read_text() == f"{OTHER}\n"
+    assert not (card / "usr" / "0" / "library.cache").exists()
+    assert not list((card / "etc" / "library").glob("list.*"))
+
+
+def test_deleting_one_story_leaves_the_other_folder_and_line(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.plain.pk", _story_entries())
+    flam_device.install(pack, _device(), card)
+    other = card / "str" / OTHER
+    (other / "img").mkdir(parents=True)
+    (other / "info").write_bytes(b"Une autre histoire")
+    (card / "etc" / "library" / "list").write_bytes(f"{OTHER}\n{UUID_TEXT}\n".encode())
+
+    flam_device.delete(card, UUID_TEXT)
+
+    assert (other / "info").read_bytes() == b"Une autre histoire"
+    assert (card / "etc" / "library" / "list").read_text() == f"{OTHER}\n"
+
+
+def test_a_story_written_in_upper_case_is_deleted_by_the_same_name(tmp_path: Path) -> None:
+    """The card writes its folders in the case it was given, and its list in lowercase."""
+    card = _card(tmp_path)
+    pack = _pack(tmp_path / "story.plain.pk", _story_entries())
+    flam_device.install(pack, _device(), card)
+
+    flam_device.delete(card, UUID_TEXT.upper())
+
+    assert not (card / "str" / UUID_TEXT).exists()
+    assert (card / "etc" / "library" / "list").read_bytes() == b""
+
+
+def test_a_story_the_card_does_not_hold_leaves_the_list_alone(tmp_path: Path) -> None:
+    """The menu is only rewritten once the folder it names is known to be there: a card
+    that cannot answer for the folder keeps the menu it had."""
+    card = _card(tmp_path)
+    (card / "etc" / "library" / "list").write_bytes(f"{OTHER}\n".encode())
+
+    with pytest.raises(flam_device.FlamDeviceError):
+        flam_device.delete(card, UUID_TEXT)
+
+    assert (card / "etc" / "library" / "list").read_text() == f"{OTHER}\n"
+
+
+@pytest.mark.parametrize("uuid", ["not-a-uuid", "3f2a1b4c-5d6e-7f80-91a2-b3c4d5e6f70", ""])
+def test_a_name_the_device_cannot_read_is_refused(tmp_path: Path, uuid: str) -> None:
+    card = _card(tmp_path)
+    with pytest.raises(flam_device.FlamDeviceError):
+        flam_device.delete(card, uuid)

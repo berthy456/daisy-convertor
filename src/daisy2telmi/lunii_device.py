@@ -518,3 +518,19 @@ def add_story(root: Path, uuid: UUID) -> bool:
         return False
     entries.append(uuid)
     return _write_index(root, entries)
+
+
+def delete(root: Path, uuid: UUID | str) -> None:
+    """Take the story `uuid` off the card: its folder under `.content` and its record on `.pi`.
+
+    `.pi` is the menu: a folder removed with its record left on the list leaves the menu
+    offering a story the card cannot play. The list is written first, so a folder that will
+    not go leaves an unreadable story on the card rather than a broken menu on it.
+    `.pi.hidden` is the card's own and is left where it is.
+    """
+    root = Path(root)
+    entry = uuid if isinstance(uuid, UUID) else UUID(str(uuid))
+    folder = _story_dir(root, story_folder(entry.bytes))
+    _write_index(root, [kept for kept in read_index(root) if kept != entry])
+    shutil.rmtree(folder)
+    log.info("deleted the story %s off %s", entry, root)

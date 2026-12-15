@@ -5414,7 +5414,15 @@ class CardStories:
 
     STORY_COLUMNS = ("pick", "name", "origin", "uuid", "size")
     TICK_COLUMN = "#1"
-    SHOWN_ROWS = 10
+    # A card holds dozens of stories and this window exists to read them, so it opens as
+    # tall as the screen allows rather than at the ten rows its list used to ask for. The
+    # list is stretched to whatever the window actually got; the row count is only what it
+    # asks Tk for. Never taller than the screen: a window hanging above it cannot be dragged
+    # far enough up to show what is cut off, the reason `_fit_window` gives for the main one.
+    SHOWN_ROWS = 20
+    WIDTH = 900
+    HEIGHT = 640
+    MIN_HEIGHT = 320
 
     def __init__(self, app: App, machine: str) -> None:
         self.app = app
@@ -5430,6 +5438,8 @@ class CardStories:
         self.window.title(app.t("stories_window"))
         self.window.protocol("WM_DELETE_WINDOW", self.window.withdraw)
         set_icon(self.window)
+        self.window.geometry(f"{self.WIDTH}x{self._open_height()}")
+        self.window.minsize(640, self.MIN_HEIGHT)
         self.window.columnconfigure(0, weight=1)
         self.window.rowconfigure(0, weight=1)
 
@@ -5455,10 +5465,10 @@ class CardStories:
 
         footer = ttk.Frame(self.window)
         footer.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        for column in range(4):
+        for column in range(5):
             footer.columnconfigure(column, uniform="stories")
         self.space_line = ttk.Label(footer, text="", wraplength=REPORT_WIDTH)
-        self.space_line.grid(row=0, column=0, columnspan=4, sticky="w")
+        self.space_line.grid(row=0, column=0, columnspan=5, sticky="w")
         self.all_var = tk.BooleanVar(value=True)
         self.all_button = app._check(footer, "stories_all", self.all_var, self._set_all)
         self.all_button.grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -5467,22 +5477,31 @@ class CardStories:
         self.backup_button = app._button(footer, f"stories_backup_{machine}", self._backup_all)
         self.backup_button.grid(row=1, column=2, sticky="ew", padx=(0, 8), pady=(6, 0))
         self.send_button = app._button(footer, "stories_send", self._send, style="Work.TButton")
-        self.send_button.grid(row=1, column=3, sticky="ew", pady=(6, 0))
+        self.send_button.grid(row=1, column=3, sticky="ew", padx=(0, 8), pady=(6, 0))
+        # Last, and without the accent the send button carries: this is the one button on
+        # the row that takes something off the card instead of putting something on it.
+        self.delete_button = app._button(footer, "stories_delete", self._delete)
+        self.delete_button.grid(row=1, column=4, sticky="ew", pady=(6, 0))
         # A card is a slow disk: without the wheel, a backup that takes a minute reads as
         # a window that stopped answering. It stands at the end of the button row, so it
-        # reads as those three buttons' own state.
+        # reads as those four buttons' own state.
         self.progress = Wheel(footer, max(WORK_WHEEL, self.send_button.winfo_reqheight()))
-        self.progress.grid(row=1, column=4, padx=(12, 0), pady=(6, 0))
+        self.progress.grid(row=1, column=5, padx=(12, 0), pady=(6, 0))
 
         self.drop_line = None
         if DND_FILES:
             self.drop_line = ttk.Label(footer, text=app.t("stories_drop"), wraplength=REPORT_WIDTH)
-            self.drop_line.grid(row=2, column=0, columnspan=5, sticky="w", pady=(6, 0))
+            self.drop_line.grid(row=2, column=0, columnspan=6, sticky="w", pady=(6, 0))
             self.window.drop_target_register(DND_FILES)
             self.window.dnd_bind("<<Drop>>", self._on_drop)
 
         self.window.after(200, self._drain)
         self.refresh()
+
+    def _open_height(self) -> int:
+        """How tall the window may open: `HEIGHT`, unless the screen is shorter than it."""
+        room = self.window.winfo_screenheight() - 2 * WINDOW_MARGIN
+        return max(self.MIN_HEIGHT, min(self.HEIGHT, room))
 
     def relabel(self) -> None:
         self.window.title(self.app.t("stories_window"))
@@ -5634,6 +5653,26 @@ class CardStories:
         if folder:
             self._start(lambda: self._backup(list(self.stories), Path(folder)))
 
+    def _delete(self) -> None:
+        """The ticked stories, taken off the card.
+
+        Said out loud before anything is touched: this is the only button here that the
+        window cannot undo afterwards - only a pack saved off the card earlier can put a
+        story back on it."""
+        if not self._card_ready():
+            return
+        chosen = self._chosen()
+        if not chosen:
+            self._foot(self.app.t("stories_none"), ALERT)
+            self.app._append(self.app.t("stories_none"))
+            return
+        asked = self.app.t("stories_delete_ask").format(
+            n=len(chosen), machine=self.app.t(f"machine_{self.machine}")
+        )
+        if not messagebox.askokcancel(self.app.t("stories_delete"), asked):
+            return
+        self._start(lambda: self._remove(chosen))
+
     def _send(self) -> None:
         """A pack from the disk, written onto the card. A pack for the other machine is refused."""
         if not self._card_ready():
@@ -5726,13 +5765,32 @@ class CardStories:
             self.events.put(("sent", folder.name))
         return ("sent", folders)
 
+    def _remove(self, chosen: list) -> tuple:
+        """The worker's half of the delete: one story at a time, so a card that refuses
+        one of them still loses the others."""
+        gone, failed = 0, []
+        for index, story in enumerate(chosen, start=1):
+            self.events.put(("deleting", story.name, index, len(chosen)))
+            try:
+                self.module.delete(self.mount, story.uuid)
+            except (flam_device.FlamDeviceError, lunii_device.LuniiDeviceError, OSError) as exc:
+                failed.append(f"{story.name}: {exc}")
+                continue
+            gone += 1
+        return ("deleted", gone, failed)
+
     def _saving(self, story: str, index: int, total: int) -> str:
         if total == 1:
             return self.app.t("stories_saving_one").format(story=story)
         return self.app.t("stories_saving").format(story=story, n=index, total=total)
 
+    def _deleting(self, story: str, index: int, total: int) -> str:
+        if total == 1:
+            return self.app.t("stories_deleting_one").format(story=story)
+        return self.app.t("stories_deleting").format(story=story, n=index, total=total)
+
     def _start(self, work) -> None:
-        for button in (self.save_button, self.backup_button, self.send_button):
+        for button in (self.save_button, self.backup_button, self.send_button, self.delete_button):
             button.state(["disabled"])
         self.progress.start()
         threading.Thread(target=self._guard, args=(work,), daemon=True).start()
@@ -5763,13 +5821,16 @@ class CardStories:
             if item[0] == "sending":
                 self._foot(self.app.t("stories_sending").format(pack=item[1]), INK)
                 continue
+            if item[0] == "deleting":
+                self._foot(self._deleting(item[1], item[2], item[3]), INK)
+                continue
             if item[0] == "pack":
                 self.app._append(self.app.t("stories_saved_one").format(pack=item[1]))
                 continue
             if item[0] == "sent":
                 self.app._append(self.app.t("stories_sent").format(name=item[1]))
                 continue
-            for button in (self.save_button, self.backup_button, self.send_button):
+            for button in (self.save_button, self.backup_button, self.send_button, self.delete_button):
                 button.state(["!disabled"])
             self.progress.stop()
             if item[0] == "error":
@@ -5788,6 +5849,19 @@ class CardStories:
                     else self.app.t("stories_sent_many").format(n=len(folders))
                 )
                 self.refresh((answer, INK))
+                continue
+            if result[0] == "deleted":
+                gone, failed = result[1], result[2]
+                for line in failed:
+                    self.app._append(f"ERROR: {line}")
+                answer = self.app.t("stories_deleted").format(
+                    n=gone, machine=self.app.t(f"machine_{self.machine}")
+                )
+                self.app._append(answer)
+                # The list is read off the card again: what the card holds is the list, and
+                # a story taken off it must leave the window on the same read that added
+                # one does. The answer is handed along so the re-read does not erase it.
+                self.refresh((failed[0] if failed else answer, ALERT if failed else INK))
                 continue
             _, written, dest, failed = result
             for line in failed:

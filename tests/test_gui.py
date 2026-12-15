@@ -4840,6 +4840,139 @@ def test_a_story_that_cannot_be_read_does_not_stop_the_others(
 
 
 @pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_stories_window_opens_as_tall_as_the_screen_lets_it(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """A card holds dozens of stories and this window exists to read them: it opens tall,
+    and never taller than the screen it is on."""
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    app.root.update()
+    room = page.window.winfo_screenheight() - 2 * gui.WINDOW_MARGIN
+    assert page.window.winfo_height() == min(gui.CardStories.HEIGHT, room)
+    assert page.window.winfo_width() == gui.CardStories.WIDTH
+    one = page.rows.bbox(page.rows.get_children()[0])[3]
+    assert page.rows.winfo_height() >= 15 * one, "the list has room for fifteen stories, not the two this card holds"
+
+
+def test_a_short_screen_keeps_the_stories_window_on_it(app: gui.App, monkeypatch, tmp_path) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    monkeypatch.setattr(page.window, "winfo_screenheight", lambda: 500)
+    assert page._open_height() == 500 - 2 * gui.WINDOW_MARGIN
+    monkeypatch.setattr(page.window, "winfo_screenheight", lambda: 300)
+    assert page._open_height() == gui.CardStories.MIN_HEIGHT, "never shorter than a usable list either"
+
+
+def test_the_delete_button_stands_at_the_end_of_the_footer(app: gui.App, monkeypatch, tmp_path) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    page.window.update()
+    assert page.delete_button.cget("text") == app.t("stories_delete")
+    assert page.delete_button.cget("style") != page.send_button.cget("style"), (
+        "the accent belongs to the button that puts a story on the card, not this one"
+    )
+    assert page.delete_button.winfo_rootx() > page.send_button.winfo_rootx()
+    assert page.progress.winfo_rootx() > page.delete_button.winfo_rootx(), "the wheel still closes the row"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_deleting_a_story_is_asked_first(app: gui.App, monkeypatch, tmp_path, machine: str) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    asked: list[tuple[str, str]] = []
+    gone: list[str] = []
+    monkeypatch.setattr(module, "delete", lambda _card, uuid: gone.append(str(uuid)))
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: asked.append((title, body)) or False)
+
+    page._delete()
+    assert asked == [
+        (
+            app.t("stories_delete"),
+            app.t("stories_delete_ask").format(n=2, machine=app.t(f"machine_{machine}")),
+        )
+    ], "the question names how many stories and which card"
+    assert gone == [], "answering no takes nothing off the card"
+
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: True)
+    page._delete()
+    _settled(app, page.delete_button)
+    _listed(page)
+    assert gone == [str(story.uuid) for story in _two_stories(machine)]
+    answer = app.t("stories_deleted").format(n=2, machine=app.t(f"machine_{machine}"))
+    assert answer in app.log_view.get("1.0", "end")
+    assert page.space_line.cget("text") == answer
+    assert page.delete_button.instate(["!disabled"]), "the button came back from the job"
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_the_list_is_read_again_after_a_story_is_deleted(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    """What the card holds is the list: a story taken off it leaves the window on the same
+    re-read that adds one."""
+    module = gui.CARD_DEVICES[machine]
+    held = _two_stories(machine)
+    page = _stories_window(app, monkeypatch, tmp_path, machine, stories=held)
+    assert len(page.rows.get_children()) == 2
+    page.all_var.set(False)
+    page._set_all()
+    page._toggle(0)
+    monkeypatch.setattr(
+        module,
+        "delete",
+        lambda _card, uuid: held.remove(next(story for story in held if str(story.uuid) == str(uuid))),
+    )
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: True)
+
+    page._delete()
+    _settled(app, page.delete_button)
+    _listed(page)
+
+    assert len(page.rows.get_children()) == 1
+    assert [str(story.uuid) for story in held] == [_two_stories(machine)[1].uuid]
+
+
+def test_deleting_nothing_says_so_and_never_asks(app: gui.App, monkeypatch, tmp_path) -> None:
+    page = _stories_window(app, monkeypatch, tmp_path, "flam")
+    page.all_var.set(False)
+    page._set_all()
+    asked: list[str] = []
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda _title, body: asked.append(body) or True)
+
+    page._delete()
+
+    assert asked == [], "nothing is ticked, so nothing is asked about"
+    assert page.space_line.cget("text") == app.t("stories_none")
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
+def test_a_story_the_card_cannot_lose_does_not_stop_the_others(
+    app: gui.App, monkeypatch, tmp_path, machine: str
+) -> None:
+    module = gui.CARD_DEVICES[machine]
+    page = _stories_window(app, monkeypatch, tmp_path, machine)
+    gone: list[str] = []
+
+    def half(_card, uuid):
+        if str(uuid).startswith("9a36"):
+            raise _device_error(machine)("the card will not let go")
+        gone.append(str(uuid))
+
+    monkeypatch.setattr(module, "delete", half)
+    monkeypatch.setattr(gui.messagebox, "askokcancel", lambda title, body: True)
+
+    page._delete()
+    _settled(app, page.delete_button)
+    _listed(page)
+
+    shown = app.log_view.get("1.0", "end")
+    failed = _two_stories(machine)[1]
+    assert f"ERROR: {failed.name}: the card will not let go" in shown
+    assert app.t("stories_deleted").format(n=1, machine=app.t(f"machine_{machine}")) in shown
+    assert page.space_line.cget("text") == f"{failed.name}: the card will not let go"
+    assert str(page.space_line.cget("foreground")) == gui.ALERT
+    assert gone == [str(_two_stories(machine)[0].uuid)]
+
+
+@pytest.mark.parametrize("machine", ["flam", "lunii"])
 def test_a_pack_written_for_the_other_machine_is_refused(
     app: gui.App, monkeypatch, tmp_path, machine: str
 ) -> None:
@@ -5144,6 +5277,7 @@ def test_the_stories_window_follows_the_language(app: gui.App, monkeypatch, tmp_
     assert page.all_button.cget("text") == i18n.text("fr", "stories_all")
     assert page.save_button.cget("text") == i18n.text("fr", "stories_save")
     assert page.backup_button.cget("text") == i18n.text("fr", "stories_backup_flam")
+    assert page.delete_button.cget("text") == i18n.text("fr", "stories_delete")
     assert page.space_line.cget("text") == i18n.text("fr", "stories_space").format(
         card=tmp_path / "FLAM", size="4.0 MB"
     )

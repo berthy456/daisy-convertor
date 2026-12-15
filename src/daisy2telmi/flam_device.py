@@ -860,3 +860,22 @@ def add_story(root: Path, uuid: str) -> bool:
         return False
     entries.append(uuid)
     return _write_index(root, entries)
+
+
+def delete(card: Path, uuid: str) -> None:
+    """Take the story `uuid` off the card: its folder under `str`, its line on the list,
+    and the firmware's menu cache.
+
+    The menu reads `etc/library/list` and its cache, not the folders under `str`: a folder
+    removed with its uuid left on the list leaves the menu offering a story the card cannot
+    play. The list is written first, so a folder that will not go leaves an unreadable story
+    sitting on the card rather than a broken menu on it.
+    """
+    card = Path(card)
+    if not is_uuid(uuid):
+        raise FlamDeviceError(f"{uuid} is not a uuid the device can read")
+    folder = _story_dir(card, uuid)
+    _write_index(card, [entry for entry in read_index(card) if entry != uuid.lower()])
+    shutil.rmtree(folder)
+    drop_cache(card)
+    log.info("deleted the story %s off %s", uuid, card)

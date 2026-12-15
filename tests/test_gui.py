@@ -1361,7 +1361,11 @@ def test_the_window_still_opens_when_tkdnd_cannot_load(monkeypatch) -> None:
     monkeypatch.setattr(gui, "TkinterDnD", Broken)
     monkeypatch.setattr(gui, "DND_FILES", "{DND_FILES}")
 
-    root = gui.make_root()
+    try:
+        root = gui.make_root()
+    except tk.TclError as exc:  # a runner with no display at all
+        assert gui.DND_FILES is None and gui.TkinterDnD is None, "the fallback ran anyway"
+        pytest.skip(f"Tk cannot draw the window: {exc}")
     try:
         assert not hasattr(root, "drop_target_register"), "the window fell back on plain Tk"
         assert gui.DND_FILES is None and gui.TkinterDnD is None

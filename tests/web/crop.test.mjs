@@ -233,6 +233,114 @@ test("a chapter name asked for big is lettered twice as tall", async () => {
   assert.equal(big[1], small[1], "the name stands where it was placed either way");
 });
 
+test("a wheel card puts its chapter's key in the corner and its names across the middle", async () => {
+  const { CARD_WHEEL_GREY, cardPng } = await import("../../web/cover.js");
+  const { fontSize } = await import("./canvas-stub.mjs");
+  const key = { width: 60, height: 65, close: () => {} };
+  DRAWS.length = 0;
+  TEXTS.length = 0;
+  await cardPng(
+    "2/3",
+    "",
+    key,
+    {},
+    640,
+    480,
+    "colour",
+    false,
+    "DEUXIEME CHAPITRE",
+    1,
+    "top_right",
+    "top_left",
+    1,
+    false,
+    { previous: "PREMIER CHAPITRE", following: "TROISIEME CHAPITRE", key: [120, 130] },
+  );
+
+  const drawn = DRAWS.filter((draw) => draw.width === 640);
+  assert.equal(drawn.length, 1, "the card draws its chapter's key, and no cover across the screen");
+  assert.deepEqual(
+    drawn[0].args.slice(1),
+    [640 - 24 - 120, 480 - 24 - 130, 120, 130],
+    "the key keeps the bottom right corner, at the size the story's own screen made it",
+  );
+
+  const [chosen, before, after, number] = TEXTS;
+  assert.equal(chosen[0], "DEUXIEME CHAPITRE");
+  assert.equal(chosen[1], 320, "the chosen chapter stands across the middle of the card");
+  assert.equal(chosen[2], 240, "and down the middle of it");
+  assert.equal(chosen[6], "#fff", "in true white");
+  assert.equal(before[0], "PREMIER CHAPITRE");
+  assert.equal(after[0], "TROISIEME CHAPITRE");
+  assert.ok(before[2] < 240 && after[2] > 240, "the chapters beside it are lettered past it, above and below");
+  assert.equal(before[6], CARD_WHEEL_GREY, "greyed");
+  assert.equal(after[6], CARD_WHEEL_GREY);
+  assert.ok(fontSize(chosen[5]) > fontSize(before[5]), "and the chosen chapter is the biggest line on the card");
+  assert.ok(fontSize(chosen[5]) > fontSize(after[5]));
+  assert.equal(number[0], "2/3", "the counter keeps its number");
+  assert.equal(number[1], 640 - 24, "in the corner the card's number was given");
+});
+
+test("a grey wheel card tells the chapters beside it apart by size alone", async () => {
+  const { cardPng } = await import("../../web/cover.js");
+  const { fontSize } = await import("./canvas-stub.mjs");
+  TEXTS.length = 0;
+  await cardPng(
+    "2",
+    "",
+    null,
+    {},
+    320,
+    240,
+    "bw",
+    false,
+    "DEUXIEME",
+    1,
+    "top_right",
+    "top_left",
+    1,
+    false,
+    { previous: "PREMIER", following: "TROISIEME", key: [120, 130] },
+  );
+
+  const [chosen, before, after, number] = TEXTS;
+  assert.equal(before[6], "#000", "a grey card has no grey letter among its sixteen levels: the neighbour is ink, like the chosen chapter");
+  assert.equal(after[6], "#000");
+  assert.ok(fontSize(before[5]) < fontSize(chosen[5]), "so the two are told apart by size alone");
+  assert.equal(number[0], "2", "and the card still carries its number alone");
+});
+
+test("a chapter name the wheel card has no room for is left off", async () => {
+  const { cardPng } = await import("../../web/cover.js");
+  const { fontSize } = await import("./canvas-stub.mjs");
+  const long = "LES EXPLICATIONS D'EDGAR SUR LE CASIER SECRET ".repeat(3);
+  TEXTS.length = 0;
+  await cardPng(
+    "1/2",
+    "",
+    null,
+    {},
+    320,
+    212,
+    "colour",
+    false,
+    "UN CHAPITRE",
+    1,
+    "top_right",
+    "top_left",
+    1,
+    false,
+    { previous: long, following: long, key: [120, 130] },
+  );
+
+  assert.deepEqual(
+    TEXTS.map(([line]) => line),
+    ["UN CHAPITRE", "1/2"],
+    "a neighbour too wide for the narrow card is left off, as any title too wide for a card is",
+  );
+  assert.ok(fontSize(TEXTS[0][5]) > 0, "the chosen chapter keeps its line however far it has to be shrunk");
+});
+
 test("the two card lines take two different places", async () => {
   const { cardPlaces } = await import("../../web/cover.js");
   assert.deepEqual(cardPlaces("bottom_left", "top_right"), ["bottom_left", "top_right"]);

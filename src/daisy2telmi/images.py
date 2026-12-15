@@ -171,6 +171,15 @@ CARD_PLACES = [
 ]
 CARD_NUMBER_PLACE = "top_right"
 CARD_TITLE_PLACE = "top_left"
+# A chapter card that has a key of its own is drawn as a wheel of the story's chapter
+# names instead of as a cover with a number on it: the chosen chapter across the middle
+# of the screen, the chapters on either side of it lettered past it, and its key in the
+# corner.
+CARD_WHEEL_GREY = (140, 140, 140)
+# The chosen name's border is heavier than any other line on the card, which is what
+# makes it read as the one the listener is on.
+CARD_WHEEL_BOLD = 5
+
 # A place is the point the text is held at, and the anchor that point is held with.
 CARD_ANCHORS = {
     "top_left": "la",
@@ -399,6 +408,77 @@ def _lettering(
             stroke_width=_outline(font.size),
             stroke_fill=_rgb(palette["border"]),
             anchor="la",
+        )
+    return canvas
+
+
+def _wheel_lettering(
+    label: str,
+    names: Sequence[str],
+    width: int,
+    height: int,
+    style: str,
+    number_at: str = CARD_NUMBER_PLACE,
+) -> Image.Image:
+    """One chapter card as a wheel of the story's chapter names, on a transparent canvas.
+
+    The chosen chapter is lettered across the middle of the screen, at twice the size of a
+    card's opening words and with a heavier border than any other line on it: it is the one
+    the listener is on. The chapter before it and the chapter after it are lettered above
+    and below it, at the size of the opening words and in grey, so the card reads as a list
+    the listener is in the middle of rather than as one name. A name too wide for the card
+    is left off, as any title too wide for a card is. The counter keeps the place the card's
+    number was given.
+    """
+    palette = _palette(style)
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    drawn = ImageDraw.Draw(canvas)
+    margin = _layout(width)[0]
+    room = width - 2 * margin
+    previous, chosen, following = names
+
+    size = _title_size(chosen, room, height, True)
+    if size:
+        font = _typeface(size, _script(chosen))
+        bold = max(_outline(size), round(size / CARD_WHEEL_BOLD))
+        box = drawn.textbbox((width // 2, height // 2), chosen, font=font, anchor="mm", stroke_width=bold)
+        drawn.text(
+            (width // 2, height // 2),
+            chosen,
+            font=font,
+            fill=_rgb(palette["ink"]),
+            stroke_width=bold,
+            stroke_fill=_rgb(palette["border"]),
+            anchor="mm",
+        )
+        # A grey card has sixteen levels, and a grey letter is not among them: on the
+        # Lunii's card its neighbours are told apart by their size alone.
+        grey = CARD_WHEEL_GREY if style == "colour" else _rgb(palette["ink"])
+        gap = max(2, round(size / 8))
+        for name, held, anchor in ((previous, box[1] - gap, "mb"), (following, box[3] + gap, "ma")):
+            small = _title_size(name, room, height)
+            if not small:
+                continue
+            drawn.text(
+                (width // 2, held),
+                name,
+                font=_typeface(small, _script(name)),
+                fill=grey,
+                stroke_width=_outline(small),
+                stroke_fill=_rgb(palette["border"]),
+                anchor=anchor,
+            )
+    if label:
+        x, y, anchor = _place(number_at, width, height, margin)
+        number = _number_size(label, width, height)
+        drawn.text(
+            (x, y),
+            label,
+            font=_typeface(number, _script(label)),
+            fill=_rgb(palette["ink"]),
+            stroke_width=_outline(number),
+            stroke_fill=_rgb(palette["border"]),
+            anchor=anchor,
         )
     return canvas
 
@@ -1122,6 +1202,7 @@ def write_cover(
     card_grounds: Sequence[Path | None] = (),
     own_pictures: bool = False,
     own_screen: tuple[int, int] | None = None,
+    neighbours: Sequence[Sequence[str]] = (),
     cards: bool | Sequence[bool] = True,
 ) -> None:
     """`title.png`, `cover.png`, `images/play.png` and one card per part, all from `source`.
@@ -1147,7 +1228,10 @@ def write_cover(
     `card_grounds` is one picture per card for a story that draws its chapter cards over
     a picture of their own, which is not the one their parts play over: the card is
     lettered over `card_grounds`, the part over `grounds`. A card with no picture there
-    falls back to its part's.
+    falls back to its part's. Such a card is drawn as a wheel of the story's chapter
+    names instead - the chosen chapter across the middle, the chapters before and after it
+    lettered past it in grey, its key in the bottom corner - because a story that draws a
+    key for each of its chapters is a story the listener picks a chapter out of.
 
     `own_pictures` says `source` is one of the pack's own, which fills the screen it is
     drawn onto as every picture the pack carries does.
@@ -1155,6 +1239,13 @@ def write_cover(
     `own_screen` is the screen the story drew its own pictures for. A picture smaller
     than that, and smaller than this screen, is grown by the ratio between the two, so it
     takes the same share of our screen as the story gave it on its own.
+
+    `neighbours` is one pair per card - the name of the chapter the story numbers before
+    this one and the name of the one it numbers after - for a wheel card to letter them
+    beside its own. They come from the story, because the chapters a story numbers beside
+    one another are not the parts that sit either side of its card. A card is drawn as a
+    wheel only where they were supplied and the card has a name of its own: a story that
+    gave its chapters no keys keeps its cover cards.
 
     `cards` is false for a story whose parts lead onto each other: no stage of it shows
     a card, so none is drawn, and a part that brought no picture of its own is left with
@@ -1247,6 +1338,25 @@ def write_cover(
 
         named = list(titles) + [""] * len(labels)
         carded = [cards] * len(labels) if isinstance(cards, bool) else list(cards)
+        margin = _layout(scene[0])[0]
+        keys: dict[Path, Image.Image] = {}
+
+        def key_of(path: Path) -> Image.Image:
+            """One chapter's own key, at the size our screen draws it at, on its own.
+
+            It is not cropped into the screen the way a part's picture is: a wheel card
+            keeps its corner to the key and the rest of the screen to the names.
+            """
+            found = keys.get(path)
+            if found is None:
+                picture = Image.open(lif_png(path, scratch, f"key{len(keys)}")).convert("RGBA")
+                growth = _story_growth(picture.size, own_screen, scene)
+                found = picture.resize(
+                    (max(1, round(picture.width * growth)), max(1, round(picture.height * growth))),
+                    Image.LANCZOS,
+                )
+                keys[path] = found
+            return found
 
         def cut_to(path: Path) -> Path:
             """One picture at the screen's size, cut once however often it is used."""
@@ -1262,9 +1372,21 @@ def write_cover(
         for index, (label, text) in enumerate(zip(labels, texts)):
             ground = card_base if own[index] is None else cut_to(own[index])
             if carded[index]:
-                Image.alpha_composite(
-                    ground_of(card_base if card_own[index] is None else cut_to(card_own[index])),
-                    card_layer(
+                listed = index < len(neighbours)
+                previous, following = neighbours[index] if listed else ("", "")
+                names = (previous, named[index], following)
+                if listed and names[1]:
+                    # A chapter the story numbered is a chapter of a story the listener
+                    # picks a chapter out of: the card becomes that list. Only a story that
+                    # asked for the list gets it - a card with no name of its own, or a
+                    # story that gave its chapters no keys, is lettered the usual way.
+                    card = Image.new("RGBA", scene, (0, 0, 0, 255))
+                    key = key_of(card_own[index])
+                    card.paste(key, (scene[0] - margin - key.width, scene[1] - margin - key.height), key)
+                    lettering = _wheel_lettering(label, names, *scene, style, number_at)
+                else:
+                    card = ground_of(card_base if card_own[index] is None else cut_to(card_own[index]))
+                    lettering = card_layer(
                         label,
                         text,
                         *scene,
@@ -1273,8 +1395,10 @@ def write_cover(
                         number_at=number_at,
                         title_at=title_at,
                         title_big=title_big,
-                    ),
-                ).convert("RGB").save(images / f"m{index}.png", "PNG", optimize=True)
+                    )
+                Image.alpha_composite(card, lettering).convert("RGB").save(
+                    images / f"m{index}.png", "PNG", optimize=True
+                )
             if own[index] is not None:
                 shutil.copyfile(ground, images / f"s{index}.png")
             if style == "bw":

@@ -1053,12 +1053,22 @@ def build_story(
     )
     title_big = bool(announce.title_big) if announce is not None else False
     scene_size = images.screen(player)[0]
+    grounds = list(pictures)[:count]
+    card_grounds = [
+        card_pictures[k] if k < len(card_pictures) and k in card_at else None for k in range(count)
+    ]
+    # A chapter that has a key of its own is a chapter of a story the listener picks a
+    # chapter out of, and its card is drawn as that list of chapter names. The names are
+    # then the card itself: they are lettered whatever the card options say, and the
+    # counter carries its number alone, because the name it stands under says which
+    # chapter it is.
+    wheel = any(card_grounds)
     labels = [
         images.card_label(
             code,
             card_at[k] + 1,
             len(shown),
-            cut == "chapter" and show_word,
+            cut == "chapter" and show_word and not wheel,
             show_total,
             scene_size,
         )
@@ -1066,8 +1076,24 @@ def build_story(
         else ""
         for k in range(count)
     ]
-    # A title is a line of its own, and only where the card can letter it.
-    lettered = [images.card_title(title, scene_size, title_big) if show_title else "" for title in titles]
+    # A title is a line of its own, and only where the card can letter it. A card whose
+    # lettering was switched off carries none of it, its title included.
+    lettered = [
+        images.card_title(title, scene_size, title_big) if show_osd and (show_title or wheel) else ""
+        for title in titles
+    ]
+    # The chapters a story numbers either side of one another are not the parts sitting
+    # either side of its card: a wheel card letters the two names the story's own numbering
+    # puts before and after the chapter it is on.
+    by_number = {card_at[k]: lettered[k] for k in shown}
+    beside = (
+        [
+            (by_number.get(card_at[k] - 1, ""), by_number.get(card_at[k] + 1, "")) if k in card_at else ("", "")
+            for k in range(count)
+        ]
+        if wheel
+        else []
+    )
     texts = [chapter.text for chapter in book.chapters]
     # A part whose words the font cannot write gets no caption picture: its audio
     # plays over its own card, as it does when no caption was asked for.
@@ -1076,10 +1102,6 @@ def build_story(
         if captions
         else [False] * count
     )
-    grounds = list(pictures)[:count]
-    card_grounds = [
-        card_pictures[k] if k < len(card_pictures) and k in card_at else None for k in range(count)
-    ]
     own = sum(1 for picture in grounds if picture is not None)
     over_cards = sum(1 for picture in card_grounds if picture is not None)
     contrast = announce.contrast if announce is not None else 1.0
@@ -1129,6 +1151,7 @@ def build_story(
                     card_grounds=card_grounds,
                     own_pictures=own_pictures,
                     own_screen=own_screen,
+                    neighbours=beside,
                     cards=[menu and k in card_at for k in range(count)],
                 )
                 return True

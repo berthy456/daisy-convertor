@@ -23,6 +23,12 @@ export const CARD_LINES = 3;
 export const CARD_WORDS = 20;
 export const CARD_NUMBER_SIZE = 11;
 export const CARD_WORD_SIZE = 17;
+// A chapter card that has a key of its own is drawn as a wheel of the story's chapter
+// names: the chosen one across the middle, the chapters beside it lettered past it.
+export const CARD_WHEEL_GREY = "#8c8c8c";
+// The chosen name's border is heavier than any other line on the card, which is what
+// makes it read as the one the listener is on.
+const CARD_WHEEL_BOLD = 5;
 // A digit's ink is about three quarters of the font size, in any of them.
 const DIGIT_INK = 0.72;
 
@@ -682,6 +688,61 @@ export function cardLettering(
 }
 
 /**
+ * One chapter card as the story's wheel of chapter names, laid over what is already drawn.
+ *
+ * The chosen chapter is lettered across the middle of the screen, at twice the size of a
+ * card's opening words and with a heavier border than any other line on it: it is the one
+ * the listener is on. The chapter before it and the chapter after it are lettered above and
+ * below it, at the size of the opening words and in grey, so the card reads as a list the
+ * listener is in the middle of rather than as one name. A name too wide for the card is left
+ * off, as any title too wide for a card is. The counter keeps the place the card's number
+ * was given.
+ */
+function wheelLettering(ctx, label, names, width, height, style, numberAt) {
+  const { margin } = layout(width);
+  const room = width - 2 * margin;
+  const [previous, chosen, following] = names;
+  const middle = Math.floor(width / 2);
+  ctx.textAlign = "center";
+  ctx.lineJoin = "round";
+  ctx.miterLimit = 2;
+
+  const line = (content, size, held, baseline, ink, weight = outline(size), at = middle) => {
+    ctx.font = letter(size, content, true);
+    ctx.textBaseline = baseline;
+    ctx.lineWidth = weight;
+    ctx.strokeStyle = PALETTE[style].border;
+    ctx.fillStyle = ink;
+    ctx.strokeText(content, at, held);
+    ctx.fillText(content, at, held);
+  };
+
+  const size = titleSize(ctx, chosen, room, height, true);
+  if (size) {
+    // A grey card has sixteen levels, and a grey letter is not among them: on the Lunii's
+    // card its neighbours are told apart by their size alone.
+    const greyed = style === "bw" ? PALETTE[style].ink : CARD_WHEEL_GREY;
+    const ink = Math.round(size * DIGIT_INK);
+    const gap = Math.max(2, Math.round(size / 8));
+    line(chosen, size, Math.floor(height / 2), "middle", PALETTE[style].ink, Math.max(outline(size), Math.round(size / CARD_WHEEL_BOLD)));
+    for (const [name, held, baseline] of [
+      [previous, Math.floor(height / 2) - Math.floor(ink / 2) - gap, "bottom"],
+      [following, Math.floor(height / 2) + Math.ceil(ink / 2) + gap, "top"],
+    ]) {
+      const small = name ? titleSize(ctx, name, room, height) : 0;
+      if (small) line(name, small, held, baseline, greyed);
+    }
+  }
+  if (label) {
+    const spot = place(numberAt, width, height, margin);
+    const number = numberSize(ctx, label, width, height);
+    ctx.textAlign = spot.align;
+    line(label, number, spot.y, spot.baseline, PALETTE[style].ink, outline(number), spot.x);
+    ctx.textAlign = "center";
+  }
+}
+
+/**
  * One card: the part's number, its opening words, and the cover behind them.
  *
  * Every card carries the cover across the whole screen. A sixteen-grey card is the
@@ -693,6 +754,11 @@ export function cardLettering(
  *
  * `title` is lettered as a line of its own, at `titleAt`, while the number line is
  * lettered at `numberAt`. A title the card has no room for is left off.
+ *
+ * `wheel` turns the card into the story's own list of chapter names: `wheel.key` is
+ * the size to keep the picture it was given, `wheel.previous` and `wheel.following`
+ * the names the story numbers either side of `title`, and the cover is not drawn at
+ * all - only the key, in the bottom right corner of the screen.
  */
 export async function cardPng(
   label,
@@ -709,8 +775,9 @@ export async function cardPng(
   titleAt = CARD_TITLE_PLACE,
   luminosity = 1,
   titleBig = false,
+  wheel = null,
 ) {
-  await prepare([label, title, text]);
+  await prepare([label, title, text, wheel?.previous, wheel?.following]);
   const canvas = surface(width, height);
   const ctx = canvas.getContext("2d");
   const { margin, coverTop } = layout(width);
@@ -720,6 +787,21 @@ export async function cardPng(
   ctx.lineJoin = "round";
   ctx.miterLimit = 2;
   ctx.textBaseline = "top";
+
+  if (wheel) {
+    // A chapter the story drew a key for is a chapter of a story the listener picks a
+    // chapter out of, so its card is that list of chapter names: the key keeps its
+    // corner at the size the story's own screen made it, and the screen's rest is the
+    // names.
+    if (cover) {
+      const [key, held] = wheel.key;
+      ctx.drawImage(cover, width - margin - key, height - margin - held, key, held);
+    }
+    wheelLettering(ctx, label, [wheel.previous, title, wheel.following], width, height, style, numberAt);
+    if (grey) toGreys(ctx, width, height, negative);
+    return toPng(canvas);
+  }
+
   if (cover) {
     drawCover(ctx, cover, 0, 0, width, height, view, style);
     applyContrast(ctx, width, height, contrast);

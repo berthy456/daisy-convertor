@@ -398,6 +398,69 @@ def test_a_listed_chapter_card_is_asked_for_over_the_picture_its_own_story_gave_
     )
 
 
+def test_a_chapter_card_letters_the_chapters_its_own_book_numbers_beside_it(tmp_path, monkeypatch) -> None:
+    """A story that gives each of its chapters a key is one the listener picks a chapter out
+    of, so its cards are lettered as that list: the counter carries its number alone, and the
+    two names beside it are the ones its own numbering puts there, not the parts sitting
+    either side of the card."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    asked: list[tuple] = []
+    monkeypatch.setattr(
+        images,
+        "write_cover",
+        lambda *args, **named: asked.append((args[2], args[12], named["neighbours"])) or True,
+    )
+
+    chapters = (
+        Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), listed=True, listed_at=2, card_image=tmp_path / "k1.png"),
+        Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), listed=True, listed_at=3, card_image=tmp_path / "k2.png"),
+        Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),), listed=True, listed_at=1, card_image=tmp_path / "k3.png"),
+    )
+    build_story(
+        make_book(chapters=chapters),
+        tmp_path / "story",
+        Announce(mode="chapter"),
+        pictures=[tmp_path / "scene.png"] * 3,
+        card_pictures=[chapter.card_image for chapter in chapters],
+    )
+
+    labels, titles, neighbours = asked[0]
+    assert titles == ["UN", "DEUX", "TROIS"], "each card letters its own chapter's name"
+    assert labels == ["2/3", "3/3", "1/3"], "and its number alone: the name it stands under says which chapter it is"
+    assert neighbours == [("TROIS", "DEUX"), ("UN", ""), ("", "UN")], (
+        "the names beside a chapter are the ones its own book numbers beside it"
+    )
+
+
+def test_a_story_that_gives_its_chapters_no_keys_still_says_the_chapter_word(tmp_path, monkeypatch) -> None:
+    """The counter drops the word only where the card is a list of chapter names: a story
+    whose cards are covers keeps it."""
+    from daisy2telmi import audio, images
+
+    monkeypatch.setattr(audio, "render", lambda segments, dest, limit=None: "cut")
+    monkeypatch.setattr(audio, "render_silence", lambda dest, seconds: "silence")
+    asked: list[list] = []
+    monkeypatch.setattr(images, "write_cover", lambda *args, **named: asked.append(args[2]) or True)
+
+    chapters = (
+        Chapter("Un", (AudioSegment(tmp_path / "a.mp3"),), listed=True),
+        Chapter("Deux", (AudioSegment(tmp_path / "b.mp3"),), listed=True),
+        Chapter("Trois", (AudioSegment(tmp_path / "c.mp3"),)),
+    )
+    build_story(
+        make_book(chapters=chapters),
+        tmp_path / "story",
+        Announce(mode="chapter"),
+        pictures=[tmp_path / "scene.png"] * 3,
+    )
+
+    assert asked[0][:2] == ["CHAPTER 1/2", "CHAPTER 2/2"]
+    assert asked[0][2:] == [""], "a part that is not a card carries no counter at all"
+
+
 def test_the_screen_a_story_drew_its_pictures_for_reaches_the_cards_they_are_drawn_on(tmp_path, monkeypatch) -> None:
     """A story drawn for a small screen gets its pictures grown by the ratio to ours, and that
     needs the screen it was drawn for to reach the drawing at all."""

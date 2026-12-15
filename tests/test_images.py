@@ -650,6 +650,125 @@ def test_a_story_picture_is_never_grown_past_the_screen_it_is_drawn_on(tmp_path:
     assert not _near(picture.getpixel((10, 10)), blue), "and stops short of its top"
 
 
+def _bands(layer: Image.Image) -> list[tuple[int, int]]:
+    """The rows of lettering a card's middle carries, in the order they are drawn."""
+    left, right = layer.width // 4, layer.width * 3 // 4
+    rows = [y for y in range(layer.height) if any(layer.getpixel((x, y))[3] for x in range(left, right, 2))]
+    bands: list[list[int]] = []
+    for row in rows:
+        if bands and row == bands[-1][1] + 1:
+            bands[-1][1] = row
+        else:
+            bands.append([row, row])
+    return [(band[0], band[1]) for band in bands]
+
+
+def test_a_wheel_card_letters_the_chosen_chapter_between_the_two_beside_it() -> None:
+    layer = images._wheel_lettering("2/3", ("PREMIER", "DEUXIEME", "TROISIEME"), 640, 480, "colour")
+    before, chosen, after = _bands(layer)
+
+    assert chosen[1] - chosen[0] > before[1] - before[0], "the chosen chapter is taller than the one before it"
+    assert chosen[1] - chosen[0] > after[1] - after[0], "and taller than the one after it"
+    assert before[1] < chosen[0] and chosen[1] < after[0], "and it is lettered between them"
+    assert _ink(layer, (255, 255, 255), chosen[0], chosen[1] + 1), "the chosen chapter is lettered in true white"
+    greyed = len(_ink(layer, images.CARD_WHEEL_GREY, before[0], before[1] + 1))
+    assert greyed > 200, "the chapter before it is lettered greyed"
+    assert len(_ink(layer, images.CARD_WHEEL_GREY, after[0], after[1] + 1)) > 200, "and so is the chapter after it"
+    # The chosen chapter's own border is anti-aliased through the same grey, but only
+    # along its edges: a lettered name fills its band with it.
+    assert len(_ink(layer, images.CARD_WHEEL_GREY, chosen[0], chosen[1] + 1)) < greyed // 10, (
+        "the chosen chapter is not greyed"
+    )
+    _, right = _span(_ink(layer, images.CARD_WHEEL_GREY, after[0], after[1] + 1))
+    assert right < layer.width - images._layout(layer.width)[0], "a neighbour stays inside the card's room"
+
+
+def test_a_wheel_card_leaves_a_name_too_wide_for_it_off() -> None:
+    """A neighbour the card cannot letter is left off, as any title too wide for a card is;
+    the chosen chapter keeps its line however far it has to be shrunk."""
+    roomy = images._wheel_lettering("1/2", ("", "UN CHAPITRE AU NOM LONG", ""), 640, 480, "colour")
+    assert len(_bands(roomy)) == 1, "the chosen chapter alone"
+
+    long = "LES EXPLICATIONS D'EDGAR SUR LE CASIER SECRET DU DEUXIEME ETAGE DE L'HOTEL FANTASTIQUE"
+    narrow = images._wheel_lettering("1/2", (long, "UN CHAPITRE", long), 320, 212, "colour")
+    assert len(_bands(narrow)) == 1, "the neighbours too wide for the narrow card are left off"
+
+
+@NO_FFMPEG
+def test_a_chapter_that_has_a_key_of_its_own_is_lettered_as_a_wheel(tmp_path: Path) -> None:
+    """A story that draws a key for each of its chapters is one the listener picks a chapter
+    out of, so its card becomes that list of chapter names rather than the cover with a
+    number laid over it."""
+    scene = tmp_path / "scene.lif"
+    scene.write_bytes(lif.encode(Image.new("RGB", (110, 142), (0, 90, 255))))
+    key = tmp_path / "key.lif"
+    key.write_bytes(lif.encode(Image.new("RGB", (60, 65), (255, 0, 0))))
+    out = tmp_path / "story"
+
+    images.write_cover(
+        None,
+        out,
+        ["1/2", "2/2"],
+        ["", ""],
+        grounds=[scene, scene],
+        card_grounds=[key, key],
+        titles=["PREMIER CHAPITRE", "DEUXIEME CHAPITRE"],
+        neighbours=[("", "DEUXIEME CHAPITRE"), ("PREMIER CHAPITRE", "")],
+        own_screen=(320, 212),
+    )
+
+    card = Image.open(out / "images/m1.png").convert("RGB")
+    red = [
+        (x, y)
+        for y in range(card.height)
+        for x in range(card.width)
+        if _near(card.getpixel((x, y)), (255, 0, 0))
+    ]
+    assert red, "the chapter's own key is on its card"
+    left, top = min(x for x, _ in red), min(y for _, y in red)
+    right, bottom = max(x for x, _ in red), max(y for _, y in red)
+    assert left > card.width // 2 and top > card.height // 2, "in the bottom right corner of it"
+    assert right >= card.width - 30 and bottom >= card.height - 30, "the corner it keeps is the screen's own"
+    assert right - left >= 110, "and the key is as big as its story's screen made it"
+    grey = [
+        (x, y)
+        for y in range(card.height)
+        for x in range(card.width)
+        if _near(card.getpixel((x, y)), images.CARD_WHEEL_GREY)
+    ]
+    above = [p for p in grey if p[1] < card.height // 2]
+    assert len(above) > 200, "the chapter before it is lettered greyed, above the middle"
+    assert card.getpixel((0, 0)) == (0, 0, 0), "the rest of the card is the black the story drew its names on"
+    assert _near(Image.open(out / "images/s1.png").convert("RGB").getpixel((320, 240)), (0, 90, 255)), (
+        "the part still plays over its own picture"
+    )
+
+
+@NO_FFMPEG
+def test_a_card_of_a_story_that_lists_no_chapters_is_not_a_wheel(tmp_path: Path) -> None:
+    """Only a story that numbered its chapters draws the list: a card it gave no name to,
+    and a story that gave its chapters no keys at all, are lettered the usual way."""
+    key = tmp_path / "key.lif"
+    key.write_bytes(lif.encode(Image.new("RGB", (320, 212), (255, 0, 0))))
+    out = tmp_path / "story"
+    named = tmp_path / "named"
+
+    images.write_cover(None, out, ["1/1"], [""], grounds=[key], card_grounds=[key], neighbours=[("", "")])
+    images.write_cover(None, named, ["1/1"], [""], grounds=[key], card_grounds=[key], titles=["UN CHAPITRE"])
+
+    for where in (out, named):
+        card = Image.open(where / "images/m0.png").convert("RGB")
+        assert _near(card.getpixel((10, 10)), (255, 0, 0)), "the key is grown into the whole screen, as a card's ground is"
+        # A wheel card is lettered across the middle of the screen; a card lettered the usual
+        # way keeps its two lines in the corners it was given and leaves the middle to its ground.
+        middle = [
+            card.getpixel((x, y))
+            for y in range(card.height // 2 - 20, card.height // 2 + 20)
+            for x in range(card.width // 4, card.width * 3 // 4)
+        ]
+        assert all(_near(colour, (255, 0, 0)) for colour in middle), f"{where.name}: no chapter name is lettered across its middle"
+
+
 @NO_FFMPEG
 def test_a_store_picture_s_empty_field_is_drawn_black(tmp_path: Path) -> None:
     """The store left the field transparent over a near-white colour; the Flam drew it on black."""

@@ -8,7 +8,8 @@ export const DRAWS = [];
 // Every picture the page flattens: its size and the colour values it ended up with.
 export const FLATTENS = [];
 
-// Every line the page writes: the line, where, and the card it was written on.
+// Every line the page writes: the line, where, the card it was written on, the type it
+// was lettered in and the colour it was painted in.
 export const TEXTS = [];
 
 // Every rectangle the page fills: where, and the card it was filled on.
@@ -40,7 +41,7 @@ export class StubCanvas {
       drawImage: (...args) => DRAWS.push({ width: card.width, height: card.height, args }),
       fillText: (line, x, y) => {
         card.text.push([line, x, y]);
-        TEXTS.push([line, x, y, card.width, card.height, ctx.font]);
+        TEXTS.push([line, x, y, card.width, card.height, ctx.font, ctx.fillStyle]);
       },
       strokeText: () => {},
       // Half an em by a character: enough for a test to follow what the page

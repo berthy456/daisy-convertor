@@ -257,6 +257,18 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
   // announce: its published form is the scenes themselves, each leading onto the next.
   const choices = book.chapters.filter((chapter) => chapter.next && chapter.next.length > 1).length;
   const menu = choices === 0 || named;
+  // A story that drew a key for each of its chapters is one the listener picks a chapter out
+  // of, so its cards are lettered as that list of chapter names: the counter carries its
+  // number alone, and each card letters the two names the story's own numbering puts either
+  // side of its chapter.
+  const wheel = cardGrounds.some((picture, k) => picture && cardAt.has(k));
+  const lettered = book.chapters.map((_, k) => (titled || wheel ? titles[k] : ""));
+  const byNumber = new Map(shown.map((k) => [cardAt.get(k), lettered[k]]));
+  /** The size a chapter's own key is kept at on this machine's screen. */
+  const keySize = (picture) => {
+    const growth = storyGrowth([picture.width, picture.height], ownScreen, scene);
+    return [Math.round(picture.width * growth), Math.round(picture.height * growth)];
+  };
   const cards = [];
   const scenes = [];
   const sceneAudio = [];
@@ -286,30 +298,36 @@ export async function buildStoryFiles(entries, silentMp3, onProgress = () => {},
     const framedCard = cardGround ? groundView(cardGround) : framedGround;
     // A story whose parts lead onto each other has no card stage at all, so it gets
     // no card picture: only the parts that brought a picture of their own are drawn.
-    if (menu && listed[k])
+    if (menu && listed[k]) {
+      const number = cardAt.get(k);
+      const name = lettered[k];
       files.push({
         name: `${dirName}/images/m${k}.png`,
         data: await cardPng(
           // A grey card is the Lunii's, and carries its number alone.
-          cardAt.has(k)
-            ? style === "bw"
-              ? String(cardAt.get(k) + 1)
-              : cardLabel(cardAt.get(k) + 1, shown.length, cut === "chapter")
-            : "",
+          number === undefined
+            ? ""
+            : style === "bw"
+              ? String(number + 1)
+              : cardLabel(number + 1, shown.length, cut === "chapter" && !wheel),
           chapter.text,
           cardPicture,
           framedCard,
           ...scene,
           style,
           negative,
-          titled ? titles[k] : "",
+          name,
           contrast,
           numberAt,
           titleAt,
           luminosity,
           titleBig,
+          wheel && name
+            ? { previous: byNumber.get(number - 1) ?? "", following: byNumber.get(number + 1) ?? "", key: keySize(cardPicture) }
+            : null,
         ),
       });
+    }
 
     // A part whose words cannot be drawn at all keeps the card it was read from.
     const caption = captioned ? await captionPng(chapter.text, ...scene, style, negative, capitals) : null;

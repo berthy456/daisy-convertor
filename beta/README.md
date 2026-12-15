@@ -15,6 +15,8 @@ Builds made before a release: from runs of the `build` workflow, or built on thi
 | `beta19` | `83854a6` | built on this machine |
 | `beta20` | `ca3e2bf` | built on this machine |
 | `beta21` | `31829ca` | built on this machine |
+| `beta22` | `bc741f5` | built on this machine |
+| `beta23` | `510ed7f` | built on this machine |
 
 | File in `beta10` | Size |
 | :--- | :--- |
@@ -86,6 +88,12 @@ Builds made before a release: from runs of the `build` workflow, or built on thi
 | `daisy-convertor-0.0.0-dev-bc741f5-x86_64.AppImage` | 122086592 bytes |
 | `daisy-convertor_0.0.0~dev.bc741f5_amd64.deb` | 121854656 bytes |
 | `daisy-convertor-0.0.0-dev-bc741f5-macos-arm64.dmg` | 63941806 bytes |
+
+| File in `beta23` | Size |
+| :--- | :--- |
+| `daisy-convertor-0.0.0-dev-510ed7f-x86_64.AppImage` | 122111168 bytes |
+| `daisy-convertor_0.0.0~dev.510ed7f_amd64.deb` | 121876532 bytes |
+| `daisy-convertor-0.0.0-dev-510ed7f-macos-arm64.dmg` | 63965541 bytes |
 
 `beta13` and later are kept on this machine only: they are not committed, and none is split into parts. Their AppImage and deb were built in the Ubuntu 22.04 container `adbuild`, whose newest glibc symbol `tools/check_glibc.py` holds at 2.35; their macOS arm64 image was frozen by `build_binary.py` and packed by `hdiutil` on this Mac. `beta14`'s files are the artifacts of the run named beside it, one folder per artifact.
 

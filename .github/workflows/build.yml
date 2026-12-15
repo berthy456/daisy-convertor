@@ -338,24 +338,30 @@ jobs:
         include:
           - os: macos-latest
             arch: arm64
+            # Homebrew builds bottles for this one: ffmpeg and espeak-ng pour in
+            # under a minute and the leg finishes in eight.
+            minutes: 45
           - os: macos-15-intel
             arch: x86_64
+            # Homebrew no longer builds bottles for Intel macOS, so every formula
+            # the image lacks is compiled here. ffmpeg needs 23 dependencies, 18 of
+            # them from source: openssl@4 10 min, cmake bootstrap 11 min plus 16
+            # minutes of make before the v1.8.8 runs were cut at 45.
+            minutes: 240
     runs-on: ${{ matrix.os }}
-    # A job's clock starts when it is queued, not when a runner picks it up. Both of the
-    # v1.8.7 runs spent their whole 45 minutes in Install on macos-15-intel, building
-    # Homebrew formulae from source (xz, then cmake 4.4.3 -> 4.5.1) and building nothing.
-    timeout-minutes: 45
+    # A job's clock starts when it is queued, not when a runner picks it up.
+    timeout-minutes: ${{ matrix.minutes }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Install
-        # The runner image carries ffmpeg and espeak-ng already. Left to itself brew
-        # updates first and then upgrades what is installed, and cmake 4.5.1 has no
-        # bottle for macos-15-intel: 25 minutes of make, the leg cut at 45 minutes,
-        # and the tag left with no release. Nothing here asks brew to change what
-        # the image already holds.
+        # Neither ffmpeg nor espeak-ng is on either macOS image, so brew is the
+        # only source either leg has. These three keep brew to what it is asked
+        # for: no update sweep first, no upgrading a formula that is already
+        # installed to satisfy a dependency, and no rebuilding what an upgrade
+        # would leave stale.
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_UPGRADE: "1"

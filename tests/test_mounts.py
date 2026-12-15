@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -94,6 +95,32 @@ def test_a_missing_udisksctl_is_said_and_not_retried(monkeypatch) -> None:
     monkeypatch.setattr(mounts, "unmounted_removables", lambda: ["/dev/sdb1", "/dev/sdc1"])
     monkeypatch.setattr(mounts, "_run", lambda *argv: None)
     assert mounts.auto_mount() == []
+
+
+def test_the_machine_s_helper_is_started_without_our_own_libraries(monkeypatch) -> None:
+    """The AppImage carries ffmpeg's whole closure - `libglib-2.0.so.0.5600.0` among
+    its 396 libraries - and its runtime puts that folder on `LD_LIBRARY_PATH` for the
+    whole process. Debian 13's `udisksctl` then resolves `libudisks2`'s glib against
+    our 2.56 copy and answers `undefined symbol: g_once_init_leave_pointer`, a symbol
+    its own glib has, so no card mounts."""
+    seen: dict[str, object] = {}
+
+    def fake_run(argv, **kwargs):
+        seen["argv"] = list(argv)
+        seen["env"] = kwargs["env"]
+        return _done("Mounted /dev/sdb1 at /media/fred/FLAM.\n")
+
+    monkeypatch.setattr(mounts.subprocess, "run", fake_run)
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/tmp/.mount_daisyXXXX/usr/lib")
+    monkeypatch.setenv("LD_PRELOAD", "/tmp/.mount_daisyXXXX/usr/lib/libfuse.so.2")
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", "/tmp/daisy/dist")
+    assert mounts._run(mounts.UDISKS, "mount", "-b", "/dev/sdb1") is not None
+    assert seen["argv"] == ["udisksctl", "mount", "-b", "/dev/sdb1"]
+    env = seen["env"]
+    assert isinstance(env, dict)
+    for name in ("LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"):
+        assert name not in env, f"{name} was handed to a helper of the machine's own"
+    assert env["PATH"] == os.environ["PATH"], "the helper still needs the machine's PATH"
 
 
 def test_the_flam_keeps_its_card_and_puts_the_other_back(monkeypatch, tmp_path: Path) -> None:

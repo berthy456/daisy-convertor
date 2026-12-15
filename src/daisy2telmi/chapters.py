@@ -20,7 +20,7 @@ from typing import Sequence
 
 from . import audio
 from .extractor import Book, Chapter, renumber_targets
-from .proc import NO_WINDOW
+from .proc import NO_WINDOW, system_env
 
 log = logging.getLogger(__name__)
 
@@ -174,7 +174,7 @@ def open_preview(path: Path, resume: float = 0.0) -> subprocess.Popen | None:
             raise ChapterError(f"could not open {path.name}: {exc}")
         return None
     try:
-        subprocess.Popen(["xdg-open", str(path)], creationflags=NO_WINDOW)
+        subprocess.Popen(["xdg-open", str(path)], creationflags=NO_WINDOW, env=system_env())
         return None
     except OSError:
         raise ChapterError(f"no player on this machine: play {path} yourself")

@@ -63,7 +63,7 @@ from .cli import (
 from .detector import DaisyPackError, StoryPack, open_pack
 from .extractor import CUT_LEVELS, AudioSegment, extract
 from .i18n import LANGUAGES, Language, text
-from .proc import NO_WINDOW
+from .proc import NO_WINDOW, system_env
 from .telmi_builder import ANNOUNCE_MODES, PAUSE_LEVELS, Announce, card_language, part_title, slugify
 
 try:
@@ -349,7 +349,9 @@ def open_url(url: str) -> bool:
     """
     for words in OPENDERS.get(sys.platform, ()):
         try:
-            started = subprocess.run([*words, url], capture_output=True, timeout=15, creationflags=NO_WINDOW)
+            started = subprocess.run(
+                [*words, url], capture_output=True, timeout=15, creationflags=NO_WINDOW, env=system_env()
+            )
         except FileNotFoundError:
             continue
         except subprocess.TimeoutExpired:

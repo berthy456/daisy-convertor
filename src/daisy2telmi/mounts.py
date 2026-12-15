@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .proc import NO_WINDOW, UTF8
+from .proc import NO_WINDOW, UTF8, system_env
 
 log = logging.getLogger(__name__)
 
@@ -72,7 +72,12 @@ def mount_roots() -> list[Path]:
 def _run(*argv: str) -> subprocess.CompletedProcess[str] | None:
     try:
         return subprocess.run(
-            list(argv), capture_output=True, creationflags=NO_WINDOW, text=True, **UTF8
+            list(argv),
+            capture_output=True,
+            creationflags=NO_WINDOW,
+            env=system_env(),
+            text=True,
+            **UTF8,
         )
     except OSError:
         return None

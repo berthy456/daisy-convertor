@@ -1,11 +1,14 @@
 """Read a story pack back in: Telmi's layout, the STUdio archive a Lunii takes, the
-`.plain.pk` a Flam reads, or the export a Yoto card's servers gave back.
+four tables a Lunii story is written from, the `.plain.pk` a Flam reads, or the export
+a Yoto card's servers gave back.
 
 A Telmi story, a Lunii story and a Flam story are one thing written three ways — a
 cover, a card before each part, and the part's own audio — so any one of them reads
 back into the same part list a DAISY pack gives, and the same conversion runs over it.
-A Yoto story is that thing stripped of its cards: audio and part titles only, which
-`yoto` reads into the same part list.
+The four tables are the same thing with its graph written as fixed-size records, which
+`lunii_tables` reads into the same stage graph a `script/nodes.lua` holds. A Yoto story
+is that thing stripped of its cards: audio and part titles only, which `yoto` reads into
+the same part list.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
-from . import flam_store, images, lua_table, yoto
+from . import flam_store, images, lunii_tables, lua_table, yoto
 from .detector import DaisyPackError, StoryPack, child_ci
 from .extractor import AudioSegment, Book, Chapter, Item, ItemOp, Span, looser_gate, renumber_targets
 from .flam_device import story_folder
@@ -848,6 +851,10 @@ def _flam_store_story(root: Path, folder: str | None) -> _Story:
     return _graph_story(root, flam_store.read_graph(root), folder)
 
 
+def _lunii_story(root: Path, folder: str | None) -> _Story:
+    return _graph_story(root, lunii_tables.read_tables(root), folder)
+
+
 def _graph_story(root: Path, graph: dict, folder: str | None) -> _Story:
     """The story a stage graph describes, reading its pictures and sounds off the folder."""
     meta = graph.get("meta") if isinstance(graph.get("meta"), dict) else {}
@@ -925,6 +932,8 @@ def read_story(pack: StoryPack, level: str = "chapter") -> Book:
         story = _plain_story(pack.root, pack.folder)
     elif pack.layout == "flam-store":
         story = _flam_store_story(pack.root, pack.folder)
+    elif pack.layout == "lunii":
+        story = _lunii_story(pack.root, pack.folder)
     else:
         story = _studio_story(pack.root, pack.folder)
     chapters: list[Chapter] = []
@@ -998,7 +1007,7 @@ def player_of(pack: StoryPack) -> str:
     Telmi-layout story has to be measured — the STUdio archive is a Lunii's own format,
     and the `.plain.pk` a Flam's.
     """
-    if pack.layout == "studio":
+    if pack.layout in ("studio", "lunii"):
         return "lunii"
     if pack.layout in ("plain", "flam-store"):
         return "flam"

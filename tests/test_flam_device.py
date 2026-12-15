@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import flam_store_story
+import lunii_tables_story
 from daisy2telmi import aes, detector, flam_device, settings, story_names, story_origin, story_reader
 
 UUID = bytes.fromhex("3f2a1b4c5d6e7f8091a2b3c4d5e6f708")
@@ -106,6 +107,15 @@ def _sold_folder(card: Path, uuid: str = UUID_TEXT, bt: bytes = STORE_BT) -> Pat
     (story / "key").write_bytes(_device().key_file)
     (story / "bt").write_bytes(bt)
     return story
+
+
+def _lunii_folder(card: Path, uuid: str = UUID_TEXT) -> Path:
+    """A story the Lunii tools put on the card: its tables ciphered whole with the card's keys
+    written word by word back to front, and each picture and sound only over its first block."""
+    folder = card / "str" / uuid
+    lunii_tables_story.card_folder(folder, _device().lunii_cipher)
+    (folder / "key").write_bytes(_device().key_file)
+    return folder
 
 
 # The cipher.
@@ -439,6 +449,25 @@ def test_the_key_file_belongs_to_the_card_not_to_the_pack() -> None:
     assert flam_device._unplan("KEY") is None
 
 
+@pytest.mark.parametrize(
+    ("name", "entry"),
+    [
+        ("ni", ("ni", "plain")),
+        ("info", ("info.plain", "plain")),
+        ("li", ("li.plain", "table")),
+        ("ri", ("ri.plain", "table")),
+        ("si", ("si.plain", "table")),
+        ("rf/000/1D20156D", ("rf/000/1D20156D.bmp", "head")),
+        ("sf/000/1D20156D", ("sf/000/1D20156D.mp3", "head")),
+        ("img/thumbnail.lif", ("img/thumbnail.lif", "plain")),
+        ("key", None),
+        ("bt", None),
+    ],
+)
+def test_a_lunii_file_maps_back_to_its_pack_entry(name: str, entry: tuple[str, str] | None) -> None:
+    assert flam_device._unplan_lunii(name) == entry
+
+
 def test_a_story_read_off_the_card_is_the_pack_it_came_from(tmp_path: Path) -> None:
     card = _card(tmp_path)
     pack = _pack(tmp_path / "story.plain.pk", _story_entries())
@@ -568,6 +597,59 @@ def test_a_story_that_holds_no_launcher_is_refused(tmp_path: Path) -> None:
         flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
 
 
+def test_a_lunii_story_folder_is_known_by_its_tables_and_no_launcher(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    assert flam_device.is_lunii_layout(_lunii_folder(card))
+    assert not flam_device.is_lunii_layout(_store_folder(card, OTHER))
+    assert not flam_device.is_lunii_layout(card / "str")
+
+
+def test_a_lunii_story_read_off_the_card_comes_back_as_the_pack_it_came_from(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _lunii_folder(card)
+
+    out = flam_device.unpack(card, UUID_TEXT, tmp_path / "back")
+    read = {p.relative_to(out).as_posix(): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    tables = lunii_tables_story.tables()
+
+    assert read["ni"] == tables["ni"], "`ni` stays plain on the card"
+    # The other three are ciphered whole, so the zero words the card padded them to a whole
+    # block with come back as part of the table.
+    for name in ("li", "ri", "si"):
+        assert read[f"{name}.plain"] == aes.pad(tables[f"{name}.plain"])
+    assert read["info.plain"] == lunii_tables_story.INFO
+    assert read["rf/000/AAAAAAAA.bmp"] == lunii_tables_story.PICTURE, "only the first block is ciphered"
+    assert read["sf/000/11111111.mp3"] == lunii_tables_story.SOUND
+    assert read["uuid.bin"] == UUID
+    assert not {"key", "bt"} & set(read), "neither key belongs in a pack going to another card"
+
+
+def test_a_lunii_story_is_named_from_the_info_the_card_leaves_plain(tmp_path: Path, monkeypatch) -> None:
+    """The card's own keys turn a Lunii story's `info` into noise: the Lunii tools wrote it plain."""
+    card = _card(tmp_path)
+    _lunii_folder(card)
+    monkeypatch.setattr(settings, "data_dir", lambda: tmp_path / "cache")
+
+    assert [story.title for story in flam_device.stories(card)] == [lunii_tables_story.TITLE]
+
+
+def test_a_lunii_story_on_the_card_reads_as_a_story(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _lunii_folder(card)
+
+    with detector.open_pack(card) as pack:
+        assert pack.layout == "lunii"
+        book = story_reader.read_story(pack)
+
+    assert book.title == lunii_tables_story.TITLE
+    assert [chapter.title for chapter in book.chapters] == ["Part 1", "Part 2", "Part 3"]
+    assert [chapter.image.name for chapter in book.chapters] == [
+        "CCCCCCCC.bmp",
+        "DDDDDDDD.bmp",
+        "CCCCCCCC.bmp",
+    ]
+
+
 def test_a_folder_the_tool_wrote_is_read_with_the_card_keys(tmp_path: Path) -> None:
     card = _card(tmp_path)
     flam_device.install(_pack(tmp_path / "story.plain.pk", _story_entries()), _device(), card)
@@ -678,6 +760,28 @@ def test_a_story_the_tool_wrote_is_saved_as_the_card_holds_it(tmp_path: Path) ->
     assert pack.name == "Le_loup_et_le_renard.flam.3F2A1B4C.plain.pk"
     assert {"info.plain", "version", "main.lua", "script/nodes.lua", "img/a.lif"} <= set(names)
     assert not {"key", "bt"} & set(names), "neither key belongs in a pack going to another card"
+
+
+def test_a_lunii_story_is_saved_back_as_the_pack_the_lunii_tools_wrote(tmp_path: Path) -> None:
+    card = _card(tmp_path)
+    _lunii_folder(card)
+
+    pack = flam_device.backup(card, UUID_TEXT, tmp_path / "packs")
+    with zipfile.ZipFile(pack) as archive:
+        names = archive.namelist()
+        stored = {archive.getinfo(name).compress_type for name in names}
+
+    assert pack.name == "Le loup et le renard.lunii.D5E6F708.plain.pk"
+    assert {"ni", "li.plain", "ri.plain", "si.plain", "rf/000/AAAAAAAA.bmp"} <= set(names)
+    assert not {"key", "bt"} & set(names), "neither key belongs in a pack going to another card"
+    assert stored == {zipfile.ZIP_STORED}, "the Lunii tools store a pack whole"
+
+    with detector.open_pack(pack) as opened:
+        assert opened.layout == "lunii"
+        book = story_reader.read_story(opened)
+
+    assert book.title == lunii_tables_story.TITLE
+    assert len(book.chapters) == 3
 
 
 def test_a_dump_hands_back_the_scripts_the_store_wrote(tmp_path: Path) -> None:

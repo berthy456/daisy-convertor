@@ -44,9 +44,10 @@ class StoryPack(DaisyPack):
     """A story this tool already wrote, read back in.
 
     `layout` is which story layout the folder uses — Telmi's own, the STUdio archive a
-    Lunii takes, the `.plain.pk` a Flam reads, that same story still on the card
-    ("flam"), or the export a Yoto card's servers gave back — and `cover` the picture it
-    carries, which its cards were drawn over.
+    Lunii takes, the four tables a Lunii story is written from, the `.plain.pk` a Flam
+    reads, that same story still on the card ("flam"), or the export a Yoto card's
+    servers gave back — and `cover` the picture it carries, which its cards were drawn
+    over.
     """
 
     layout: str = "telmi"
@@ -101,6 +102,10 @@ _PLAIN_GRAPH = "script/nodes.lua"
 # The same launcher running a story the store sold it: the launcher's own `main.lua` and the
 # story's Lua under `script/`, where a pack this tool wrote keeps its graph.
 _PLAIN_MAIN = "main.lua"
+# The story a Lunii's own tools wrote: its stage records, and the stage index beside them. A
+# Flam card holds the same folder, with the index ciphered under the name `li` instead.
+_LUNII_RECORDS = "ni"
+_LUNII_INDEX = "li.plain"
 # A Yoto export: the card's own JSON beside the audio its player fetched. The card is a
 # link, not a container, so this is the only shape a Yoto story arrives in.
 YOTO_DATA_DIR = "data"
@@ -111,12 +116,13 @@ YOTO_CARD_FILES = ("card-data.json", "resolved-card-data.json", "simplified-card
 
 def _story_layout(directory: Path) -> str | None:
     """Which story layout this folder holds: "telmi", "studio", "plain", "flam-store",
-    "flam", "yoto", or None.
+    "lunii", "flam", "yoto", or None.
 
     "flam" is the story as it sits on the card: the same pack, with its scripts and its
     `info` encrypted under the card's keys and renamed `.lsf`. "flam-store" is a story the
     Flam store sold, decrypted: the launcher runs it from its own Lua instead of the graph
-    this tool writes.
+    this tool writes. "lunii" is a story the Lunii's own tools wrote, whether a pack holds
+    its tables plain or the card holds them ciphered.
     """
     names = {p.name.lower() for p in directory.iterdir() if p.is_file()}
     if _STUDIO_MARKER in names:
@@ -128,6 +134,8 @@ def _story_layout(directory: Path) -> str | None:
             return "plain"
         if (directory / _PLAIN_MAIN).is_file():
             return "flam-store"
+    if (directory / _LUNII_RECORDS).is_file() and (directory / _LUNII_INDEX).is_file():
+        return "lunii"
     if (directory / YOTO_AUDIO_DIR).is_dir() and any(
         (directory / YOTO_DATA_DIR / name).is_file() for name in YOTO_CARD_FILES
     ):
@@ -152,6 +160,13 @@ def _story_cover(root: Path, layout: str) -> Path | None:
             if found.is_file():
                 return found
         return None
+    if layout == "lunii":
+        # The card lists the story under the thumbnail its own story menu draws; a pack this
+        # tool wrote keeps no cover of its own, only the cover stage's picture in the tables.
+        found = root / "img" / "thumbnail.lif"
+        if found.is_file():
+            return found
+        return child_ci(root, "_thumbnail.png")
     if layout == "studio":
         return child_ci(root, "thumbnail.png")
     if layout == "yoto":

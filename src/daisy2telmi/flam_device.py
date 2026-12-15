@@ -11,6 +11,11 @@ this tool wrote uses the key and the IV the device carries in its `.mdf`, and a
 written for it. A story the device's own store sold is ciphered with the
 32-byte `bt` its folder carries: the key is its first half, the IV its second.
 The pictures and the sounds are copied as they are.
+
+A story put on the card in the Lunii layout is ciphered differently: the card's
+key and IV with each 4-byte word written back to front, the four story tables
+ciphered whole, and only the first 512 bytes of each picture and each sound.
+`ni`, `info` and the thumbnail are left plain.
 """
 
 from __future__ import annotations
@@ -62,6 +67,14 @@ MAIN_FILE = "main.lsf"
 # The graph once `unpack` has it plain: a story folder without it was written by the store.
 OWN_GRAPH = "script/nodes.lua"
 LUNII_LAYOUT_FILES = frozenset({"li", "ni", "nm", "ri", "si"})
+# The same story read back off the card: `ni` and `nm` stay plain, `li`, `ri` and `si` are
+# ciphered whole, and each picture and sound carries its first block ciphered only.
+LUNII_RECORDS = "ni"
+LUNII_INDEX = "li"
+LUNII_TABLES = frozenset({"li", "ri", "si"})
+LUNII_ASSET_DIRS = {"rf": ".bmp", "sf": ".mp3"}
+LUNII_HEAD = 0x200
+LUNII_WORD = 4
 
 
 class FlamDeviceError(RuntimeError):
@@ -151,6 +164,13 @@ def _serial(field: bytes) -> bytes:
     return bytes.fromhex(text)
 
 
+def _word_order(block: bytes) -> bytes:
+    """The same 16 bytes with each 4-byte word written back to front."""
+    return b"".join(
+        block[start : start + LUNII_WORD][::-1] for start in range(0, len(block), LUNII_WORD)
+    )
+
+
 @dataclass(frozen=True)
 class Cipher:
     """The AES-128-CBC key and IV one story folder's ciphered files were written with."""
@@ -160,6 +180,19 @@ class Cipher:
 
     def decrypt(self, data: bytes) -> bytes:
         return aes.unpad(aes.cbc_decrypt(data, self.key, self.iv))
+
+    def decrypt_table(self, data: bytes) -> bytes:
+        """One Lunii story table, ciphered whole.
+
+        Nothing is stripped at the end: the zero words that pad `li` to a whole number of
+        blocks are stage indices the card wrote, and `unpad` would cut them off the index.
+        """
+        return aes.cbc_decrypt(data, self.key, self.iv)
+
+    def decrypt_head(self, data: bytes) -> bytes:
+        """One Lunii picture or sound: the card ciphers its first 512 bytes and writes the
+        rest of the file plain."""
+        return self.decrypt_table(data[:LUNII_HEAD]) + data[LUNII_HEAD:]
 
 
 class Device:
@@ -185,6 +218,12 @@ class Device:
     def cipher(self) -> Cipher:
         """The card's own keys: what this tool writes a story with."""
         return Cipher(self._key, self._iv)
+
+    @property
+    def lunii_cipher(self) -> Cipher:
+        """The card's keys as the Lunii layout reads them: each 4-byte word of the key and of
+        the IV written back to front."""
+        return Cipher(_word_order(self._key), _word_order(self._iv))
 
     def encrypt(self, plain: bytes) -> bytes:
         return aes.cbc_encrypt(aes.pad(plain), self._key, self._iv)
@@ -241,6 +280,19 @@ def is_story_folder(folder: Path) -> bool:
     except OSError:
         return False
     return all(marker in names for marker in STORY_MARKERS)
+
+
+def is_lunii_layout(folder: Path) -> bool:
+    """A story folder the Lunii tools wrote onto the card: its stage records sit beside the
+    ciphered stage index, and the Flam launcher's `main.lsf` is nowhere in it.
+
+    The two together matter: a story this tool installed carries a `script/` folder of its own,
+    and a story the store sold runs on `main.lsf` — neither is read through the Lunii tables.
+    """
+    try:
+        return (folder / LUNII_RECORDS).is_file() and (folder / LUNII_INDEX).is_file()
+    except OSError:
+        return False
 
 
 def find_mounts() -> list[Path]:
@@ -533,12 +585,54 @@ def _unplan(name: str) -> tuple[str, bool] | None:
     return name, False
 
 
+def _unplan_lunii(name: str) -> tuple[str, str] | None:
+    """The pack entry one file of a Lunii-layout folder came from: (name, how it is ciphered).
+
+    `plain` is copied as it is, `table` is deciphered whole, `head` only its first 512 bytes.
+    The tables and `info` take the `.plain` name a pack holds them under, and the assets the
+    suffix a pack's media carries: the card writes neither. `key` and `bt` are the card's own.
+    """
+    parts = name.split("/")
+    if parts[-1].lower() in (KEY_FILE, SAVE_FILE):
+        return None
+    if parts[-1].lower() in LUNII_TABLES:
+        return f"{name}.plain", "table"
+    if parts[0] in LUNII_ASSET_DIRS:
+        return f"{name}{LUNII_ASSET_DIRS[parts[0]]}", "head"
+    if parts[-1].lower() == INFO_FILE:
+        return f"{INFO_FILE}.plain", "plain"
+    return name, "plain"
+
+
+def _unpack_lunii(folder: Path, device: Device, dest: Path) -> None:
+    cipher = device.lunii_cipher
+    for source in sorted(folder.rglob("*")):
+        if not source.is_file():
+            continue
+        entry = _unplan_lunii(source.relative_to(folder).as_posix())
+        if entry is None:
+            continue
+        name, how = entry
+        raw = source.read_bytes()
+        try:
+            data = raw if how == "plain" else (
+                cipher.decrypt_table(raw) if how == "table" else cipher.decrypt_head(raw)
+            )
+        except ValueError as exc:
+            raise FlamDeviceError(f"{source} is not a Lunii story file: {exc}") from exc
+        target = dest / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
 def unpack(card: Path, uuid: str, dest: Path) -> Path:
     """The story installed under `str/<uuid>`, written back as the pack folder it came from.
 
     `info` and the scripts are read through the keys the story itself was written with -
     the card's `.mdf` keys, or the `bt` a story the device's store sold carries - so the
-    card has to be there: a story folder copied out on its own cannot be opened. The card
+    card has to be there: a story folder copied out on its own cannot be opened. A story
+    the Lunii tools put on the card is read through the same `.mdf` keys in their Lunii
+    order, and comes back as the `.plain.pk` it was before the card ciphered it. The card
     never holds `uuid.bin` — the story folder is named after it — so it is written back
     from the folder's name.
     """
@@ -547,25 +641,30 @@ def unpack(card: Path, uuid: str, dest: Path) -> Path:
         raise FlamDeviceError(f"{uuid!r} is not a story folder name")
     folder = _story_dir(card, uuid)
     device = read_mdf(card / MDF_FILE)
-    keys = story_cipher(folder, device, card_keys(card / STORIES_DIR, device))
     dest = Path(dest)
-    for source in sorted(folder.rglob("*")):
-        if not source.is_file():
-            continue
-        entry = _unplan(source.relative_to(folder).as_posix())
-        if entry is None:
-            continue
-        name, encrypted = entry
-        raw = source.read_bytes()
-        try:
-            data = keys.decrypt(raw) if encrypted else raw
-        except ValueError as exc:
-            raise FlamDeviceError(f"{source} is not a file this tool wrote: {exc}") from exc
-        target = dest / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-    if not (dest / "main.lua").is_file():
-        raise FlamDeviceError(f"{folder} holds no main.lsf: it is not a story this tool can read back")
+    if is_lunii_layout(folder):
+        _unpack_lunii(folder, device, dest)
+    else:
+        keys = story_cipher(folder, device, card_keys(card / STORIES_DIR, device))
+        for source in sorted(folder.rglob("*")):
+            if not source.is_file():
+                continue
+            entry = _unplan(source.relative_to(folder).as_posix())
+            if entry is None:
+                continue
+            name, encrypted = entry
+            raw = source.read_bytes()
+            try:
+                data = keys.decrypt(raw) if encrypted else raw
+            except ValueError as exc:
+                raise FlamDeviceError(f"{source} is not a file this tool wrote: {exc}") from exc
+            target = dest / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        if not (dest / "main.lua").is_file():
+            raise FlamDeviceError(
+                f"{folder} holds no main.lsf: it is not a story this tool can read back"
+            )
     (dest / "uuid.bin").write_bytes(bytes.fromhex(uuid.replace("-", "")))
     log.info("read the story %s off %s into %s", uuid, card, dest)
     return dest
@@ -593,9 +692,13 @@ def save_name(story: Story) -> str:
     return pack_name(story.title, _digest(story.uuid))
 
 
-def _copy_pack(story: Path, out: Path) -> None:
-    """Every file of the unpacked story, as the card holds it, into one `.pk`."""
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+def _copy_pack(story: Path, out: Path, compress: int = zipfile.ZIP_DEFLATED) -> None:
+    """Every file of the unpacked story, as the card holds it, into one `.pk`.
+
+    `compress` is how the archive stores them: a Lunii `.plain.pk` is stored whole, the way
+    the Lunii tools write one.
+    """
+    with zipfile.ZipFile(out, "w", compress) as archive:
         for entry in sorted(story.rglob("*")):
             if entry.is_file():
                 archive.write(entry, entry.relative_to(story).as_posix())
@@ -648,19 +751,26 @@ def backup(card: Path, uuid: str, dest: Path, name: str = "") -> Path:
 
     `name` is the name to save it under, when the caller has one; without it the title
     the card's own `info` carries is used. Either way the name ends the way the launcher
-    reads one.
+    of that story's own layout reads one: a story in the Lunii layout is saved back as the
+    `.plain.pk` the Lunii tools wrote it from.
     """
+    from uuid import UUID
+
     from .flam_pk import pack_name
+    from .lunii_pk import pack_name as lunii_pack_name
 
     card = Path(card)
     dest = Path(dest)
     with tempfile.TemporaryDirectory(prefix="flam-backup-") as tmp:
         story = unpack(card, uuid, Path(tmp) / "story")
         title = name.strip() or _title((story / f"{INFO_FILE}.plain").read_bytes())
-        file = pack_name(title, _digest(uuid))
+        lunii = (story / LUNII_RECORDS).is_file()
+        file = lunii_pack_name(title, UUID(uuid)) if lunii else pack_name(title, _digest(uuid))
         out = dest if dest.suffix.lower() == ".pk" else dest / file
         out.parent.mkdir(parents=True, exist_ok=True)
-        if (story / OWN_GRAPH).is_file():
+        if lunii:
+            _copy_pack(story, out, zipfile.ZIP_STORED)
+        elif (story / OWN_GRAPH).is_file():
             _copy_pack(story, out)
         else:
             _rewrite_pack(story, out)
@@ -692,6 +802,17 @@ def dump(card: Path, uuid: str, dest: Path, name: str = "") -> Path:
     return out
 
 
+def _story_info(folder: Path, device: Device, keys: list[Cipher]) -> bytes:
+    """The story's `info` plain.
+
+    A story the Lunii tools wrote leaves its `info` plain on the card — the card's own keys
+    turn it into noise — so it is read as it is.
+    """
+    if is_lunii_layout(folder):
+        return (folder / INFO_FILE).read_bytes()
+    return story_cipher(folder, device, keys).decrypt((folder / INFO_FILE).read_bytes())
+
+
 def stories(card: Path, language: str | None = None) -> list[Story]:
     """Every story under `str`, each with the title its ciphered `info` carries.
 
@@ -708,7 +829,7 @@ def stories(card: Path, language: str | None = None) -> list[Story]:
     for uuid in story_folders(card):
         folder = _story_dir(card, uuid)
         try:
-            title = _title(story_cipher(folder, device, keys).decrypt((folder / INFO_FILE).read_bytes()))
+            title = _title(_story_info(folder, device, keys))
         except (OSError, ValueError, FlamDeviceError):
             title = ""
         size, files = _scan(folder)

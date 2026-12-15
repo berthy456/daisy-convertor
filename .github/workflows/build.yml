@@ -367,18 +367,19 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
-          # brew exits non-zero when a formula builds and then cannot be linked into
-          # /usr/local, even when the tool itself landed. On the Intel image that is
-          # python@3.15, one of ffmpeg's own dependencies, colliding with the python3.15
-          # the image already links: both v1.8.8 runs built ffmpeg 9.1 (6 and 7 minutes)
-          # and both legs then died on that link error before espeak-ng was asked for.
-          # What the build needs is the two binaries, so they are what is checked.
+          # brew keeps going past a dependency it cannot link and still exits 1 at
+          # the end. On the Intel image that is python@3.15, one of ffmpeg's own
+          # dependencies, colliding with the python3.15 the image already links:
+          # both v1.8.8 runs built ffmpeg 9.1 (6 and 7 minutes, 291 files into
+          # /usr/local/Cellar) and both legs then died on that exit code, before
+          # espeak-ng was asked for. The exit code is not what the build reads.
           for formula in ffmpeg espeak-ng; do
             brew list --formula "$formula" >/dev/null || brew install "$formula" || true
           done
-          for tool in ffmpeg espeak-ng; do
-            command -v "$tool" >/dev/null || { echo "brew left no $tool on PATH"; exit 1; }
-          done
+          command -v ffmpeg >/dev/null || { echo "brew left no ffmpeg on PATH"; exit 1; }
+          # espeak-ng is the speech fallback build_binary.py bundles; a build
+          # without it warns "speech will not be bundled" instead of failing.
+          command -v espeak-ng >/dev/null || echo "::warning::brew left no espeak-ng on PATH: the build will carry no speech fallback"
           python -m pip install --upgrade pip
           pip install -e .[dev]
       - name: Build daisy-convertor

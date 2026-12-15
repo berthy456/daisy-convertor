@@ -640,6 +640,141 @@ test("a flam folder holding no launcher is not saved", async () => {
   await assert.rejects(async () => saveFlamStory(new FakeFolder("SD"), UUID_TEXT), /not a mounted Flam/);
 });
 
+// A story the Lunii tools wrote onto the Flam: the same five stages tests/lunii_tables_story.py holds.
+
+const LUNII_TITLE = "Le loup et le renard";
+const LUNII_HEAD = 0x200;
+const LUNII_PICTURES = ["AAAAAAAA", "BBBBBBBB", "CCCCCCCC", "DDDDDDDD"];
+const LUNII_SOUNDS = ["11111111", "22222222", "33333333", "44444444", "55555555"];
+// image, sound, ok (start, count, option), home (start, count, option)
+const LUNII_STAGES = [
+  [0, 0, 0, 1, 0, -1, -1, -1],
+  [1, 1, 1, 2, 0, -1, -1, -1],
+  [2, 2, 3, 1, 0, 1, 2, 0],
+  [3, 3, 4, 1, 0, 1, 2, 0],
+  [-1, 4, -1, -1, -1, 1, 2, 0],
+];
+const LUNII_INDEX = [1, 2, 3, 4, 4];
+const LUNII_PICTURE = Uint8Array.from([
+  66, 77,
+  ...Array.from({ length: 512 }, (_, at) => at % 256),
+  ...new TextEncoder().encode("tail".repeat(20)),
+]);
+const LUNII_SOUND = Uint8Array.from([255, 251, 80, 192, ...new Uint8Array(508), ...new TextEncoder().encode("audio".repeat(16))]);
+const LUNII_INFO = new TextEncoder().encode(`${LUNII_TITLE}\r\n${LUNII_TITLE}\r\n0\r\n${LUNII_TITLE}`);
+
+/** The same 16 bytes with each 4-byte word written back to front: how the Lunii layout writes a key. */
+const luniiWords = (block) => {
+  const out = new Uint8Array(block.length);
+  for (let start = 0; start + 4 <= block.length; start += 4) {
+    for (let step = 0; step < 4; step += 1) out[start + step] = block[start + 3 - step];
+  }
+  return out;
+};
+
+/** The four tables, under the names a `.plain.pk` holds them under. */
+function luniiTables() {
+  const ni = new Uint8Array(LUNII_HEAD + LUNII_STAGES.length * 44);
+  const view = new DataView(ni.buffer);
+  view.setUint16(0, 1, true);
+  view.setUint16(2, 1, true);
+  view.setUint32(4, LUNII_HEAD, true);
+  view.setUint32(8, 44, true);
+  view.setUint32(12, LUNII_STAGES.length, true);
+  view.setUint32(16, LUNII_PICTURES.length, true);
+  view.setUint32(20, LUNII_SOUNDS.length, true);
+  // The records start where the header says they do, 512 bytes in, not where the header ends.
+  let at = LUNII_HEAD;
+  for (const row of LUNII_STAGES) {
+    for (const value of row) {
+      view.setInt32(at, value, true);
+      at += 4;
+    }
+    for (const value of [0, 0, 0, 0, 1, 0]) {
+      view.setUint16(at, value, true);
+      at += 2;
+    }
+  }
+  const words = (values) =>
+    Uint8Array.from(values.flatMap((value) => [value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff]));
+  const records = (stems) => new TextEncoder().encode(stems.map((stem) => `000\\${stem}`).join(""));
+  return {
+    ni,
+    "li.plain": words(LUNII_INDEX),
+    "ri.plain": records(LUNII_PICTURES),
+    "si.plain": records(LUNII_SOUNDS),
+  };
+}
+
+/** The story as a Flam card holds it: the tables ciphered whole with the card's keys written back to front. */
+async function luniiStory(card, uuid = UUID_TEXT) {
+  const tables = luniiTables();
+  const key = luniiWords(KEY);
+  const iv = luniiWords(IV);
+  const head = (data) => {
+    const ciphered = cbcEncrypt(data.subarray(0, LUNII_HEAD), key, iv);
+    const out = new Uint8Array(data.length);
+    out.set(ciphered);
+    out.set(data.subarray(LUNII_HEAD), ciphered.length);
+    return out;
+  };
+  const folder = `str/${uuid}`;
+  await seed(card, `${folder}/ni`, tables.ni);
+  await seed(card, `${folder}/info`, LUNII_INFO);
+  for (const name of ["li", "ri", "si"]) {
+    await seed(card, `${folder}/${name}`, cbcEncrypt(pad(tables[`${name}.plain`]), key, iv));
+  }
+  for (const stem of LUNII_PICTURES) await seed(card, `${folder}/rf/000/${stem}`, head(LUNII_PICTURE));
+  for (const stem of LUNII_SOUNDS) await seed(card, `${folder}/sf/000/${stem}`, head(LUNII_SOUND));
+  await seed(card, `${folder}/key`, new TextEncoder().encode(SERIAL.toLowerCase() + "\x00".repeat(10) + SERIAL.slice(0, 8)));
+  await seed(card, "etc/library/list", new TextEncoder().encode(`00112233-4455-6677-8899-aabbccddeeff\n${uuid}\n`));
+  return tables;
+}
+
+test("a story the lunii tools wrote onto the flam comes back as the pack they wrote it from", async () => {
+  const card = await flamCard();
+  const tables = await luniiStory(card);
+
+  const saved = await saveFlamStory(card, UUID_TEXT);
+  assert.equal(saved.name, `Le loup et le renard.lunii.${FOLDER}.plain.pk`);
+  const back = new Map((await readZip(saved.bytes)).map((entry) => [entry.name, entry.data]));
+
+  assert.equal(hex(back.get("ni")), hex(tables.ni), "`ni` stays plain on the card");
+  // The other three are ciphered whole, so the zero words the card padded them to a whole
+  // block with come back as part of the table.
+  for (const name of ["li", "ri", "si"]) {
+    assert.equal(hex(back.get(`${name}.plain`)), hex(pad(tables[`${name}.plain`])), `${name}.plain`);
+  }
+  assert.equal(hex(back.get("info.plain")), hex(LUNII_INFO));
+  assert.equal(hex(back.get("rf/000/AAAAAAAA.bmp")), hex(LUNII_PICTURE), "only the first block is ciphered");
+  assert.equal(hex(back.get("sf/000/11111111.mp3")), hex(LUNII_SOUND));
+  assert.equal(hex(back.get("uuid.bin")), hex(UUID));
+  for (const name of ["key", "bt"]) assert.equal(back.has(name), false, `the card's own ${name} came along`);
+  const head = new DataView(saved.bytes.buffer, saved.bytes.byteOffset, saved.bytes.byteLength);
+  assert.equal(head.getUint16(8, true), 0, "the lunii tools store a pack whole");
+});
+
+test("a story the lunii tools wrote is named from the info the card leaves plain", async () => {
+  const card = await flamCard();
+  await luniiStory(card);
+
+  // The card's own keys turn a Lunii story's `info` into noise: the Lunii tools wrote it plain.
+  const [story] = await flamStories(card);
+  assert.equal(story.uuid, UUID_TEXT);
+  assert.equal(story.title, LUNII_TITLE);
+  assert.equal(story.origin, "lunii");
+});
+
+test("a flam folder is read through the lunii tables only when both tables are there", async () => {
+  const card = await flamCard();
+  await luniiStory(card);
+  const str = await card.getDirectoryHandle("str");
+  await (await str.getDirectoryHandle(UUID_TEXT)).removeEntry("li");
+  // Without its stage index the folder is read as a Flam story again, and the plain `info`
+  // the Lunii tools left behind is what no key on this card can have written.
+  await assert.rejects(async () => saveFlamStory(card, UUID_TEXT), /key this card does not keep/);
+});
+
 test("a story taken off the flam takes its line on the list with it", async () => {
   const card = await flamCard();
   await installFlam(await pack(flamEntries()), card);

@@ -74,8 +74,13 @@ export async function readZip(bytes) {
   return entries;
 }
 
-/** Entries as [{name, data:Uint8Array}] written to a zip archive. */
-export async function writeZip(entries) {
+/**
+ * Entries as [{name, data:Uint8Array}] written to a zip archive.
+ *
+ * `stored` writes every entry whole, the way the Lunii tools write the packs a card reads:
+ * their tables and media are already ciphered, so a deflate has nothing to find.
+ */
+export async function writeZip(entries, { stored = false } = {}) {
   const encoder = new TextEncoder();
   const locals = [];
   const centrals = [];
@@ -86,9 +91,9 @@ export async function writeZip(entries) {
     // A name outside the Latin alphabet is written as UTF-8 bytes, which every reader
     // otherwise decodes as its own code page: the flag is what says it is UTF-8.
     const flags = nameBytes.some((byte) => byte > 0x7f) ? 0x800 : 0;
-    const stored = await deflate(entry.data);
-    const useDeflate = stored.length < entry.data.length;
-    const payload = useDeflate ? stored : entry.data;
+    const deflated = stored ? entry.data : await deflate(entry.data);
+    const useDeflate = !stored && deflated.length < entry.data.length;
+    const payload = useDeflate ? deflated : entry.data;
     const method = useDeflate ? 8 : 0;
 
     const local = new Uint8Array(30 + nameBytes.length + payload.length);

@@ -7230,8 +7230,20 @@ def attach_log_handler(app: App, verbose: bool = False) -> logging.Handler:
 
 
 def make_root() -> tk.Misc:
-    """tkinterdnd2 only adds the drop methods to its own root class."""
-    return TkinterDnD.Tk() if TkinterDnD else tk.Tk()
+    """tkinterdnd2 only adds the drop methods to its own root class.
+
+    The package installs and still fails to load its tkdnd library at runtime, which is
+    what a Windows machine does at random. A window that cannot take a drop is the same
+    window as one on a machine that never installed the package, so the failure clears
+    the two names the import would have left unset."""
+    global DND_FILES, TkinterDnD
+    if TkinterDnD:
+        try:
+            return TkinterDnD.Tk()
+        except (RuntimeError, tk.TclError):
+            DND_FILES = None
+            TkinterDnD = None
+    return tk.Tk()
 
 
 def run_gui(verbose: bool = False) -> int:

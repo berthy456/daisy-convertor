@@ -34,11 +34,17 @@ def app(tmp_path, monkeypatch):
     # A first start fetches the story names from the stores: a window test answers for
     # the machine instead, so no window test reaches the network.
     monkeypatch.setattr(gui.story_names, "ensure", lambda: None)
+    # A runner whose Tk cannot build the window can answer nothing, so the window is
+    # built here and every test reads what it holds.
+    root = None
     try:
         root = gui.make_root()
+        instance = gui.App(root)
     except tk.TclError as exc:  # headless CI
-        pytest.skip(f"no display: {exc}")
-    instance = gui.App(root)
+        if root is not None:
+            with contextlib.suppress(tk.TclError):
+                root.destroy()
+        pytest.skip(f"Tk cannot draw the window: {exc}")
     instance.options["tts"] = "off"  # a window test must not stop on an engine install
     for device in gui.CARD_DEVICES.values():
         # Mounting asks the machine for its disks: a window test answers for it.
@@ -1341,6 +1347,26 @@ def test_answering_no_leaves_the_opened_pack_and_everything_set_up_for_it(
 
     assert app.pack_var.get() == str(tmp_path / "wesh.zip"), "the pack stayed where it was"
     assert app.dropped == {2}, "and so did the parts left out of it"
+
+
+def test_the_window_still_opens_when_tkdnd_cannot_load(monkeypatch) -> None:
+    """The package can install and still fail to load its library at runtime, which is
+    what a Windows machine does at random. The window then browses without the drop."""
+
+    class Broken:
+        @staticmethod
+        def Tk():
+            raise RuntimeError("Unable to load tkdnd library.")
+
+    monkeypatch.setattr(gui, "TkinterDnD", Broken)
+    monkeypatch.setattr(gui, "DND_FILES", "{DND_FILES}")
+
+    root = gui.make_root()
+    try:
+        assert not hasattr(root, "drop_target_register"), "the window fell back on plain Tk"
+        assert gui.DND_FILES is None and gui.TkinterDnD is None
+    finally:
+        root.destroy()
 
 
 def test_a_pack_dropped_on_the_window_is_asked_for_too(app: gui.App, tmp_path: Path, monkeypatch) -> None:

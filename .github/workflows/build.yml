@@ -345,8 +345,8 @@ jobs:
             arch: x86_64
             # Homebrew no longer builds bottles for Intel macOS, so every formula
             # the image lacks is compiled here. ffmpeg needs 23 dependencies, 18 of
-            # them from source: openssl@4 10 min, cmake bootstrap 11 min plus 16
-            # minutes of make before the v1.8.8 runs were cut at 45.
+            # them from source: openssl@4 5 min, cmake 17 min, python@3.15 9 min,
+            # x265 10 min, ffmpeg itself 6 — 65 minutes of Install on the v1.8.8 runs.
             minutes: 240
     runs-on: ${{ matrix.os }}
     # A job's clock starts when it is queued, not when a runner picks it up.
@@ -367,8 +367,17 @@ jobs:
           HOMEBREW_NO_INSTALL_UPGRADE: "1"
           HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
         run: |
+          # brew exits non-zero when a formula builds and then cannot be linked into
+          # /usr/local, even when the tool itself landed. On the Intel image that is
+          # python@3.15, one of ffmpeg's own dependencies, colliding with the python3.15
+          # the image already links: both v1.8.8 runs built ffmpeg 9.1 (6 and 7 minutes)
+          # and both legs then died on that link error before espeak-ng was asked for.
+          # What the build needs is the two binaries, so they are what is checked.
           for formula in ffmpeg espeak-ng; do
-            brew list --formula "$formula" >/dev/null || brew install "$formula"
+            brew list --formula "$formula" >/dev/null || brew install "$formula" || true
+          done
+          for tool in ffmpeg espeak-ng; do
+            command -v "$tool" >/dev/null || { echo "brew left no $tool on PATH"; exit 1; }
           done
           python -m pip install --upgrade pip
           pip install -e .[dev]

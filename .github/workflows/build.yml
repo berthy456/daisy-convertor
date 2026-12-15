@@ -371,6 +371,7 @@ jobs:
           } >>"$GITHUB_OUTPUT"
       - name: Cache the compiled kegs
         if: matrix.os == 'macos-15-intel'
+        id: brewcache
         uses: actions/cache@v4
         with:
           key: brew-${{ runner.arch }}-${{ steps.brewkey.outputs.macos }}-${{ steps.brewkey.outputs.brew }}-ffmpeg-espeak-ng
@@ -395,9 +396,19 @@ jobs:
           # both v1.8.8 runs built ffmpeg 9.1 (6 and 7 minutes, 291 files into
           # /usr/local/Cellar) and both legs then died on that exit code, before
           # espeak-ng was asked for. The exit code is not what the build reads.
-          # A restored Cellar holds the kegs but not the /usr/local/bin symlinks
-          # that reach them: those live outside the cached paths, so a keg that is
-          # already there is relinked rather than recompiled.
+          # A restored Cellar holds the kegs but not the symlinks brew made out of
+          # them: /usr/local/bin, /usr/local/opt and /usr/local/lib all live outside
+          # the cached paths. ffmpeg's own rpath names /usr/local/opt/openssl@4/lib,
+          # so a restored keg loads nothing - the v1.8.8 cache run built the binary,
+          # found it on PATH, and died at the last step on `Library not loaded:
+          # @rpath/libssl.4.dylib`. Relinking every cached formula puts the symlinks
+          # back; only a restored cache is relinked, so an image's own kegs are left
+          # alone on a cold run.
+          if [ "${{ steps.brewcache.outputs.cache-hit }}" = "true" ]; then
+            for formula in $(brew list --formula); do
+              brew link --overwrite --force "$formula" >/dev/null 2>&1 || true
+            done
+          fi
           for formula in ffmpeg espeak-ng; do
             if brew list --formula "$formula" >/dev/null 2>&1; then
               brew link --overwrite --force "$formula" || true
@@ -405,13 +416,16 @@ jobs:
               brew install "$formula" || true
             fi
           done
-          if ! command -v ffmpeg >/dev/null; then
-            # A Cellar restored onto an image it was not compiled on: drop the keg
-            # and build it again rather than fail the leg over a bad cache.
+          if ! ffmpeg -version >/dev/null 2>&1; then
+            # A keg restored onto an image it was not compiled on, or one whose
+            # libraries the restore still left out of reach: `command -v` finds the
+            # binary and dyld does not. The kegs go and both are built again, which
+            # costs the leg its speed-up rather than its build.
+            brew uninstall --force --ignore-dependencies ffmpeg espeak-ng >/dev/null 2>&1 || true
             rm -rf /usr/local/Cellar/ffmpeg /usr/local/opt/ffmpeg
-            brew install ffmpeg || true
+            brew install ffmpeg espeak-ng || true
           fi
-          command -v ffmpeg >/dev/null || { echo "brew left no ffmpeg on PATH"; exit 1; }
+          ffmpeg -version >/dev/null 2>&1 || { echo "brew left no ffmpeg that runs"; exit 1; }
           # espeak-ng is the speech fallback build_binary.py bundles; a build
           # without it warns "speech will not be bundled" instead of failing.
           command -v espeak-ng >/dev/null || echo "::warning::brew left no espeak-ng on PATH: the build will carry no speech fallback"

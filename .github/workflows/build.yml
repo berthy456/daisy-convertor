@@ -346,7 +346,8 @@ jobs:
             # Homebrew no longer builds bottles for Intel macOS, so every formula
             # the image lacks is compiled here. ffmpeg needs 23 dependencies, 18 of
             # them from source: openssl@4 5 min, cmake 17 min, python@3.15 9 min,
-            # x265 10 min, ffmpeg itself 6 — 65 minutes of Install on the v1.8.8 runs.
+            # x265 10 min, ffmpeg itself 6 — 65 minutes of Install on the v1.8.8
+            # tag run, 85 on the main run of the same commit.
             minutes: 240
     runs-on: ${{ matrix.os }}
     # A job's clock starts when it is queued, not when a runner picks it up.
@@ -356,6 +357,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      # The Intel leg compiles ffmpeg and 17 of its dependencies from source on
+      # every run, because Homebrew pours no Intel bottles. The compiled Cellar is
+      # cached against the image's own macOS build and brew version, so a run on
+      # an image it was built on reuses the kegs instead of recompiling them.
+      - name: Homebrew cache key
+        if: matrix.os == 'macos-15-intel'
+        id: brewkey
+        run: |
+          {
+            echo "macos=$(sw_vers -productVersion)-$(sw_vers -buildVersion)"
+            echo "brew=$(brew --version | head -n1 | cut -d' ' -f2)"
+          } >>"$GITHUB_OUTPUT"
+      - name: Cache the compiled kegs
+        if: matrix.os == 'macos-15-intel'
+        uses: actions/cache@v4
+        with:
+          key: brew-${{ runner.arch }}-${{ steps.brewkey.outputs.macos }}-${{ steps.brewkey.outputs.brew }}-ffmpeg-espeak-ng
+          path: |
+            /usr/local/Cellar
+            /usr/local/Homebrew
+            ~/Library/Caches/Homebrew
       - name: Install
         # Neither ffmpeg nor espeak-ng is on either macOS image, so brew is the
         # only source either leg has. These three keep brew to what it is asked
@@ -373,9 +395,22 @@ jobs:
           # both v1.8.8 runs built ffmpeg 9.1 (6 and 7 minutes, 291 files into
           # /usr/local/Cellar) and both legs then died on that exit code, before
           # espeak-ng was asked for. The exit code is not what the build reads.
+          # A restored Cellar holds the kegs but not the /usr/local/bin symlinks
+          # that reach them: those live outside the cached paths, so a keg that is
+          # already there is relinked rather than recompiled.
           for formula in ffmpeg espeak-ng; do
-            brew list --formula "$formula" >/dev/null || brew install "$formula" || true
+            if brew list --formula "$formula" >/dev/null 2>&1; then
+              brew link --overwrite --force "$formula" || true
+            else
+              brew install "$formula" || true
+            fi
           done
+          if ! command -v ffmpeg >/dev/null; then
+            # A Cellar restored onto an image it was not compiled on: drop the keg
+            # and build it again rather than fail the leg over a bad cache.
+            rm -rf /usr/local/Cellar/ffmpeg /usr/local/opt/ffmpeg
+            brew install ffmpeg || true
+          fi
           command -v ffmpeg >/dev/null || { echo "brew left no ffmpeg on PATH"; exit 1; }
           # espeak-ng is the speech fallback build_binary.py bundles; a build
           # without it warns "speech will not be bundled" instead of failing.

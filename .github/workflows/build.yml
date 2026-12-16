@@ -58,10 +58,21 @@ jobs:
           $seen = python -m pytest tests/test_gui.py -q -k "bar_mark or app_icon or advanced or slider" 2>&1
           if ($LASTEXITCODE) { ($seen | Select-Object -Last 25) -join "%0A" | ForEach-Object { Write-Host "::error::$_" } }
           exit $LASTEXITCODE
+      # The upstream repository moved to FFmpeg-Builds/FFmpeg-Builds and its rolling
+      # release is now tagged `autobuild-<date>`, with the archive named after the build
+      # it came from - `ffmpeg-master-latest-win64-gpl.zip` under a `latest` tag is gone,
+      # and the step died on a 404. The asset is picked out of whatever the API calls
+      # latest: the win64 GPL archive, not the `-shared` one and not the arm64 one.
       - name: Download a static ffmpeg
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl.exe -fL --retry 3 -o ffmpeg.zip `
-            https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+          $release = Invoke-RestMethod -Headers @{ "User-Agent" = "daisy-convertor"; "Authorization" = "Bearer $env:GH_TOKEN" } `
+            "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -match "^ffmpeg-.+-win64-gpl\.zip$" } | Select-Object -First 1
+          if (-not $asset) { Write-Error "the upstream release named no win64-gpl archive"; exit 1 }
+          Write-Host "fetching $($asset.name)"
+          curl.exe -fL --retry 3 -o ffmpeg.zip $asset.browser_download_url
           Expand-Archive -Path ffmpeg.zip -DestinationPath ffmpeg-build -Force
           $ff = (Get-ChildItem ffmpeg-build -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
           if (-not $ff) { Write-Error "the ffmpeg archive held no ffmpeg.exe"; exit 1 }

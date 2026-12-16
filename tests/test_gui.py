@@ -2315,6 +2315,135 @@ def test_the_options_page_holds_the_folder_the_file_lists_open_in(app: gui.App, 
     assert app._start_dir() == str(packs)
 
 
+def test_a_folder_typed_in_the_options_page_moves_the_window_at_once(app: gui.App, tmp_path) -> None:
+    """The window works on the folders this page names, so a folder typed here had to be
+    closed over - and the app restarted - before the window used it."""
+    packs = tmp_path / "packs"
+    packs.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    page = gui.Options(app)
+    _probed(page)
+
+    page.input_box.focus_set()
+    app.root.update()
+    page.input_box.insert(0, str(packs))
+    page.input_box.event_generate("<Return>")
+    app.root.update()
+    assert app.options["input_dir"] == str(packs), "the page is still open and the window knows"
+    assert app._start_dir() == str(packs), "and the next file list opens there"
+
+    page.output_box.focus_set()
+    app.root.update()
+    page.output_box.insert(0, str(out))
+    page.output_box.event_generate("<Return>")
+    app.root.update()
+    assert app.options["output_dir"] == str(out)
+    assert app._out_dir() == out
+    assert app.out_var.get() == str(out)
+    assert app._paths_line.cget("text").endswith("out"), "the line under the buttons says it too"
+    assert settings.load()["output_dir"] == str(out)
+    page.top.destroy()
+
+
+def test_a_folder_picked_from_the_box_applies_without_closing_the_page(app: gui.App, tmp_path) -> None:
+    new = tmp_path / "new"
+    new.mkdir()
+    old = tmp_path / "old"
+    old.mkdir()
+    app.options["output_dir"] = str(new)
+    page = gui.Options(app)
+    _probed(page)
+
+    page.output_box.set(str(old))
+    page.output_box.event_generate("<<ComboboxSelected>>")
+    app.root.update()
+    assert app.options["output_dir"] == str(old)
+    assert app.out_var.get() == str(old)
+    page.top.destroy()
+
+
+def test_a_folder_left_with_the_box_applies_when_the_page_closes(app: gui.App, tmp_path) -> None:
+    """A folder typed into a box and never left: the box never answered, so the page
+    answers for it as it goes."""
+    out = tmp_path / "out"
+    out.mkdir()
+    page = gui.Options(app)
+    _probed(page)
+    page.output_box.insert(0, str(out))
+    page._close()
+    assert app._out_dir() == out
+
+
+def test_the_folder_boxes_offer_the_folders_they_held_before(app: gui.App, tmp_path) -> None:
+    packs = tmp_path / "packs"
+    packs.mkdir()
+    books = tmp_path / "books"
+    books.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    page = gui.Options(app)
+    _probed(page)
+    page.input_box.focus_set()
+    app.root.update()
+    for folder in (books, packs):
+        page.input_box.delete(0, "end")
+        page.input_box.insert(0, str(folder))
+        page.input_box.event_generate("<Return>")
+        app.root.update()
+    page.output_box.focus_set()
+    app.root.update()
+    page.output_box.insert(0, str(out))
+    page.output_box.event_generate("<Return>")
+    app.root.update()
+    page._close()
+
+    again = gui.Options(app)
+    _probed(again)
+    assert list(again.input_box["values"]) == [str(packs), str(books)], "most recent first"
+    assert list(again.output_box["values"]) == [str(out)], "the packs folder is no output folder"
+    again.top.destroy()
+
+
+def test_a_folder_worked_in_from_a_file_list_is_offered_again(app: gui.App, tmp_path, monkeypatch) -> None:
+    """The folder a file list was left in is where the user was working, so the box
+    should be able to put the window there without the list being opened again."""
+    packs = tmp_path / "packs"
+    packs.mkdir()
+
+    class List:
+        def __init__(self, _app: gui.App, **_kwargs) -> None:
+            self.current = packs
+
+        def run(self) -> str:
+            return str(packs)
+
+    monkeypatch.setattr(gui, "Browser", List)
+    monkeypatch.setattr(app, "_open_pack", lambda *_args: None)
+    app._pick_pack_file()
+
+    page = gui.Options(app)
+    _probed(page)
+    assert list(page.input_box["values"]) == [str(packs)]
+    assert list(page.output_box["values"]) == [], "a pack folder is no output folder"
+    page.top.destroy()
+
+
+def test_the_options_window_s_own_close_button_applies_the_page(app: gui.App, tmp_path) -> None:
+    """Tk's answer to a window's own button is to throw the window away, and everything
+    typed in a box that had not been applied yet went with it."""
+    packs = tmp_path / "packs"
+    packs.mkdir()
+    page = gui.Options(app)
+    _probed(page)
+    script = page.top.protocol("WM_DELETE_WINDOW")
+    assert script, "the window's own button is answered"
+    page.input_box.insert(0, str(packs))
+    page.top.tk.eval(script)  # what that button runs
+    assert app.options["input_dir"] == str(packs)
+    assert not page.top.winfo_exists(), "and the window is gone, as the button means it to be"
+
+
 def test_a_file_list_opens_in_the_folder_named_in_the_options(app: gui.App, tmp_path) -> None:
     named = tmp_path / "packs"
     named.mkdir()

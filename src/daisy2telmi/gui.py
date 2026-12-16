@@ -2590,24 +2590,32 @@ class App:
                 return str(remembered)
         return str(Path.home())
 
-    def _browse(self, key: str, current: str, pick: str, at: Path | None = None, name: str = "") -> str:
+    def _browse(
+        self, key: str, current: str, pick: str, at: Path | None = None, name: str = "", option: str = ""
+    ) -> str:
         """Open the app's own file list and wait for it, as Tk's dialogs do.
 
         The folder it was last showing is kept, whether or not something was
         chosen: the next one opens where the user was looking.
+
+        `option` names which folder box this list was answering for. Given, the folder
+        the list was left in joins the list that box offers again, so a folder worked
+        in from a file list is picked out of a box next time instead of retyped.
         """
         window = Browser(self, title=self.t(key), folder=Path(self._start_dir(current, at)), pick=pick, name=name)
         chosen = window.run()
-        self._remember_dir(window.current)
+        self._remember_dir(window.current, option)
         return chosen
 
-    def _remember_dir(self, folder: Path) -> None:
+    def _remember_dir(self, folder: Path, option: str = "") -> None:
         if folder.is_dir():
             self.options["last_dir"] = str(folder)
+            if option:
+                settings.remember_folder(self.options, option, folder)
             settings.save(self.options)
 
     def _pick_pack_file(self) -> None:
-        path = self._browse("browse_zip", self.pack_var.get(), "file")
+        path = self._browse("browse_zip", self.pack_var.get(), "file", option="input_dir")
         if path:
             self._open_pack(Path(path))
 
@@ -4408,7 +4416,7 @@ class App:
         if not self.jobs:
             self._append(self.t("jobs_empty"))
             return
-        folder = self._browse("jobs_save", "", "folder")
+        folder = self._browse("jobs_save", "", "folder", option="output_dir")
         if not folder:
             return
         path = Path(folder) / jobs.FILE
@@ -5627,12 +5635,14 @@ class CardStories:
             return
         if len(chosen) == 1:
             story = chosen[0]
-            file = self.app._browse("stories_save", "", "save", name=self.module.save_name(story))
+            file = self.app._browse(
+                "stories_save", "", "save", name=self.module.save_name(story), option="output_dir"
+            )
             if file:
                 target = Path(file)
                 self._start(lambda: self._backup([story], target.parent, target.name))
             return
-        folder = self.app._browse("stories_save", "", "folder")
+        folder = self.app._browse("stories_save", "", "folder", option="output_dir")
         if folder:
             self._start(lambda: self._backup(chosen, Path(folder)))
 
@@ -5649,7 +5659,7 @@ class CardStories:
         )
         if not messagebox.askokcancel(self.app.t(f"stories_backup_{self.machine}"), asked):
             return
-        folder = self.app._browse(f"stories_backup_{self.machine}", "", "folder")
+        folder = self.app._browse(f"stories_backup_{self.machine}", "", "folder", option="output_dir")
         if folder:
             self._start(lambda: self._backup(list(self.stories), Path(folder)))
 
@@ -5677,7 +5687,7 @@ class CardStories:
         """A pack from the disk, written onto the card. A pack for the other machine is refused."""
         if not self._card_ready():
             return
-        path = self.app._browse("stories_send", "", "file")
+        path = self.app._browse("stories_send", "", "file", option="input_dir")
         if path:
             self._send_pack(Path(path))
 
@@ -5900,8 +5910,14 @@ class Settings:
         self.grid = ttk.Frame(host, padding=12)
         self.grid.grid(sticky="nsew")
         self.grid.columnconfigure(1, weight=1)
+        self.folders: dict[str, ttk.Combobox] = {}
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.grid.after(200, self._drain)
+        if self.top is not None:
+            # The window's own button is the other way this page closes, and Tk's answer
+            # to it is to throw the window away: everything typed in a box that had not
+            # been applied yet was lost with it.
+            self.top.protocol("WM_DELETE_WINDOW", self._close)
 
     def _label_text(self, key: str | None, labels: dict[str, str] | None = None) -> str:
         # "off" means two different things here: a silent card on one row, no
@@ -5946,23 +5962,60 @@ class Settings:
             row=row, column=0, columnspan=2, sticky="w", pady=4
         )
 
-    def _folder(self, parent: ttk.Frame, key: str, row: int, value: str | None) -> ttk.Entry:
-        """A folder that can be typed as well as picked, like the main window's two."""
+    def _folder(self, parent: ttk.Frame, key: str, row: int, value: str | None, option: str = "") -> ttk.Combobox:
+        """A folder that can be typed as well as picked, with the folders it held before.
+
+        `option` is the setting the box answers for. Given, the box offers the folders
+        that setting has been pointed at, and applies the folder as soon as one is typed
+        in or picked out of that list, so the window answers the new folder while this
+        page is still open.
+        """
         line = ttk.Frame(parent)
-        box = ttk.Entry(line, width=28)
+        box = ttk.Combobox(line, width=28, values=settings.folder_choices(self.app.options, option))
         box.insert(0, value or "")
         box.pack(side="left")
-        ttk.Button(line, text=self.app.t("browse_output"), command=lambda: self._pick_folder(box)).pack(
+        ttk.Button(line, text=self.app.t("browse_output"), command=lambda: self._pick_folder(box, option)).pack(
             side="left", padx=(6, 0)
         )
+        if option:
+            self.folders[option] = box
+            for event in ("<Return>", "<<ComboboxSelected>>", "<FocusOut>"):
+                box.bind(event, lambda _event, name=option: self._folder_answer(name))
         self._row(parent, key, row, line)
         return box
 
-    def _pick_folder(self, box: ttk.Entry) -> None:
+    def _pick_folder(self, box: ttk.Combobox, option: str = "") -> None:
         path = self.app._browse("browse_output", box.get(), "folder")
         if path:
             box.delete(0, "end")
             box.insert(0, path)
+            if option:
+                self._folder_answer(option)
+
+    def _folder_answer(self, option: str) -> None:
+        """The folder one box now holds, put into the running window at once.
+
+        Every part of the window that shows a folder reads it from the options, so the
+        answer is the option itself plus the lines that were drawn from it: the paths
+        line under the buttons, and the folder the next file list opens in.
+        """
+        folder = self.folders[option].get().strip() or None
+        if self.app.options.get(option) != folder:
+            # The folder left behind stays pickable: it is the one the last story went
+            # to, and a folder typed over it is not always the answer.
+            settings.remember_folder(self.app.options, option, self.app.options.get(option))
+            settings.remember_folder(self.app.options, option, folder)
+            self.app.options[option] = folder
+            if option == "input_dir":
+                # A folder the user named beats the one a file list happened to end in.
+                self.app.options["last_dir"] = None
+            self._save({option: folder})
+        if option == "input_dir":
+            self.folders_hint.configure(
+                text=self.app.t("opt_input_hint" if folder else "opt_input_unset")
+            )
+        elif option == "output_dir":
+            self.app.out_var.set(folder or "")
 
     def _save(self, options: dict) -> None:
         self.app.options.update(options)
@@ -6097,8 +6150,8 @@ class Options(Settings):
         folders = ttk.Labelframe(self.grid, text=app.t("opt_section_folders"), padding=(10, 6))
         folders.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(14, 0))
         folders.columnconfigure(1, weight=1)
-        self.input_box = self._folder(folders, "opt_input_dir", 0, app.options["input_dir"])
-        self.output_box = self._folder(folders, "output_label", 1, app.options["output_dir"])
+        self.input_box = self._folder(folders, "opt_input_dir", 0, app.options["input_dir"], "input_dir")
+        self.output_box = self._folder(folders, "output_label", 1, app.options["output_dir"], "output_dir")
         # Telmi-Sync lists its own stories folder every time it starts, so a story
         # written there is on its shelf without an import. The folder is Telmi-Sync's
         # to make: a machine it has never run on has none, and nothing here makes one.
@@ -6146,6 +6199,7 @@ class Options(Settings):
             return
         self.output_box.delete(0, "end")
         self.output_box.insert(0, str(stories))
+        self._folder_answer("output_dir")
 
     def engine(self) -> str:
         """The engine the speech page left saved: this window installs that one."""
@@ -6319,9 +6373,6 @@ class Options(Settings):
             self.python_button.grid()
 
     def _close(self) -> None:
-        input_dir = self.input_box.get().strip() or None
-        output_dir = self.output_box.get().strip() or None
-        moved_input = input_dir != self.app.options.get("input_dir")
         language = self._chosen(self.language_box, self.language_keys)
         self._save(
             {
@@ -6333,19 +6384,16 @@ class Options(Settings):
                 "language_chosen": bool(self.app.options.get("language_chosen"))
                 or (language != self.app.options["language"] and language != settings.system_language()),
                 "python": self.python_box.get().strip() or None,
-                "input_dir": input_dir,
-                "output_dir": output_dir,
                 "flam_mount": self.flam_box.get().strip() or None,
                 "lunii_mount": self.lunii_box.get().strip() or None,
                 "merlin_mount": self.merlin_box.get().strip() or None,
             }
         )
-        if moved_input:
-            # A folder the user named beats the one a file list happened to end in.
-            self.app.options["last_dir"] = None
-            settings.save(self.app.options)
+        # The two folder boxes applied themselves as they were typed; this catches a
+        # folder typed into one and closed over without ever leaving it.
+        for option in self.folders:
+            self._folder_answer(option)
         self.app.language_var.set(self.app.options["language"])
-        self.app.out_var.set(output_dir or "")
         self.app._show_paths()
         self.app._relabel()
         self.top.destroy()

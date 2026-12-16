@@ -100,6 +100,11 @@ DEFAULTS: dict = {
     "flam_mount": None,
     "lunii_mount": None,
     "merlin_mount": None,
+    # The folders each of the boxes above has been pointed at, most recent first, so a
+    # folder is picked again instead of retyped. Keyed by the option it belongs to: the
+    # folder the packs live in and the folder a card is mounted under are different
+    # answers, and one box's history is no help in another.
+    "folder_history": {},
 }
 
 
@@ -301,6 +306,7 @@ def load() -> dict:
         language=system_language(),
         tts_versions=dict(DEFAULTS["tts_versions"]),
         cover_params=dict(DEFAULTS["cover_params"]),
+        folder_history=dict(DEFAULTS["folder_history"]),
     )
     try:
         stored = json.loads(config_path().read_text(encoding="utf-8"))
@@ -335,3 +341,31 @@ def save(options: dict) -> Path:
         payload["language_machine"] = language
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path
+
+
+# How many folders one box keeps: enough to find the folder worked in last week, short
+# enough that the list it is offered in stays readable.
+FOLDER_CHOICES = 8
+
+
+def folder_choices(options: dict, key: str) -> list[str]:
+    """The folders one folder box has been pointed at, most recent first."""
+    known = options.get("folder_history")
+    used = known.get(key, []) if isinstance(known, dict) else []
+    return [str(value) for value in used if isinstance(value, str)]
+
+
+def remember_folder(options: dict, key: str, folder: str | Path | None) -> None:
+    """Put one folder at the front of the list the box named by `key` offers again.
+
+    The list belongs to one box: the folder the packs live in and the folder a story is
+    written to are different answers, and a history of one is noise in the other.
+    """
+    if not folder:
+        return
+    known = [str(folder)]
+    for past in folder_choices(options, key):
+        if past not in known:
+            known.append(past)
+    history = options.get("folder_history")
+    options["folder_history"] = dict(history if isinstance(history, dict) else {}, **{key: known[:FOLDER_CHOICES]})

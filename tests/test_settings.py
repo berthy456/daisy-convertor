@@ -218,6 +218,61 @@ def test_the_folder_the_flam_is_mounted_under_is_kept(tmp_path, monkeypatch) -> 
     assert settings.load()["flam_mount"] == str(tmp_path / "media" / "fred" / "FLAM")
 
 
+def test_the_folders_one_box_held_are_kept_in_order(tmp_path, monkeypatch) -> None:
+    """A folder is picked again instead of retyped, so the box lists them most recent first."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    options = settings.load()
+    settings.remember_folder(options, "output_dir", tmp_path / "first")
+    settings.remember_folder(options, "output_dir", str(tmp_path / "second"))
+    settings.remember_folder(options, "output_dir", tmp_path / "first")
+    settings.save(options)
+    assert settings.folder_choices(settings.load(), "output_dir") == [
+        str(tmp_path / "first"),
+        str(tmp_path / "second"),
+    ]
+
+
+def test_one_folder_box_s_history_is_not_another_s(tmp_path, monkeypatch) -> None:
+    """The folder the packs live in and the folder a story is written to are different
+    answers, and a history of one is noise in the other."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    options = settings.load()
+    settings.remember_folder(options, "input_dir", tmp_path / "packs")
+    settings.remember_folder(options, "output_dir", tmp_path / "stories")
+    assert settings.folder_choices(options, "input_dir") == [str(tmp_path / "packs")]
+    assert settings.folder_choices(options, "output_dir") == [str(tmp_path / "stories")]
+
+
+def test_a_folder_box_keeps_only_the_folders_it_was_last_pointed_at(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    options = settings.load()
+    for n in range(settings.FOLDER_CHOICES + 4):
+        settings.remember_folder(options, "output_dir", tmp_path / f"out{n}")
+    kept = settings.folder_choices(options, "output_dir")
+    assert len(kept) == settings.FOLDER_CHOICES, "the list a box offers stays readable"
+    assert kept[0] == str(tmp_path / f"out{settings.FOLDER_CHOICES + 3}")
+    assert str(tmp_path / "out0") not in kept
+
+
+def test_a_folder_box_left_empty_remembers_nothing(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    options = settings.load()
+    settings.remember_folder(options, "output_dir", None)
+    settings.remember_folder(options, "output_dir", "")
+    assert settings.folder_choices(options, "output_dir") == []
+
+
+def test_a_file_written_before_the_folder_lists_had_one(tmp_path, monkeypatch) -> None:
+    """Up to 1.8.9 no folder history was saved, and such a file still loads."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "daisy2telmi").mkdir(parents=True)
+    (tmp_path / "daisy2telmi" / "config.json").write_text(
+        json.dumps({"output_dir": "/stories", "folder_history": ["retyped"]}), encoding="utf-8"
+    )
+    assert settings.load()["output_dir"] == "/stories"
+    assert settings.folder_choices(settings.load(), "output_dir") == []
+
+
 def test_the_engine_versions_are_written_and_read_back(tmp_path, monkeypatch) -> None:
     """The options page names the version each engine was installed at, off this file."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))

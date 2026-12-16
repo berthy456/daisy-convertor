@@ -2444,6 +2444,58 @@ def test_the_options_window_s_own_close_button_applies_the_page(app: gui.App, tm
     assert not page.top.winfo_exists(), "and the window is gone, as the button means it to be"
 
 
+def test_the_options_page_never_opens_past_the_screen(app: gui.App) -> None:
+    """The page asks for more than a laptop screen is tall, and Tk cuts whatever hangs
+    past the bottom of a window: its last row was off-screen and could not be reached."""
+    page = gui.Options(app)
+    _probed(page)
+    _sized(page)
+    room = page.top.winfo_screenheight() - 2 * gui.WINDOW_MARGIN
+    assert page.top.winfo_height() <= room, "the window opens no taller than the screen"
+    page.page_canvas.yview_moveto(1.0)
+    app.root.update()
+    edge = page.top.winfo_rooty() + page.top.winfo_height()
+    assert page.close_button.winfo_rooty() >= page.top.winfo_rooty()
+    assert page.close_button.winfo_rooty() + page.close_button.winfo_height() <= edge, "its last row is reached"
+    page.top.destroy()
+
+
+def test_the_options_page_reaches_its_last_row_with_the_wheel(app: gui.App) -> None:
+    """A window shorter than the page has to reach the rest of it, the way the main
+    window does: a bar at its edge and a notch anywhere on it."""
+    page = gui.Options(app)
+    _probed(page)
+    _sized(page)
+    page.top.geometry(f"{page.top.winfo_width()}x300")
+    app.root.update()
+    assert page.page_bar.winfo_manager() == "grid", "the bar stands when the page does not fit"
+    assert page.page_canvas.yview()[1] < 1.0, "the short window has something below its edge"
+    page.input_box.event_generate("<Button-5>", x=4, y=4)
+    app.root.update()
+    assert page.page_canvas.yview()[0] > 0.0, "a notch on a box moved the page"
+    page.top.destroy()
+
+
+def test_the_folders_hint_wraps_like_the_hints_beside_it(app: gui.App) -> None:
+    """One hint label in the folders frame was left unwrapped, and the frame, the page and
+    the window all took its width: the page asked for 798 px against a 1024 px screen."""
+    page = gui.Options(app)
+    _probed(page)
+    assert page.folders_hint.cget("wraplength") == 380, "the same wrap as the three hints above it"
+    # Tk runs a wrapped line a few px past the wrap it was given: the cover hint above
+    # already asks for 384 against its own 380. Left unwrapped, this one made the frame
+    # it sits in 774 px wide.
+    assert page.folders_hint.winfo_reqwidth() <= 388
+    page.top.destroy()
+
+
+def _sized(page: gui.Settings) -> None:
+    """Let the page size its own window: that happens a beat after its rows are laid out."""
+    for _ in range(20):
+        page.grid.update()
+        time.sleep(0.01)
+
+
 def test_a_file_list_opens_in_the_folder_named_in_the_options(app: gui.App, tmp_path) -> None:
     named = tmp_path / "packs"
     named.mkdir()

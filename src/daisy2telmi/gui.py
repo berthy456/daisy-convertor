@@ -5901,23 +5901,88 @@ class Settings:
             self.top.title(app.t(title_key))
             self.top.configure(background=PAPER)
             self.top.resizable(False, False)
-            host: tk.Widget = self.top
+            self.top.columnconfigure(0, weight=1)
+            self.top.rowconfigure(0, weight=1)
+            # The Options page asks for 1106 px, more than a 1080-tall screen leaves room
+            # for, and Tk cuts whatever hangs past the bottom of a window: its last row -
+            # the Close button - was off-screen. The page stands on a canvas, so a window
+            # shorter than what it carries still reaches its last row.
+            body = ttk.Frame(self.top)
+            body.grid(sticky="nsew")
+            body.columnconfigure(0, weight=1)
+            body.rowconfigure(0, weight=1)
+            self.page_canvas = tk.Canvas(body, highlightthickness=0, borderwidth=0, background=PAPER)
+            self.page_bar = ttk.Scrollbar(body, orient="vertical", command=self.page_canvas.yview)
+            self.page_canvas.configure(yscrollcommand=self.page_bar.set, yscrollincrement=1)
+            self.page_canvas.grid(row=0, column=0, sticky="nsew")
+            host: tk.Widget = self.page_canvas
         else:
             # Built inside a card of the main window: the card is the page's frame, so
             # there is no window to title and no window to shut.
             self.top = None
             host = parent
         self.grid = ttk.Frame(host, padding=12)
-        self.grid.grid(sticky="nsew")
+        if self.top is None:
+            self.grid.grid(sticky="nsew")
         self.grid.columnconfigure(1, weight=1)
         self.folders: dict[str, ttk.Combobox] = {}
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.grid.after(200, self._drain)
         if self.top is not None:
+            self.page_window = self.page_canvas.create_window((0, 0), window=self.grid, anchor="nw")
+            self.grid.bind("<Configure>", self._page_fitted)
+            self.page_canvas.bind("<Configure>", self._page_canvas_fitted)
+            for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                self.top.bind(event, self._page_wheel, add="+")
             # The window's own button is the other way this page closes, and Tk's answer
             # to it is to throw the window away: everything typed in a box that had not
             # been applied yet was lost with it.
             self.top.protocol("WM_DELETE_WINDOW", self._close)
+            # The page is built after this returns, so the height it asks for is only
+            # known once the subclass has laid its rows out.
+            self.grid.after(REFIT_WAIT, self._fit_page)
+
+    def _fit_page(self) -> None:
+        """Open the window no taller than the screen, and give it a bar when the page is taller."""
+        if not self.top.winfo_exists():
+            return
+        self.top.update_idletasks()
+        room = (
+            self.top.winfo_screenwidth() - 2 * WINDOW_MARGIN,
+            self.top.winfo_screenheight() - 2 * WINDOW_MARGIN,
+        )
+        width = min(self.grid.winfo_reqwidth(), room[0])
+        height = min(self.grid.winfo_reqheight(), room[1])
+        self.top.geometry(f"{width}x{height}")
+        self.page_canvas.itemconfigure(self.page_window, width=width)
+        self._show_page_bar(self.grid.winfo_reqheight() > height)
+
+    def _page_canvas_fitted(self, _event: tk.Event) -> None:
+        self.page_canvas.itemconfigure(self.page_window, width=self.page_canvas.winfo_width())
+        self._show_page_bar(self.grid.winfo_reqheight() > self.page_canvas.winfo_height())
+
+    def _page_fitted(self, _event: tk.Event) -> None:
+        """What the canvas can reach is whatever its content asks for, however it changed."""
+        self.page_canvas.configure(scrollregion=self.page_canvas.bbox("all"))
+        self._show_page_bar(self.grid.winfo_reqheight() > self.page_canvas.winfo_height())
+
+    def _show_page_bar(self, needed: bool) -> None:
+        """The bar stands only when there is something to reach."""
+        if needed and self.page_bar.winfo_manager() != "grid":
+            self.page_bar.grid(row=0, column=1, sticky="ns")
+        elif not needed and self.page_bar.winfo_manager() == "grid":
+            self.page_bar.grid_forget()
+
+    def _page_wheel(self, event: tk.Event) -> None:
+        """A notch anywhere on the window moves the page, unless it landed on a widget the
+        wheel already moves."""
+        if isinstance(event.widget, WHEEL_OWN_WIDGETS):
+            return
+        if event.delta:
+            notches = -event.delta / (1 if sys.platform == "darwin" else 120)
+        else:
+            notches = -1 if event.num == 4 else 1
+        self.page_canvas.yview_scroll(int(notches) * WHEEL_NOTCH, "units")
 
     def _label_text(self, key: str | None, labels: dict[str, str] | None = None) -> str:
         # "off" means two different things here: a silent card on one row, no
@@ -6174,12 +6239,11 @@ class Options(Settings):
             row=8, column=0, columnspan=2, sticky="w", pady=(6, 0)
         )
         asked = "opt_input_hint" if app.options.get("input_dir") else "opt_input_unset"
-        self.folders_hint = ttk.Label(folders, text=app.t(asked), style="Brand.TLabel")
+        self.folders_hint = ttk.Label(folders, text=app.t(asked), style="Brand.TLabel", wraplength=380)
         self.folders_hint.grid(row=9, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
-        ttk.Button(self.grid, text=app.t("opt_close"), command=self._close).grid(
-            row=5, column=0, columnspan=2, sticky="e", pady=(12, 0)
-        )
+        self.close_button = ttk.Button(self.grid, text=app.t("opt_close"), command=self._close)
+        self.close_button.grid(row=5, column=0, columnspan=2, sticky="e", pady=(12, 0))
 
     def _machine_line(self) -> str:
         """The language the machine was read as, and the file or setting it was read from.
